@@ -65,7 +65,7 @@ final class McpRateLimit
     {
         $retryAfter = max(1, RateLimiter::availableIn($limit->key));
 
-        if (! $request->is('mcp')) {
+        if (! $request->is('mcp', 'mcp/chatgpt')) {
             return response()->json([
                 'error' => 'MCP rate limit exceeded. Retry after the indicated delay.',
                 'errorCode' => 'rate_limit',

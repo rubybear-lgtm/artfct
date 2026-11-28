@@ -12,3 +12,10 @@ Mcp::web('/mcp', ArtfctServer::class)
         McpRateLimit::class,
         ValidateMcpJsonRpcEnvelope::class,
     ]);
+
+Mcp::web('/mcp/chatgpt', ArtfctServer::class)
+    ->middleware([
+        AuthenticateOrgToken::class.':chatgpt',
+        McpRateLimit::class,
+        ValidateMcpJsonRpcEnvelope::class,
+    ]);

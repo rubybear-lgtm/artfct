@@ -145,10 +145,10 @@ final class AuthorizationServerController extends Controller
         ], 201);
     }
 
-    public function protectedResourceMetadata(): JsonResponse
+    public function protectedResourceMetadata(string $path = 'mcp'): JsonResponse
     {
         return response()->json([
-            'resource' => url('/mcp'),
+            'resource' => url('/'.$path),
             'authorization_servers' => [$this->issuer()],
             'scopes_supported' => OAuthIdentityScope::withMcpScopes(),
             'bearer_methods_supported' => ['header'],

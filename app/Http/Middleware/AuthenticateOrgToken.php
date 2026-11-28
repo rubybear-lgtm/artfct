@@ -28,9 +28,20 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class AuthenticateOrgToken
 {
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $client = null): Response
     {
         $header = $request->header('Authorization', '');
+        if ($client === 'chatgpt' && ! $request->headers->has('Authorization') && (
+            in_array($request->json('method'), ['initialize', 'notifications/initialized', 'ping', 'tools/list'], true)
+            || ($request->json('method') === 'tools/call' && $request->json('params.name') === 'get_connection')
+        )) {
+            $response = $next($request);
+            // Anonymous discovery cannot establish a credential-bound session.
+            $response->headers->remove('MCP-Session-Id');
+
+            return $response;
+        }
+
         if (! str_starts_with($header, 'Bearer ')) {
             return response()->json(['error' => 'Missing bearer token'], 401);
         }
@@ -56,7 +67,7 @@ class AuthenticateOrgToken
             return response()->json(['error' => 'Token expired'], 401);
         }
 
-        if ($request->is('mcp')) {
+        if ($request->is('mcp', 'mcp/chatgpt')) {
             $connection = McpConnection::query()
                 ->where('credential_jti', $claims['jti'])
                 ->first();
@@ -98,14 +109,14 @@ class AuthenticateOrgToken
             }
         }
 
-        if ($request->is('mcp')) {
+        if ($request->is('mcp', 'mcp/chatgpt')) {
             $this->syncHostedConnection($request, $claims, $team, app(AuditLogger::class), $orgToken);
         }
 
         $request->attributes->set('org_jwt_team', $team);
         $request->attributes->set('org_jwt_claims', $claims);
 
-        if ($request->is('mcp')) {
+        if ($request->is('mcp', 'mcp/chatgpt')) {
             $sessionError = $this->validateMcpSession($request, $claims);
 
             if ($sessionError !== null) {
@@ -125,7 +136,7 @@ class AuthenticateOrgToken
             'nextAction' => 'upgrade_plan',
         ];
 
-        if ($request->is('mcp')) {
+        if ($request->is('mcp', 'mcp/chatgpt')) {
             return response()->json([
                 'jsonrpc' => '2.0',
                 'id' => $request->input('id'),

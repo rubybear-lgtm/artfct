@@ -403,7 +403,7 @@ test('bounds dynamic registration metadata and rate limits new registrations', f
     ])->assertTooManyRequests()->assertHeader('Retry-After');
 });
 
-test('a registered public client can complete the PKCE authorization flow', function () {
+test('a registered public client can authorize with PKCE and connect to hosted MCP', function (string $endpoint) {
     $registration = $this->postJson('/oauth/register', [
         'client_name' => 'Hosted MCP Client',
         'redirect_uris' => ['https://client.example.test/oauth/callback'],
@@ -411,7 +411,7 @@ test('a registered public client can complete the PKCE authorization flow', func
     $clientId = $registration->json('client_id');
     $verifier = str_repeat('v', 64);
     $user = User::factory()->create();
-    $team = Team::factory()->create();
+    $team = Team::factory()->create(['name' => 'Selected workspace']);
     $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
     configureSigning(testSigningKey());
     $parameters = oauthParameters(oauthChallenge($verifier), [
@@ -426,14 +426,23 @@ test('a registered public client can complete the PKCE authorization flow', func
     ])->assertRedirect();
     parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
 
-    $this->postJson('/oauth/token', [
+    $tokens = $this->postJson('/oauth/token', [
         'grant_type' => 'authorization_code',
         'code' => $query['code'],
         'client_id' => $clientId,
         'redirect_uri' => $parameters['redirect_uri'],
         'code_verifier' => $verifier,
     ])->assertOk()->assertJsonStructure(['access_token', 'refresh_token']);
-});
+
+    $this->withToken($tokens->json('access_token'))->postJson($endpoint, [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'tools/call',
+        'params' => ['name' => 'get_connection'],
+    ])->assertOk()
+        ->assertJsonPath('result.structuredContent.organization_name', 'Selected workspace')
+        ->assertJsonStructure(['result' => ['structuredContent' => ['search' => ['enabled']]]]);
+})->with(['existing MCP client' => '/mcp', 'ChatGPT' => '/mcp/chatgpt']);
 
 test('rejects a redirect URI that was not registered for the client', function () {
     $client = OAuthClient::factory()->create([

@@ -13,6 +13,7 @@ return [
 
     'paths' => [
         'mcp',
+        'mcp/chatgpt',
         '.well-known/*',
         'oauth/register',
         'oauth/token',
