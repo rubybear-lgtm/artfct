@@ -16,6 +16,8 @@ All notable changes to Artifact Engine will be recorded in this file.
 
 ### Added
 
+- RUB-647: SEP-1865 MCP Apps UI resources (\`ui://artfct/preview.html\` and \`ui://artfct/library.html\`, MIME \`text/html;profile=mcp-app\`) on \`ArtfctServer\` with \`CAPABILITY_RESOURCES\` enabled, \`#[RendersApp]\` metadata on \`deploy_artifact\`, \`get_artifact\`, and \`list_artifacts\`, and Antigravity \`com.google.antigravity/ui\` \`aux_pane\` + \`global\` sidebar entrypoints on \`list_artifacts\`. Also adds the headless Antigravity A/B rule eval harness (\`scripts/evals/antigravity-rule-eval.mjs\`, RUB-646).
+
 - RUB-382: Pest property coverage for hosted MCP JSON-RPC framing and out-of-schema tool arguments (`tests/Feature/McpFuzzPropertyTest.php`), with the verification matrix `robustness.fuzz_property` gap closed. Seeded generators keep CI free of a `proptest`/quickcheck dependency after the CLI crate retirement (RUB-432). `ValidateMcpJsonRpcEnvelope` turns boolean/object ids and non-array `params` into JSON-RPC errors before laravel/mcp v0.7 TypeErrors become HTTP 500s.
 
 - RUB-506: hosted `deploy_artifact` records the MCP client (`clientInfo` / `MCP-Client-Name`) as provenance `agent`/`agent_version` with source `client_info` (an agent token's own name still wins, with source `credential`), and `get_artifact` / `list_artifacts` / `search_artifacts` return `model` alongside `agent`. Worker metadata and org list expose `provenance.model` from the stored payload so the agent filter can find hosted publishes.

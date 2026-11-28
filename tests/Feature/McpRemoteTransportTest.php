@@ -101,7 +101,7 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.serverInfo.version', '1.0.0')
         ->assertJsonPath('result.capabilities.tools.listChanged', false)
         ->assertJsonPath('result.instructions', ArtifactGuidance::INSTRUCTIONS)
-        ->assertJsonMissingPath('result.capabilities.resources');
+        ->assertJsonPath('result.capabilities.resources.listChanged', false);
 
     expect(McpConnection::query()
         ->where('team_id', $team->id)

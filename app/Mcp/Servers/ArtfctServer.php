@@ -2,6 +2,8 @@
 
 namespace App\Mcp\Servers;
 
+use App\Mcp\Resources\ArtfctLibraryAppResource;
+use App\Mcp\Resources\ArtifactPreviewAppResource;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Mcp\Tools\AddArtifactCommentTool;
 use App\Mcp\Tools\AddCollectionArtifactTool;
@@ -38,6 +40,9 @@ final class ArtfctServer extends Server
         self::CAPABILITY_TOOLS => [
             'listChanged' => false,
         ],
+        self::CAPABILITY_RESOURCES => [
+            'listChanged' => false,
+        ],
     ];
 
     /**
@@ -68,7 +73,8 @@ final class ArtfctServer extends Server
     ];
 
     protected array $resources = [
-        //
+        ArtifactPreviewAppResource::class,
+        ArtfctLibraryAppResource::class,
     ];
 
     protected array $prompts = [
