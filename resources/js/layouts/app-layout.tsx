@@ -1100,7 +1100,9 @@ export default function AppLayout({
                                         team: team.slug,
                                     })}
                                 >
-                                    Upgrade to Pro or Team
+                                    {team.isPersonal
+                                        ? 'Upgrade to Pro'
+                                        : 'Upgrade to Pro or Team'}
                                 </Link>
                             ) : (
                                 'Ask a team admin to upgrade.'
