@@ -102,7 +102,7 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.serverInfo.version', '1.3.1')
         ->assertJsonPath('result.capabilities.tools.listChanged', false)
         ->assertJsonPath('result.instructions', ArtifactGuidance::INSTRUCTIONS)
-        ->assertJsonMissingPath('result.capabilities.resources');
+        ->assertJsonPath('result.capabilities.resources.listChanged', false);
 
     expect(McpConnection::query()
         ->where('team_id', $team->id)
@@ -129,7 +129,8 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.tools.17.name', 'set_avatar')
         ->assertJsonPath('result.tools.18.name', 'set_preference')
         ->assertJsonPath('result.tools.19.name', 'record_onboarding_step')
-        ->assertJsonMissingPath('result.tools.20')
+        ->assertJsonPath('result.tools.20.name', 'browse_library')
+        ->assertJsonMissingPath('result.tools.21')
         ->assertJsonPath('result.tools.0._meta.artfct.contractVersion', '1.0.0')
         ->assertJsonPath('result.tools.0._meta.artfct.requiredScopes.0', 'artifacts:deploy')
         ->assertJsonMissingPath('result.nextCursor');
@@ -1766,4 +1767,31 @@ test('ChatGPT discovers the sign-in tool and gets a tool-level OAuth challenge w
     $this->withHeader('MCP-Session-Id', 'unregistered-session')->postJson($endpoint, $call)
         ->assertNotFound()
         ->assertJsonPath('error.data.artfct.errorCode', 'session_expired');
+});
+
+test('hosted MCP links artifact and library tools to readable MCP Apps', function () {
+    $team = Team::factory()->create(['name' => 'Library workspace']);
+    $this->withToken(remoteMcpToken($team));
+
+    $rpc = fn (string $method, array $params = []) => $this->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params,
+    ]);
+    $catalog = collect($rpc('tools/list')->assertOk()->json('result.tools'))->keyBy('name');
+    foreach (['deploy_artifact', 'get_artifact'] as $tool) {
+        expect($catalog[$tool]['_meta']['ui']['resourceUri'])->toBe('ui://artfct/artifact-card');
+    }
+    expect($catalog['browse_library']['_meta']['ui']['resourceUri'])->toBe('ui://artfct/library')
+        ->and($catalog['browse_library']['_meta']['openai/ui']['entrypoints'][0]['type'])->toBe('global')
+        ->and($catalog['browse_library']['_meta']['com.google.antigravity/ui']['entrypoints'][0]['type'])->toBe('global');
+
+    $rpc('tools/call', ['name' => 'browse_library'])
+        ->assertOk()->assertJsonPath('result.structuredContent.organization_name', 'Library workspace');
+
+    foreach (['artifact-card' => 'Open in Artfct', 'library' => 'search_artifacts'] as $view => $expected) {
+        $html = $rpc('resources/read', ['uri' => 'ui://artfct/'.$view])
+            ->assertOk()->assertJsonPath('result.contents.0.mimeType', 'text/html;profile=mcp-app')
+            ->assertJsonPath('result.contents.0._meta.ui.domain', rtrim((string) config('app.url'), '/'))
+            ->json('result.contents.0.text');
+        expect($html)->toContain($expected);
+    }
 });

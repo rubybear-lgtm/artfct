@@ -4,9 +4,12 @@ namespace App\Mcp\Servers;
 
 use App\Mcp\Methods\ChatGptCallTool;
 use App\Mcp\Methods\ChatGptListTools;
+use App\Mcp\Resources\ArtifactCard;
+use App\Mcp\Resources\LibraryBrowser;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Mcp\Tools\AddArtifactCommentTool;
 use App\Mcp\Tools\AddCollectionArtifactTool;
+use App\Mcp\Tools\BrowseLibraryTool;
 use App\Mcp\Tools\CreateCollectionTool;
 use App\Mcp\Tools\DbBatchTool;
 use App\Mcp\Tools\DbDeleteTool;
@@ -48,6 +51,7 @@ final class ArtfctServer extends Server
      * Advertise only capabilities that this server actually implements.
      */
     protected array $capabilities = [
+        self::CAPABILITY_RESOURCES => ['listChanged' => false],
         self::CAPABILITY_TOOLS => [
             'listChanged' => false,
         ],
@@ -82,6 +86,7 @@ final class ArtfctServer extends Server
         SetAvatarTool::class,
         SetPreferenceTool::class,
         RecordOnboardingStepTool::class,
+        BrowseLibraryTool::class,
         // Released per team through the `artifact-db` feature; see DatabaseTool.
         DbSchemaTool::class,
         DbGetTool::class,
@@ -101,7 +106,8 @@ final class ArtfctServer extends Server
     }
 
     protected array $resources = [
-        //
+        ArtifactCard::class,
+        LibraryBrowser::class,
     ];
 
     protected array $prompts = [

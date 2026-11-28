@@ -886,6 +886,7 @@ function mcpToolCatalog(): array
 const MCP_FROZEN_PARAMETERS = [
     'add_artifact_comment' => ['id', 'body', 'parent_id'],
     'add_collection_artifact' => ['collection_id', 'collection', 'artifact_id'],
+    'browse_library' => [],
     'create_collection' => ['name', 'description'],
     'db_batch' => ['id', 'writes'],
     'db_delete' => ['id', 'collection', 'doc_id', 'if_version'],
@@ -915,11 +916,11 @@ const MCP_FROZEN_PARAMETERS = [
     'set_preference' => ['key', 'value', 'scope', 'clear'],
 ];
 
-test('the catalog is the 29 frozen tools, each starting with a Use when trigger in the first 200 characters', function () {
+test('the catalog is the 30 frozen tools, each starting with a Use when trigger in the first 200 characters', function () {
     $catalog = mcpToolCatalog();
 
     expect(array_keys($catalog))->toBe(array_keys(MCP_FROZEN_PARAMETERS))
-        ->and(count($catalog))->toBe(29);
+        ->and(count($catalog))->toBe(30);
 
     foreach ($catalog as $name => $tool) {
         expect($tool['description'])->toStartWith('Use when', $name)
