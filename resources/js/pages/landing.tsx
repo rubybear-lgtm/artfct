@@ -573,12 +573,6 @@ function PricingSection({
     signUpUrl: string;
 }) {
     const [yearly, setYearly] = useState(false);
-    const guestCta =
-        accountLabel === 'Try Team free for 90 days' ||
-        accountLabel.startsWith('Try Team free')
-            ? accountLabel
-            : accountLabel;
-
     return (
         <section className="plansec pad rule" id="plans">
             <div className="eyebrow">Pricing</div>
@@ -636,8 +630,14 @@ function PricingSection({
                         <li>AI bot teammates</li>
                         <li>Connect your AI tools with sources</li>
                     </ul>
+                    <p className="fine">
+                        Free for 90 days, no card needed. After that, keep using
+                        Free or upgrade.
+                    </p>
                     <Button asChild className="btn btn-ghost">
-                        <Link href={accountUrl}>Get Pro</Link>
+                        <Link href={accountUrl} data-testid="landing-pro-cta">
+                            Try Pro free for 90 days
+                        </Link>
                     </Button>
                 </div>
                 <div className="plan hl">
@@ -674,7 +674,7 @@ function PricingSection({
                             href={accountUrl}
                             data-testid="landing-pricing-cta"
                         >
-                            {guestCta}
+                            {accountLabel}
                         </Link>
                     </Button>
                 </div>

@@ -70,10 +70,12 @@ return [
     'business_contact_email' => env('BILLING_BUSINESS_CONTACT_EMAIL', 'support@artfct.dev'),
 
     /*
-    | RUB-529: Team plan trial length. Stripe subscriptions use the same
-    | trial_period_days on artfct_team_monthly.
+    | RUB-498: length of the one free trial per person (Pro on a personal
+    | workspace, Team on a team). Artfct runs it; Stripe is not involved
+    | until a card is added. The reminder goes out this many days before it ends.
     */
     'trial_days' => (int) env('BILLING_TRIAL_DAYS', 90),
+    'trial_reminder_days' => (int) env('BILLING_TRIAL_REMINDER_DAYS', 7),
 
     /*
     | Stripe price lookup_keys. Resolved to price IDs at runtime.

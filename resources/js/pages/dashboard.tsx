@@ -59,7 +59,7 @@ export default function Dashboard({
                 ? teamRoutes.billing.show.url({ team: currentTeam.slug })
                 : teamRoutes.index.url(),
             label: 'Choose a plan',
-            detail: 'Try Team free for 90 days, or choose Pro or Team.',
+            detail: 'Start your 90-day free trial, or choose Pro or Team.',
         },
     ];
     const setupComplete =

@@ -96,8 +96,17 @@ class AuthKitCallbackController extends Controller
             URL::defaults(['current_team' => $currentTeam->slug]);
         }
 
+        $pendingJoinUrl = InvitationLandingController::pendingJoinUrl($request);
+
+        // RUB-498: new people choose "Just me" or "My team" before anything
+        // starts. Invited people skip it and start a trial from their personal
+        // workspace if they want one.
+        if ($wasCreated && $pendingJoinUrl === null && ! $user->isBot()) {
+            return redirect()->route('welcome.show');
+        }
+
         return redirect()->intended(
-            InvitationLandingController::pendingJoinUrl($request)
+            $pendingJoinUrl
                 ?? ($currentTeam ? route('dashboard', ['current_team' => $currentTeam->slug]) : route('teams.index'))
         );
     }

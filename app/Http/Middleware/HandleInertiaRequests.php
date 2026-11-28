@@ -7,6 +7,7 @@ use App\Enums\Plan;
 use App\Models\Team;
 use App\Services\Billing\QuotaService;
 use App\Services\Billing\TeamEntitlements;
+use App\Services\Billing\TeamTrialService;
 use App\Services\FeatureFlags;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -112,7 +113,7 @@ class HandleInertiaRequests extends Middleware
                 }
 
                 $entitlements = TeamEntitlements::resolve($team, $request->user());
-                $onTrial = $entitlements->planTier === 'team_trialing';
+                $onTrial = app(TeamTrialService::class)->isActive($team);
 
                 $trialDaysLeft = null;
                 if ($onTrial && $team->trial_ends_at !== null) {
@@ -131,6 +132,7 @@ class HandleInertiaRequests extends Middleware
                     'role' => $entitlements->role?->value,
                     'isAdmin' => $entitlements->can(TeamEntitlements::VIEW_ADMIN),
                     'onTrial' => $onTrial,
+                    'trialPlan' => $onTrial ? ($team->plan ?? Plan::Free)->value : null,
                     'trialDaysLeft' => $trialDaysLeft,
                     'trialEndsAt' => $onTrial ? $team->trial_ends_at?->toIso8601String() : null,
                 ];

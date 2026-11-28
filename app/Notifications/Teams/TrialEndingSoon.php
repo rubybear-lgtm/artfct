@@ -28,14 +28,16 @@ class TrialEndingSoon extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         $days = max(1, $this->daysLeft);
+        $planName = $this->team->is_personal ? 'Pro' : 'Team';
 
         return (new MailMessage)
-            ->subject(__('Your Artfct Team trial ends in :days days', ['days' => $days]))
-            ->line(__('The Team trial for :team ends in :days days. After that the workspace drops back to Free — no charge, nothing deleted.', [
+            ->subject(__('Your Artfct :plan trial ends in :days days', ['plan' => $planName, 'days' => $days]))
+            ->line(__('The :plan trial for :team ends in :days days. After that the workspace drops back to Free: no charge, and nothing is deleted.', [
+                'plan' => $planName,
                 'team' => $this->team->name,
                 'days' => $days,
             ]))
-            ->line(__('Add a card to keep Pro or Team, or keep using Free.'))
+            ->line(__('Add a card to keep your plan, or keep using Free.'))
             ->action(
                 __('Manage billing'),
                 route('teams.billing.show', ['team' => $this->team->slug]),

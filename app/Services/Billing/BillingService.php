@@ -36,6 +36,8 @@ final class BillingService
      */
     public function applyCheckoutCompleted(Team $team, string $subscriptionId, Plan $plan = Plan::Team): void
     {
+        $trialPlan = app(TeamTrialService::class)->isActive($team) ? $team->plan : null;
+
         $previous = $team->stripe_subscription_id;
         if ($previous !== null && $previous !== $subscriptionId) {
             try {
@@ -54,6 +56,11 @@ final class BillingService
         ])->save();
 
         $this->limitsWriter->push($team);
+
+        // RUB-498: a card during a trial charges at once and ends the trial.
+        if ($trialPlan !== null) {
+            app(TeamTrialService::class)->recordTrialEndedAnalytics($team, 'checkout', $trialPlan);
+        }
     }
 
     /**
@@ -84,9 +91,11 @@ final class BillingService
 
     public function applySubscriptionEnded(Team $team): void
     {
-        $hadActiveTrial = $team->trial_started_at !== null
+        $trialPlan = $team->trial_started_at !== null
             && $team->trial_ends_at !== null
-            && PlanGate::is($team, Plan::Team);
+            && PlanGate::isAny($team, Plan::Pro, Plan::Team)
+                ? $team->plan
+                : null;
 
         $team->forceFill([
             'plan' => Plan::Free,
@@ -99,8 +108,8 @@ final class BillingService
 
         $this->limitsWriter->push($team);
 
-        if ($hadActiveTrial) {
-            app(TeamTrialService::class)->recordTrialEndedAnalytics($team, 'stripe');
+        if ($trialPlan !== null) {
+            app(TeamTrialService::class)->recordTrialEndedAnalytics($team, 'stripe', $trialPlan);
         }
     }
 

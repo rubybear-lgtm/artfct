@@ -176,16 +176,27 @@ final class ProductAnalytics
         });
     }
 
-    public function trialStarted(User|string|null $actor, Team $team, string $source, int $trialDaysLeft): void
+    /**
+     * RUB-498: `plan` is the plan the trial grants (Pro or Team), not the
+     * workspace's plan after the call.
+     */
+    public function trialStarted(User|string|null $actor, Team $team, string $source, int $trialDaysLeft, Plan $trialPlan): void
     {
         $this->captureTeamEvent(self::TRIAL_STARTED, $actor, $team, $source, [
             'trial_days_left' => $trialDaysLeft,
+            'plan' => $trialPlan->value,
         ]);
     }
 
-    public function trialEnded(User|string|null $actor, Team $team, string $source): void
+    /**
+     * `plan` is the plan the trial granted; the workspace is already Free by
+     * the time this is recorded.
+     */
+    public function trialEnded(User|string|null $actor, Team $team, string $source, Plan $trialPlan): void
     {
-        $this->captureTeamEvent(self::TRIAL_ENDED, $actor, $team, $source);
+        $this->captureTeamEvent(self::TRIAL_ENDED, $actor, $team, $source, [
+            'plan' => $trialPlan->value,
+        ]);
     }
 
     /**

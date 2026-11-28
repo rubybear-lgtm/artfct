@@ -1089,8 +1089,8 @@ export default function AppLayout({
                             role="status"
                         >
                             {team.trialDaysLeft === 0
-                                ? 'Your Team trial ends today.'
-                                : `Team trial: ${team.trialDaysLeft} day${team.trialDaysLeft === 1 ? '' : 's'} left.`}{' '}
+                                ? `Your ${team.trialPlan === 'pro' ? 'Pro' : 'Team'} trial ends today.`
+                                : `${team.trialPlan === 'pro' ? 'Pro' : 'Team'} trial: ${team.trialDaysLeft} day${team.trialDaysLeft === 1 ? '' : 's'} left.`}{' '}
                             After that you keep Free — no charge, nothing
                             deleted.{' '}
                             {isAdmin ? (

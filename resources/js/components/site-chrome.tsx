@@ -30,7 +30,7 @@ export function useAccountNav(): {
     if (!auth?.user) {
         return {
             isAuthenticated: false,
-            accountLabel: 'Try Team free for 90 days',
+            accountLabel: 'Start your 90-day free trial',
             accountUrl: login.url(),
         };
     }

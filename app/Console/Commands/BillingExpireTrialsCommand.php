@@ -11,7 +11,7 @@ use Illuminate\Console\Command;
 use Throwable;
 
 #[Signature('billing:expire-trials')]
-#[Description('Drop Team trials whose mirrored trial_ends_at is past (Stripe webhook safety net)')]
+#[Description('Drop Pro and Team trials whose trial_ends_at is past back to Free (RUB-498)')]
 class BillingExpireTrialsCommand extends Command
 {
     public function handle(TeamTrialService $trials): int
@@ -20,7 +20,7 @@ class BillingExpireTrialsCommand extends Command
         $failed = 0;
 
         Team::query()
-            ->where('plan', Plan::Team)
+            ->whereIn('plan', [Plan::Pro, Plan::Team])
             ->whereNotNull('trial_ends_at')
             ->where('trial_ends_at', '<=', now())
             ->orderBy('id')

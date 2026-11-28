@@ -2,19 +2,20 @@
 
 namespace App\Console\Commands;
 
+use App\Models\User;
 use App\Services\Billing\TeamTrialService;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
-#[Signature('billing:grant-trials {--existing : Grant a 90-day Team trial to existing free non-personal teams} {--dry-run : List eligible teams without starting trials} {--team=* : Limit to specific team ID(s) or slug(s)}')]
-#[Description('Idempotently grant Stripe-backed Team trials to eligible free teams (RUB-529)')]
+#[Signature('billing:grant-trials {--existing : Grant the one 90-day trial to existing people who never had one} {--dry-run : List who would get a trial without starting any} {--team=* : Limit to the owners of specific team ID(s) or slug(s)}')]
+#[Description('Idempotently grant the one 90-day trial: Team on a team the person owns, otherwise Pro on their personal workspace (RUB-498)')]
 class BillingGrantTrialsCommand extends Command
 {
     public function handle(TeamTrialService $trials): int
     {
         if (! $this->option('existing')) {
-            $this->error('Pass --existing to grant trials to current free teams.');
+            $this->error('Pass --existing to grant trials to current users who never had one.');
 
             return self::FAILURE;
         }
@@ -33,28 +34,31 @@ class BillingGrantTrialsCommand extends Command
             return self::FAILURE;
         }
 
-        $eligible = $trials->eligibleFreeTeamsQuery($filters)->get();
-
         if ($this->option('dry-run')) {
-            $this->info("Found {$eligible->count()} eligible team(s).");
-            foreach ($eligible as $team) {
-                $this->line("#{$team->id} {$team->slug} ({$team->name})");
-            }
+            $eligible = 0;
+
+            $trials->eligibleUsersQuery($filters)->eachById(function (User $user) use ($trials, &$eligible): void {
+                $target = $trials->backfillTarget($user);
+
+                if ($target === null) {
+                    return;
+                }
+
+                $eligible++;
+                $plan = $target->is_personal ? 'Pro' : 'Team';
+                $this->line("user #{$user->id} -> {$plan} trial on #{$target->id} {$target->slug}");
+            });
+
+            $this->info("Found {$eligible} eligible person(s).");
 
             return self::SUCCESS;
         }
 
-        $granted = 0;
-        foreach ($eligible as $team) {
-            if ($trials->start($team, $team->owner, 'migration')) {
-                $granted++;
-            }
-        }
-        $this->info("Granted {$granted} of {$eligible->count()} eligible trial(s).");
+        $result = $trials->grantToExistingUsers($filters);
+        $this->info("Granted {$result['granted']} of {$result['eligible']} eligible trial(s).");
 
-        if ($granted < $eligible->count()) {
-            $failed = $eligible->count() - $granted;
-            $this->warn("{$failed} team(s) failed to start a trial; check logs for details.");
+        if ($result['granted'] < $result['eligible']) {
+            $this->warn(($result['eligible'] - $result['granted']).' trial(s) were not started; check logs for details.');
 
             return self::FAILURE;
         }
