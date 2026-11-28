@@ -53,6 +53,7 @@ const concurrency = optionalInteger('MCP_LIVE_CONCURRENCY', 8, 2, 32);
 const supportedTools = new Set([
     'deploy_artifact',
     'search_artifacts',
+    'browse_library',
     'list_artifacts',
     'get_connection',
     'get_usage',
