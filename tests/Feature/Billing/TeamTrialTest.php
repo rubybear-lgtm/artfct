@@ -268,3 +268,86 @@ test('free_plan_rejects_search_by_description_with_upgrade_prompt', function () 
     expect(fn () => PlanGate::requireTeam($team, 'Search by description'))
         ->toThrow(PlanGateException::class, "isn't available for this workspace");
 });
+
+test('upgrading_a_personal_team_flashes_an_error_toast_when_trial_cannot_start', function () {
+    $user = User::factory()->create();
+    $personal = app(CreateTeam::class)->handle($user, "{$user->name}'s Team", isPersonal: true);
+
+    /** @var FakeBilling $billing */
+    $billing = app(BillingContract::class);
+    $billing->failTrialWith = new RuntimeException('Your account cannot currently make live charges.');
+
+    test()->actingAs($user)
+        ->post(route('teams.upgrade', $personal), ['name' => 'Composio Review'])
+        ->assertRedirect(route('teams.billing.show', ['team' => $personal->slug]))
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => "Your workspace is now a team, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening.",
+        ]);
+
+    $personal->refresh();
+    expect($personal->is_personal)->toBeFalse()
+        ->and($personal->plan)->toBe(Plan::Free)
+        ->and($personal->trial_started_at)->toBeNull()
+        ->and($personal->stripe_subscription_id)->toBeNull();
+});
+
+test('creating_a_team_flashes_an_error_toast_when_trial_cannot_start', function () {
+    $user = User::factory()->create();
+    app(CreateTeam::class)->handle($user, "{$user->name}'s Team", isPersonal: true);
+
+    /** @var FakeBilling $billing */
+    $billing = app(BillingContract::class);
+    $billing->failTrialWith = new RuntimeException('Your account cannot currently make live charges.');
+
+    $response = test()->actingAs($user)
+        ->post(route('teams.store'), ['name' => 'Blocked Trial Co']);
+
+    $team = Team::query()->where('name', 'Blocked Trial Co')->firstOrFail();
+
+    $response->assertRedirect(route('teams.edit', ['team' => $team->slug]))
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => "Team created, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening.",
+        ]);
+
+    expect($team->plan)->toBe(Plan::Free)
+        ->and($team->trial_started_at)->toBeNull()
+        ->and($team->stripe_subscription_id)->toBeNull();
+});
+
+test('grant_trials_command_supports_dry_run_team_filter_and_reports_failures', function () {
+    $this->freezeTime();
+    $first = Team::factory()->create(['name' => 'First Free', 'slug' => 'first-free', 'plan' => Plan::Free, 'is_personal' => false]);
+    $second = Team::factory()->create(['name' => 'Second Free', 'slug' => 'second-free', 'plan' => Plan::Free, 'is_personal' => false]);
+
+    test()->artisan('billing:grant-trials', ['--existing' => true, '--dry-run' => true])
+        ->expectsOutputToContain('Found 2 eligible team(s).')
+        ->expectsOutputToContain("#{$first->id} first-free (First Free)")
+        ->expectsOutputToContain("#{$second->id} second-free (Second Free)")
+        ->assertSuccessful();
+
+    expect($first->fresh()->trial_started_at)->toBeNull()
+        ->and($second->fresh()->trial_started_at)->toBeNull();
+
+    test()->artisan('billing:grant-trials', ['--existing' => true, '--team' => [(string) $first->id]])
+        ->expectsOutputToContain('Granted 1 of 1 eligible trial(s).')
+        ->assertSuccessful();
+
+    expect($first->fresh()->plan)->toBe(Plan::Team)
+        ->and($first->fresh()->trial_started_at)->not->toBeNull()
+        ->and($second->fresh()->plan)->toBe(Plan::Free)
+        ->and($second->fresh()->trial_started_at)->toBeNull();
+
+    /** @var FakeBilling $billing */
+    $billing = app(BillingContract::class);
+    $billing->failTrialWith = new RuntimeException('Stripe blocked');
+
+    test()->artisan('billing:grant-trials', ['--existing' => true, '--team' => ['second-free']])
+        ->expectsOutputToContain('Granted 0 of 1 eligible trial(s).')
+        ->expectsOutputToContain('1 team(s) failed to start a trial')
+        ->assertFailed();
+
+    expect($second->fresh()->plan)->toBe(Plan::Free)
+        ->and($second->fresh()->trial_started_at)->toBeNull();
+});

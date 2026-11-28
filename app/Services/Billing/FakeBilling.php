@@ -5,6 +5,7 @@ namespace App\Services\Billing;
 use App\Enums\BillingPrice;
 use App\Models\Team;
 use Illuminate\Support\Str;
+use Throwable;
 
 final class FakeBilling implements BillingContract
 {
@@ -19,6 +20,8 @@ final class FakeBilling implements BillingContract
 
     /** @var list<string> lookup keys resolved during this process */
     public array $resolvedLookupKeys = [];
+
+    public ?Throwable $failTrialWith = null;
 
     public function createCheckoutSession(Team $team, BillingPrice $price): string
     {
@@ -54,6 +57,10 @@ final class FakeBilling implements BillingContract
         $customer = $team->stripe_customer_id ?? 'cus_test_'.Str::random(10);
         if ($team->stripe_customer_id === null) {
             $team->forceFill(['stripe_customer_id' => $customer])->save();
+        }
+
+        if ($this->failTrialWith !== null) {
+            throw $this->failTrialWith;
         }
 
         $subscriptionId = 'sub_trial_'.Str::random(16);
