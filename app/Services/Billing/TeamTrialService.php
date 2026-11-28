@@ -116,7 +116,7 @@ final class TeamTrialService
                 return false;
             }
 
-            if (! $this->isActive($lockedFrom) || ! $this->isEligibleWorkspace($lockedTo)) {
+            if (! $lockedFrom->is_personal || ! $this->isActive($lockedFrom) || ! $this->isEligibleWorkspace($lockedTo)) {
                 return false;
             }
 
@@ -161,11 +161,23 @@ final class TeamTrialService
      */
     public function convertRunningTrialToTeam(Team $team): void
     {
-        if (! $this->isActive($team) || PlanGate::is($team, Plan::Team)) {
+        $converted = DB::transaction(function () use ($team): bool {
+            $locked = Team::query()->whereKey($team->getKey())->lockForUpdate()->first();
+
+            if ($locked === null || ! $this->isActive($locked) || PlanGate::is($locked, Plan::Team)) {
+                return false;
+            }
+
+            $locked->forceFill(['plan' => Plan::Team])->save();
+
+            return true;
+        });
+
+        if (! $converted) {
             return;
         }
 
-        $team->forceFill(['plan' => Plan::Team])->save();
+        $team->refresh();
 
         $this->limitsWriter->push($team);
         $this->analytics->trialStarted($team->owner, $team, 'conversion', $this->daysLeft($team), Plan::Team);

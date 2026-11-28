@@ -197,6 +197,22 @@ test('a_stale_copy_of_the_personal_workspace_cannot_move_the_clock_a_second_time
         ->and($personal->fresh()->plan)->toBe(Plan::Free);
 });
 
+test('a_stale_copy_cannot_convert_a_workspace_whose_trial_already_moved_to_a_team', function () {
+    $user = signedUpPerson();
+    $personal = $user->personalTeam();
+    app(TeamTrialService::class)->start($personal, $user, 'signup');
+    $staleCopy = $personal->fresh();
+
+    $team = app(CreateTeam::class)->handle($user, 'Moved First Co');
+
+    app(TeamTrialService::class)->convertRunningTrialToTeam($staleCopy);
+
+    expect($personal->fresh()->plan)->toBe(Plan::Free)
+        ->and($personal->fresh()->trial_ends_at)->toBeNull()
+        ->and($team->fresh()->plan)->toBe(Plan::Team)
+        ->and($team->fresh()->trial_ends_at)->not->toBeNull();
+});
+
 test('converting_a_personal_workspace_on_a_pro_trial_moves_the_remaining_days_to_the_team', function () {
     $this->freezeTime();
     $user = signedUpPerson();
