@@ -3,7 +3,6 @@
 namespace App\Services\Billing;
 
 use App\Enums\BillingPrice;
-use App\Enums\Plan;
 use App\Models\Team;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
