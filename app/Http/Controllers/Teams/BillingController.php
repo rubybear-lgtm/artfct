@@ -49,7 +49,7 @@ class BillingController extends Controller
                 'storageExceeded' => $status->storageExceeded,
                 'artifactsExceeded' => $status->artifactsExceeded,
             ];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             $usage = null;
         }
 
