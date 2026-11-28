@@ -40,6 +40,7 @@ export type CurrentTeam = {
     role: 'admin' | 'member' | 'viewer' | null;
     isAdmin: boolean;
     onTrial?: boolean;
+    trialPlan?: 'pro' | 'team' | null;
     trialDaysLeft?: number | null;
     trialEndsAt?: string | null;
 } | null;

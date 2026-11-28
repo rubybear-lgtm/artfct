@@ -23,8 +23,15 @@ final class FakeBilling implements BillingContract
 
     public ?Throwable $failTrialWith = null;
 
+    /** Test hook: Stripe refuses to create a Checkout session (for example the account cannot charge yet). */
+    public ?Throwable $failCheckoutWith = null;
+
     public function createCheckoutSession(Team $team, BillingPrice $price): string
     {
+        if ($this->failCheckoutWith !== null) {
+            throw $this->failCheckoutWith;
+        }
+
         $sessionId = 'cs_test_'.Str::random(16);
         $this->checkoutSessions[$sessionId] = [
             'team_slug' => $team->slug,

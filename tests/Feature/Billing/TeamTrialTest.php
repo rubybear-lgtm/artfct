@@ -34,6 +34,29 @@ beforeEach(function () {
     $analytics->reset();
 });
 
+/**
+ * A trial started before RUB-498, when Stripe ran it. These are still in
+ * flight at release, so their expiry stays covered.
+ */
+function legacyStripeTrialTeam(): Team
+{
+    $team = Team::factory()->create(['plan' => Plan::Free, 'is_personal' => false]);
+
+    /** @var FakeBilling $billing */
+    $billing = app(BillingContract::class);
+    $subscription = $billing->createTrialSubscription($team);
+
+    $team->forceFill([
+        'plan' => Plan::Team,
+        'stripe_customer_id' => $subscription['customer'],
+        'stripe_subscription_id' => $subscription['id'],
+        'trial_started_at' => now(),
+        'trial_ends_at' => Carbon\Carbon::createFromTimestamp($subscription['trial_end']),
+    ])->save();
+
+    return $team->fresh();
+}
+
 test('new_team_starting_team_gets_full_team_features_and_ninety_day_trial', function () {
     $this->freezeTime();
     $user = User::factory()->create();
@@ -44,7 +67,8 @@ test('new_team_starting_team_gets_full_team_features_and_ninety_day_trial', func
     expect($team->plan)->toBe(Plan::Team)
         ->and($team->trial_started_at)->not->toBeNull()
         ->and($team->trial_ends_at?->timestamp)->toBe(now()->addDays(90)->timestamp)
-        ->and($team->stripe_subscription_id)->not->toBeNull()
+        ->and($team->stripe_subscription_id)->toBeNull()
+        ->and($team->stripe_customer_id)->toBeNull()
         ->and(PlanGate::hasTeamFeatures($team))->toBeTrue();
 
     expect(fn () => PlanGate::requireTeam($team, 'Search by description'))
@@ -54,10 +78,7 @@ test('new_team_starting_team_gets_full_team_features_and_ninety_day_trial', func
 
     /** @var FakeBilling $billing */
     $billing = app(BillingContract::class);
-    expect($billing->subscriptions[$team->stripe_subscription_id]['status'] ?? null)->toBe('trialing')
-        ->and($billing->subscriptions[$team->stripe_subscription_id]['trial_period_days'] ?? null)->toBe(90)
-        ->and($billing->subscriptions[$team->stripe_subscription_id]['lookup_key'] ?? null)->toBe(BillingPrice::TeamMonthly->value)
-        ->and($billing->subscriptions[$team->stripe_subscription_id]['seat_count'] ?? null)->toBe(1);
+    expect($billing->subscriptions)->toBe([]);
 });
 
 test('at_trial_end_plus_one_second_team_is_free_features_upgrade_prompt_artifacts_intact_no_charge', function () {
@@ -65,7 +86,6 @@ test('at_trial_end_plus_one_second_team_is_free_features_upgrade_prompt_artifact
     $user = User::factory()->create();
     $team = app(CreateTeam::class)->handle($user, 'Expires Co');
     $admin = memberOfTeam($team, TeamRole::Admin);
-    $subscriptionId = $team->fresh()->stripe_subscription_id;
 
     $this->travelTo(now()->addDays(90)->addSecond());
 
@@ -85,15 +105,30 @@ test('at_trial_end_plus_one_second_team_is_free_features_upgrade_prompt_artifact
 
     /** @var FakeBilling $billing */
     $billing = app(BillingContract::class);
-    expect($billing->charges)->toBe([])
+    expect($billing->charges)->toBe([])->and($billing->subscriptions)->toBe([]);
+});
+
+test('a_stripe_run_trial_from_before_rub_498_is_still_cancelled_with_no_charge_when_it_ends', function () {
+    $this->freezeTime();
+    $team = legacyStripeTrialTeam();
+    $subscriptionId = $team->stripe_subscription_id;
+
+    $this->travelTo(now()->addDays(90)->addSecond());
+    Artisan::call('billing:expire-trials');
+
+    /** @var FakeBilling $billing */
+    $billing = app(BillingContract::class);
+    expect($team->fresh()->plan)->toBe(Plan::Free)
+        ->and($team->fresh()->stripe_subscription_id)->toBeNull()
+        ->and($billing->charges)->toBe([])
         ->and($billing->subscriptions[$subscriptionId]['status'] ?? null)->toBe('canceled');
 });
 
 test('expire_does_not_cancel_subscription_converted_to_active_after_card_added', function () {
     $this->freezeTime();
     $user = User::factory()->create();
-    $team = app(CreateTeam::class)->handle($user, 'Portal Convert Co');
-    $subscriptionId = $team->fresh()->stripe_subscription_id;
+    $team = legacyStripeTrialTeam();
+    $subscriptionId = $team->stripe_subscription_id;
     expect($subscriptionId)->not->toBeNull();
 
     /** @var FakeBilling $billing */
@@ -117,8 +152,8 @@ test('expire_does_not_cancel_subscription_converted_to_active_after_card_added',
 test('expire_preserves_past_due_converted_trial_without_free_drop', function () {
     $this->freezeTime();
     $user = User::factory()->create();
-    $team = app(CreateTeam::class)->handle($user, 'Past Due Convert Co');
-    $subscriptionId = $team->fresh()->stripe_subscription_id;
+    $team = legacyStripeTrialTeam();
+    $subscriptionId = $team->stripe_subscription_id;
     expect($subscriptionId)->not->toBeNull();
 
     /** @var FakeBilling $billing */
@@ -177,12 +212,14 @@ test('upgrading_mid_trial_through_paid_checkout_clears_trial_state', function ()
 
 test('existing_free_teams_get_a_trial_at_migration_time_and_migration_is_idempotent', function () {
     $this->freezeTime();
-    $free = Team::factory()->create(['plan' => Plan::Free, 'is_personal' => false]);
-    $personal = Team::factory()->personal()->create(['plan' => Plan::Free]);
+    $freeOwner = User::factory()->create();
+    $free = Team::factory()->create(['plan' => Plan::Free, 'is_personal' => false, 'owner_user_id' => $freeOwner->id]);
+    $paidOwner = User::factory()->create();
     $paid = Team::factory()->create([
         'plan' => Plan::Team,
         'stripe_subscription_id' => 'sub_paid',
         'stripe_customer_id' => 'cus_paid',
+        'owner_user_id' => $paidOwner->id,
     ]);
 
     Artisan::call('billing:grant-trials', ['--existing' => true]);
@@ -192,7 +229,7 @@ test('existing_free_teams_get_a_trial_at_migration_time_and_migration_is_idempot
     expect($free->plan)->toBe(Plan::Team)
         ->and($free->trial_started_at)->not->toBeNull()
         ->and($free->trial_ends_at?->timestamp)->toBe(now()->addDays(90)->timestamp)
-        ->and($personal->fresh()->trial_started_at)->toBeNull()
+        ->and($free->stripe_subscription_id)->toBeNull()
         ->and($paid->fresh()->trial_started_at)->toBeNull();
 });
 
@@ -230,7 +267,7 @@ test('trial_started_and_trial_ended_posthog_events_fire_with_listed_props', func
     expect($ended)->toHaveCount(1);
     $endProps = $ended[0]['properties'];
     expect($endProps)->toHaveKeys(['team_id', 'plan', 'source', 'actor_is_bot', 'is_internal'])
-        ->and($endProps['plan'])->toBe(Plan::Free->value)
+        ->and($endProps['plan'])->toBe(Plan::Team->value)
         ->and($endProps)->not->toHaveKey('email');
 });
 
@@ -239,7 +276,7 @@ test('marketing_copy_describes_the_ninety_day_trial_and_flat_pricing', function 
     $chrome = file_get_contents(resource_path('js/components/site-chrome.tsx'));
     $terms = file_get_contents(resource_path('js/pages/legal/terms.tsx'));
 
-    expect($chrome)->toContain('Try Team free for 90 days')
+    expect($chrome)->toContain('Start your 90-day free trial')
         ->and($landing)->toContain('Free for 90 days, no card needed')
         ->and($landing)->toContain('$49/month for up to 10 people, bots free')
         ->and($landing)->toContain('$5/month')
@@ -269,20 +306,16 @@ test('free_plan_rejects_search_by_description_with_upgrade_prompt', function () 
         ->toThrow(PlanGateException::class, "isn't available for this workspace");
 });
 
-test('upgrading_a_personal_team_flashes_an_error_toast_when_trial_cannot_start', function () {
-    $user = User::factory()->create();
+test('upgrading_a_personal_team_after_the_trial_was_used_flashes_a_plain_toast_and_stays_free', function () {
+    $user = User::factory()->create(['trial_claimed_at' => now()->subYear()]);
     $personal = app(CreateTeam::class)->handle($user, "{$user->name}'s Team", isPersonal: true);
-
-    /** @var FakeBilling $billing */
-    $billing = app(BillingContract::class);
-    $billing->failTrialWith = new RuntimeException('Your account cannot currently make live charges.');
 
     test()->actingAs($user)
         ->post(route('teams.upgrade', $personal), ['name' => 'Composio Review'])
         ->assertRedirect(route('teams.billing.show', ['team' => $personal->slug]))
         ->assertInertiaFlash('toast', [
-            'type' => 'error',
-            'message' => "Your workspace is now a team, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening.",
+            'type' => 'success',
+            'message' => 'Your workspace is now a team.',
         ]);
 
     $personal->refresh();
@@ -292,23 +325,19 @@ test('upgrading_a_personal_team_flashes_an_error_toast_when_trial_cannot_start',
         ->and($personal->stripe_subscription_id)->toBeNull();
 });
 
-test('creating_a_team_flashes_an_error_toast_when_trial_cannot_start', function () {
-    $user = User::factory()->create();
+test('creating_a_team_after_the_trial_was_used_flashes_a_plain_toast_and_stays_free', function () {
+    $user = User::factory()->create(['trial_claimed_at' => now()->subYear()]);
     app(CreateTeam::class)->handle($user, "{$user->name}'s Team", isPersonal: true);
 
-    /** @var FakeBilling $billing */
-    $billing = app(BillingContract::class);
-    $billing->failTrialWith = new RuntimeException('Your account cannot currently make live charges.');
-
     $response = test()->actingAs($user)
-        ->post(route('teams.store'), ['name' => 'Blocked Trial Co']);
+        ->post(route('teams.store'), ['name' => 'Used Trial Co']);
 
-    $team = Team::query()->where('name', 'Blocked Trial Co')->firstOrFail();
+    $team = Team::query()->where('name', 'Used Trial Co')->firstOrFail();
 
     $response->assertRedirect(route('teams.edit', ['team' => $team->slug]))
         ->assertInertiaFlash('toast', [
-            'type' => 'error',
-            'message' => "Team created, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening.",
+            'type' => 'success',
+            'message' => 'Team created.',
         ]);
 
     expect($team->plan)->toBe(Plan::Free)
@@ -316,15 +345,17 @@ test('creating_a_team_flashes_an_error_toast_when_trial_cannot_start', function 
         ->and($team->stripe_subscription_id)->toBeNull();
 });
 
-test('grant_trials_command_supports_dry_run_team_filter_and_reports_failures', function () {
+test('grant_trials_command_supports_dry_run_and_team_filter', function () {
     $this->freezeTime();
-    $first = Team::factory()->create(['name' => 'First Free', 'slug' => 'first-free', 'plan' => Plan::Free, 'is_personal' => false]);
-    $second = Team::factory()->create(['name' => 'Second Free', 'slug' => 'second-free', 'plan' => Plan::Free, 'is_personal' => false]);
+    $firstOwner = User::factory()->create();
+    $secondOwner = User::factory()->create();
+    $first = Team::factory()->create(['name' => 'First Free', 'slug' => 'first-free', 'plan' => Plan::Free, 'is_personal' => false, 'owner_user_id' => $firstOwner->id]);
+    $second = Team::factory()->create(['name' => 'Second Free', 'slug' => 'second-free', 'plan' => Plan::Free, 'is_personal' => false, 'owner_user_id' => $secondOwner->id]);
 
     test()->artisan('billing:grant-trials', ['--existing' => true, '--dry-run' => true])
-        ->expectsOutputToContain('Found 2 eligible team(s).')
-        ->expectsOutputToContain("#{$first->id} first-free (First Free)")
-        ->expectsOutputToContain("#{$second->id} second-free (Second Free)")
+        ->expectsOutputToContain('Found 2 eligible person(s).')
+        ->expectsOutputToContain("user #{$firstOwner->id} -> Team trial on #{$first->id} first-free")
+        ->expectsOutputToContain("user #{$secondOwner->id} -> Team trial on #{$second->id} second-free")
         ->assertSuccessful();
 
     expect($first->fresh()->trial_started_at)->toBeNull()
@@ -337,18 +368,6 @@ test('grant_trials_command_supports_dry_run_team_filter_and_reports_failures', f
     expect($first->fresh()->plan)->toBe(Plan::Team)
         ->and($first->fresh()->trial_started_at)->not->toBeNull()
         ->and($second->fresh()->plan)->toBe(Plan::Free)
-        ->and($second->fresh()->trial_started_at)->toBeNull();
-
-    /** @var FakeBilling $billing */
-    $billing = app(BillingContract::class);
-    $billing->failTrialWith = new RuntimeException('Stripe blocked');
-
-    test()->artisan('billing:grant-trials', ['--existing' => true, '--team' => ['second-free']])
-        ->expectsOutputToContain('Granted 0 of 1 eligible trial(s).')
-        ->expectsOutputToContain('1 team(s) failed to start a trial')
-        ->assertFailed();
-
-    expect($second->fresh()->plan)->toBe(Plan::Free)
         ->and($second->fresh()->trial_started_at)->toBeNull();
 });
 
@@ -372,7 +391,7 @@ test('upgrading_and_creating_teams_flash_success_toasts_when_trial_starts', func
         ->assertRedirect(route('teams.billing.show', ['team' => $personal->slug]))
         ->assertInertiaFlash('toast', [
             'type' => 'success',
-            'message' => 'Your workspace is now a team.',
+            'message' => 'Your workspace is now a team. Your 90-day Team trial is running.',
         ]);
 
     $response = test()->actingAs($user)

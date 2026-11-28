@@ -17,6 +17,9 @@ Schedule::command('billing:sync-seats')->daily();
 // Local safety net if Stripe's subscription.deleted for a trial is delayed.
 Schedule::command('billing:expire-trials')->hourly()->withoutOverlapping();
 
+// RUB-498: Artfct-run trials have no Stripe `trial_will_end`, so remind the owner ourselves.
+Schedule::command('billing:send-trial-reminders')->dailyAt('09:00')->withoutOverlapping();
+
 // Keeps customer-facing MCP activity bounded without affecting live calls.
 Schedule::command('mcp:prune-activity')->dailyAt('02:15')->withoutOverlapping();
 

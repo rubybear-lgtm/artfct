@@ -11,12 +11,18 @@ use App\Notifications\Teams\TrialEndingSoon;
 use App\Services\Analytics\ProductAnalytics;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * RUB-529: start, remind, and expire the 90-day Team trial on
- * `artfct_team_monthly`. Stripe cancels with no charge when no card is added.
+ * RUB-498: the 90-day trial is one per person and run by Artfct, with no
+ * Stripe call and no Stripe customer. A personal workspace gets a Pro trial,
+ * a team gets a Team trial. `users.trial_claimed_at` is the one-trial record;
+ * when a team is made during a Pro trial the clock moves to the team.
+ *
+ * Trials started under RUB-529 still carry a Stripe subscription; those keep
+ * their Stripe-aware expiry until they end.
  */
 final class TeamTrialService
 {
@@ -26,55 +32,140 @@ final class TeamTrialService
         private readonly ProductAnalytics $analytics,
     ) {}
 
+    public function canClaim(User $user): bool
+    {
+        return $user->trial_claimed_at === null && ! $user->isBot();
+    }
+
+    /**
+     * Start the person's one trial on `$team`: Pro on a personal workspace,
+     * Team on a team. Returns false when they already used it or the
+     * workspace is not eligible.
+     */
     public function start(Team $team, ?User $actor = null, string $source = 'web'): bool
     {
-        if ($team->is_personal) {
+        $actor ??= $team->owner;
+
+        if ($actor === null) {
             return false;
         }
 
-        if ($team->trial_started_at !== null) {
+        $started = DB::transaction(function () use ($team, $actor): ?Plan {
+            $lockedUser = User::query()->whereKey($actor->id)->lockForUpdate()->first();
+            $lockedTeam = Team::query()->whereKey($team->id)->lockForUpdate()->first();
+
+            if ($lockedUser === null || $lockedTeam === null || ! $this->canClaim($lockedUser)) {
+                return null;
+            }
+
+            if (! $this->isEligibleWorkspace($lockedTeam)) {
+                return null;
+            }
+
+            $plan = $lockedTeam->is_personal ? Plan::Pro : Plan::Team;
+
+            $lockedTeam->forceFill([
+                'plan' => $plan,
+                'payment_status' => PaymentStatus::Active,
+                'trial_started_at' => now(),
+                'trial_ends_at' => now()->addDays($this->trialDays()),
+                'trial_reminder_sent_at' => null,
+            ])->save();
+
+            $lockedUser->forceFill(['trial_claimed_at' => now()])->save();
+
+            return $plan;
+        });
+
+        if ($started === null) {
             return false;
         }
 
-        if ($team->stripe_subscription_id !== null && $team->trial_ends_at === null) {
-            return false;
-        }
-
-        try {
-            $subscription = $this->billing->createTrialSubscription($team);
-        } catch (Throwable $exception) {
-            Log::warning('Team trial subscription could not be created in Stripe.', [
-                'team_id' => $team->id,
-                'exception' => $exception->getMessage(),
-            ]);
-            report($exception);
-
-            return false;
-        }
-
-        $endsAt = Carbon::createFromTimestamp($subscription['trial_end']);
-
-        $team->forceFill([
-            'plan' => Plan::Team,
-            'payment_status' => PaymentStatus::Active,
-            'stripe_customer_id' => $team->stripe_customer_id ?? $subscription['customer'],
-            'stripe_subscription_id' => $subscription['id'],
-            'trial_started_at' => now(),
-            'trial_ends_at' => $endsAt,
-            'seats_billed' => 1,
-        ])->save();
-
+        $team->refresh();
+        $actor->refresh();
         $this->limitsWriter->push($team);
-        $this->analytics->trialStarted($actor, $team, $source, $this->daysLeft($team));
+        $this->analytics->trialStarted($actor, $team, $source, $this->daysLeft($team), $started);
 
         return true;
+    }
+
+    /**
+     * RUB-498: a team made during a Pro trial takes over the remaining days.
+     * The new team becomes a Team trial that ends on the same date, and the
+     * personal workspace goes back to Free. Nothing is deleted and no new
+     * trial is claimed.
+     */
+    public function moveClock(Team $from, Team $to): bool
+    {
+        if ($from->is($to) || ! $this->isActive($from) || ! $this->isEligibleWorkspace($to)) {
+            return false;
+        }
+
+        $endsAt = $from->trial_ends_at;
+        $startedAt = $from->trial_started_at;
+        $reminderSentAt = $from->trial_reminder_sent_at;
+        $fromPlan = $from->plan ?? Plan::Pro;
+
+        DB::transaction(function () use ($from, $to, $endsAt, $startedAt, $reminderSentAt): void {
+            $from->forceFill([
+                'plan' => Plan::Free,
+                'trial_ends_at' => null,
+                'trial_reminder_sent_at' => null,
+            ])->save();
+
+            $to->forceFill([
+                'plan' => Plan::Team,
+                'payment_status' => PaymentStatus::Active,
+                'trial_started_at' => $startedAt,
+                'trial_ends_at' => $endsAt,
+                'trial_reminder_sent_at' => $reminderSentAt,
+            ])->save();
+        });
+
+        $this->limitsWriter->push($from);
+        $this->limitsWriter->push($to);
+        $this->analytics->trialStarted($to->owner, $to, 'conversion', $this->daysLeft($to), Plan::Team);
+
+        return true;
+    }
+
+    /**
+     * A personal workspace that held a running Pro trial has just become a
+     * team: the same record keeps its end date and now grants Team.
+     */
+    public function convertRunningTrialToTeam(Team $team): void
+    {
+        if (! $this->isActive($team) || $team->plan === Plan::Team) {
+            return;
+        }
+
+        $team->forceFill(['plan' => Plan::Team])->save();
+
+        $this->limitsWriter->push($team);
+        $this->analytics->trialStarted($team->owner, $team, 'conversion', $this->daysLeft($team), Plan::Team);
+    }
+
+    /**
+     * A workspace can start or receive a trial only while it is Free and has
+     * never held a subscription (a comped or paid workspace is left alone).
+     */
+    public function isEligibleWorkspace(Team $team): bool
+    {
+        return $team->plan === Plan::Free
+            && $team->stripe_subscription_id === null
+            && $team->trial_ends_at === null;
+    }
+
+    private function trialDays(): int
+    {
+        return (int) config('billing.trial_days', 90);
     }
 
     public function isActive(Team $team): bool
     {
         return $team->trial_ends_at !== null
             && $team->trial_ends_at->isFuture()
-            && PlanGate::is($team, Plan::Team);
+            && PlanGate::isAny($team, Plan::Pro, Plan::Team);
     }
 
     public function expireIfDue(Team $team): bool
@@ -83,7 +174,7 @@ final class TeamTrialService
             return false;
         }
 
-        if (! PlanGate::is($team, Plan::Team)) {
+        if (! PlanGate::isAny($team, Plan::Pro, Plan::Team)) {
             return false;
         }
 
@@ -96,10 +187,11 @@ final class TeamTrialService
             return false;
         }
 
-        if (PlanGate::is($team, Plan::Free) && $team->stripe_subscription_id === null) {
+        if (PlanGate::is($team, Plan::Free)) {
             return false;
         }
 
+        $trialPlan = $team->plan ?? Plan::Team;
         $subscriptionId = $team->stripe_subscription_id;
         if ($subscriptionId !== null) {
             try {
@@ -157,27 +249,29 @@ final class TeamTrialService
         ])->save();
 
         $this->limitsWriter->push($team);
-        $this->recordTrialEndedAnalytics($team, $source);
+        $this->recordTrialEndedAnalytics($team, $source, $trialPlan);
 
         return true;
     }
 
-    public function recordTrialEndedAnalytics(Team $team, string $source): void
+    public function recordTrialEndedAnalytics(Team $team, string $source, Plan $trialPlan): void
     {
-        $this->analytics->trialEnded(null, $team, $source);
+        $this->analytics->trialEnded(null, $team, $source, $trialPlan);
     }
 
     /**
-     * @param  list<string>|null  $teamFilters  Optional team IDs or slugs to limit the query to.
-     * @return Builder<Team>
+     * RUB-498 release backfill: people who never had a trial. Bots and
+     * deactivated accounts are skipped.
+     *
+     * @param  list<string>|null  $teamFilters  Optional team IDs or slugs; limits to the owners of those teams.
+     * @return Builder<User>
      */
-    public function eligibleFreeTeamsQuery(?array $teamFilters = null): Builder
+    public function eligibleUsersQuery(?array $teamFilters = null): Builder
     {
-        $query = Team::query()
-            ->where('is_personal', false)
-            ->where('plan', Plan::Free)
-            ->whereNull('trial_started_at')
-            ->whereNull('stripe_subscription_id')
+        $query = User::query()
+            ->whereNull('trial_claimed_at')
+            ->where('is_bot', false)
+            ->whereNull('deactivated_at')
             ->orderBy('id');
 
         if ($teamFilters !== null && $teamFilters !== []) {
@@ -188,32 +282,69 @@ final class TeamTrialService
                 }
             }
 
-            $query->where(function (Builder $filtered) use ($ids, $teamFilters): void {
-                if ($ids !== []) {
-                    $filtered->orWhereIn('id', $ids);
-                }
-                $filtered->orWhereIn('slug', $teamFilters);
-            });
+            $query->whereIn('id', Team::query()
+                ->where(function (Builder $filtered) use ($ids, $teamFilters): void {
+                    if ($ids !== []) {
+                        $filtered->orWhereIn('id', $ids);
+                    }
+                    $filtered->orWhereIn('slug', $teamFilters);
+                })
+                ->whereNotNull('owner_user_id')
+                ->select('owner_user_id'));
         }
 
         return $query;
     }
 
     /**
-     * @param  list<string>|null  $teamFilters  Optional team IDs or slugs to limit the grant to.
+     * Where a backfilled trial lands: a team the person owns, else their
+     * personal workspace. A person whose team is comped or paid is skipped,
+     * as is a personal workspace that already pays.
      */
-    public function grantToExistingFreeTeams(?array $teamFilters = null): int
+    public function backfillTarget(User $user): ?Team
     {
+        $owned = Team::query()
+            ->where('owner_user_id', $user->id)
+            ->orderBy('is_personal')
+            ->orderBy('id')
+            ->get();
+
+        $teams = $owned->where('is_personal', false);
+
+        if ($teams->isNotEmpty()) {
+            return $teams->first(fn (Team $team): bool => $this->isEligibleWorkspace($team));
+        }
+
+        $personal = $owned->firstWhere('is_personal', true) ?? $user->personalTeam();
+
+        return $personal !== null && $this->isEligibleWorkspace($personal) ? $personal : null;
+    }
+
+    /**
+     * @param  list<string>|null  $teamFilters  Optional team IDs or slugs to limit the grant to.
+     * @return array{eligible: int, granted: int}
+     */
+    public function grantToExistingUsers(?array $teamFilters = null): array
+    {
+        $eligible = 0;
         $granted = 0;
 
-        $this->eligibleFreeTeamsQuery($teamFilters)
-            ->eachById(function (Team $team) use (&$granted): void {
-                if ($this->start($team, $team->owner, 'migration')) {
+        $this->eligibleUsersQuery($teamFilters)
+            ->eachById(function (User $user) use (&$eligible, &$granted): void {
+                $target = $this->backfillTarget($user);
+
+                if ($target === null) {
+                    return;
+                }
+
+                $eligible++;
+
+                if ($this->start($target, $user, 'migration')) {
                     $granted++;
                 }
             });
 
-        return $granted;
+        return ['eligible' => $eligible, 'granted' => $granted];
     }
 
     public function markReminderSent(Team $team): void
@@ -228,6 +359,25 @@ final class TeamTrialService
         if ($recipient !== null) {
             $recipient->notify(new TrialEndingSoon($team, $this->daysLeft($team)));
         }
+    }
+
+    /**
+     * Trials that end within the reminder window and have not been reminded.
+     * Stripe-backed legacy trials get their reminder from Stripe's
+     * `trial_will_end`, so they are left out here.
+     *
+     * @return Builder<Team>
+     */
+    public function dueForReminderQuery(): Builder
+    {
+        return Team::query()
+            ->whereIn('plan', [Plan::Pro, Plan::Team])
+            ->whereNull('stripe_subscription_id')
+            ->whereNotNull('trial_ends_at')
+            ->where('trial_ends_at', '>', now())
+            ->where('trial_ends_at', '<=', now()->addDays((int) config('billing.trial_reminder_days', 7)))
+            ->whereNull('trial_reminder_sent_at')
+            ->orderBy('id');
     }
 
     public function daysLeft(Team $team): int

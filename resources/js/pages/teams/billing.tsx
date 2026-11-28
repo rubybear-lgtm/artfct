@@ -35,7 +35,10 @@ interface Props {
         plan: 'free' | 'pro' | 'team' | 'enterprise';
         paymentStatus: 'active' | 'past_due';
         hasSubscription: boolean;
+        isPersonal: boolean;
         onTrial: boolean;
+        trialPlan: 'pro' | 'team' | null;
+        canStartTrial: boolean;
         trialDaysLeft: number | null;
         trialEndsAt: string | null;
         seatsBilled: number | null;
@@ -164,6 +167,7 @@ export default function Billing({
     checkout,
 }: Props) {
     const paid = team.plan !== 'free' && !team.onTrial;
+    const trialLabel = team.trialPlan ? PLAN_DISPLAY_NAMES[team.trialPlan] : 'Team';
     const awaitingWebhook = checkout === 'success' && !paid;
     const [pollExhausted, setPollExhausted] = useState(false);
     const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -254,9 +258,11 @@ export default function Billing({
                         }
                         data-testid="billing-trial-banner"
                     >
-                        Team trial: {team.trialDaysLeft} day
-                        {team.trialDaysLeft === 1 ? '' : 's'} left. After that
-                        you keep Free — no charge, nothing deleted.
+                        {trialLabel} trial: {team.trialDaysLeft} day
+                        {team.trialDaysLeft === 1 ? '' : 's'} left. Add a card
+                        any time to keep your plan and be charged right away.
+                        If the trial ends first you keep Free: no charge, and
+                        nothing is deleted.
                     </Alert>
                 )}
                 {team.cancelAtPeriodEnd && (
@@ -288,16 +294,18 @@ export default function Billing({
                                 }
                             >
                                 {team.onTrial
-                                    ? 'Team trial'
+                                    ? `${trialLabel} trial`
                                     : PLAN_DISPLAY_NAMES[team.plan]}
                             </Badge>
                         </CardTitle>
                         <CardDescription>
                             {team.onTrial
-                                ? `Full Team features while the trial lasts. ${peopleCountLabel(team.activeSeats)} on this workspace.`
+                                ? `Full ${trialLabel} features while the trial lasts. ${peopleCountLabel(team.activeSeats)} on this workspace.`
                                 : paid
                                   ? `${peopleCountLabel(team.activeSeats)} on this workspace.${team.renewsAt && !team.cancelAtPeriodEnd ? ` Renews ${formatLocalDate(team.renewsAt, reader, {})}.` : ''}`
-                                  : 'Free plan. Upgrade to Pro or Team when you need more.'}
+                                  : team.canStartTrial
+                                    ? 'Free plan. You have one 90-day trial, no card needed.'
+                                    : 'Free plan. Upgrade to Pro or Team when you need more.'}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="flex flex-col gap-4">
@@ -338,7 +346,6 @@ export default function Billing({
                                     {(!paid || team.onTrial) && (
                                         <>
                                             <Button
-                                                disabled={!stripeConfigured}
                                                 className="max-w-full whitespace-normal"
                                                 onClick={() =>
                                                     startCheckout('pro')
@@ -349,18 +356,19 @@ export default function Billing({
                                                     : prices.proMonthly}{' '}
                                                 · Pro
                                             </Button>
-                                            <Button
-                                                disabled={!stripeConfigured}
-                                                className="max-w-full whitespace-normal"
-                                                onClick={() =>
-                                                    startCheckout('team')
-                                                }
-                                            >
-                                                {yearly
-                                                    ? prices.teamYearly
-                                                    : prices.teamMonthly}{' '}
-                                                · Team
-                                            </Button>
+                                            {!team.isPersonal && (
+                                                <Button
+                                                    className="max-w-full whitespace-normal"
+                                                    onClick={() =>
+                                                        startCheckout('team')
+                                                    }
+                                                >
+                                                    {yearly
+                                                        ? prices.teamYearly
+                                                        : prices.teamMonthly}{' '}
+                                                    · Team
+                                                </Button>
+                                            )}
                                         </>
                                     )}
                                     {team.plan === 'pro' &&
@@ -381,7 +389,6 @@ export default function Billing({
                                             </Button>
                                         ) : (
                                             <Button
-                                                disabled={!stripeConfigured}
                                                 className="max-w-full whitespace-normal"
                                                 onClick={() =>
                                                     startCheckout('team')
@@ -429,12 +436,32 @@ export default function Billing({
                             (team.plan === 'pro' && !team.hasSubscription)) &&
                             !stripeConfigured && (
                                 <p className="text-sm text-muted-foreground">
-                                    Payments are not enabled on this environment
-                                    yet.
+                                    Payments are not switched on yet, so upgrade
+                                    buttons will say so instead of charging.
+                                    Your trial and Free plan keep working.
                                 </p>
                             )}
-                        {(team.hasSubscription || team.onTrial) &&
-                            canManage && (
+                        {team.canStartTrial && canManage && (
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Button
+                                    data-testid="start-trial"
+                                    onClick={() =>
+                                        router.post(
+                                            teams.billing.trial.url({
+                                                team: team.slug,
+                                            }),
+                                        )
+                                    }
+                                >
+                                    Start my 90-day trial
+                                </Button>
+                                <span className="text-sm text-muted-foreground">
+                                    {team.isPersonal ? 'Pro' : 'Team'} features,
+                                    no card. One trial per person.
+                                </span>
+                            </div>
+                        )}
+                        {team.hasSubscription && canManage && (
                                 <div className="flex flex-wrap items-center gap-3">
                                     <Button
                                         variant="outline"
@@ -497,9 +524,7 @@ export default function Billing({
                     </CardContent>
                 </Card>
 
-                {(invoices.length > 0 ||
-                    team.hasSubscription ||
-                    team.onTrial) && (
+                {(invoices.length > 0 || team.hasSubscription) && (
                     <Card>
                         <CardHeader>
                             <CardTitle>Invoices</CardTitle>

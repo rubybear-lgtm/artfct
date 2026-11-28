@@ -62,14 +62,9 @@ class TeamController extends Controller
         $auditLogger->recordForRequest($request, AuditEventType::TeamCreated, $team, (string) $request->user()->id, $team->slug);
         $analytics->teamCreated($request->user(), $team->fresh(), 'web');
 
-        if ($team->trial_started_at !== null) {
-            Inertia::flash('toast', ['type' => 'success', 'message' => __('Team created.')]);
-        } else {
-            Inertia::flash('toast', [
-                'type' => 'error',
-                'message' => __("Team created, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening."),
-            ]);
-        }
+        Inertia::flash('toast', ['type' => 'success', 'message' => $team->trial_ends_at?->isFuture()
+            ? __('Team created. Your 90-day Team trial is running.')
+            : __('Team created.')]);
 
         return to_route('teams.edit', ['team' => $team->slug]);
     }
@@ -98,14 +93,9 @@ class TeamController extends Controller
         $auditLogger->recordForRequest($request, AuditEventType::TeamCreated, $team, (string) $request->user()->id, $team->slug);
         $analytics->teamUpgraded($request->user(), $team->fresh());
 
-        if ($team->trial_started_at !== null) {
-            Inertia::flash('toast', ['type' => 'success', 'message' => __('Your workspace is now a team.')]);
-        } else {
-            Inertia::flash('toast', [
-                'type' => 'error',
-                'message' => __("Your workspace is now a team, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening."),
-            ]);
-        }
+        Inertia::flash('toast', ['type' => 'success', 'message' => $team->trial_ends_at?->isFuture()
+            ? __('Your workspace is now a team. Your 90-day Team trial is running.')
+            : __('Your workspace is now a team.')]);
 
         return to_route('teams.billing.show', ['team' => $team->slug]);
     }

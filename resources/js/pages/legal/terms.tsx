@@ -34,10 +34,14 @@ export default function Terms({ version }: { version: string }) {
             </Section>
             <Section title="Plans and payment">
                 <p>
-                    Free lets you share a page as a link. New teams get a 90-day
-                    free Team trial with no card required; when the trial ends
+                    Free lets you share a page as a link. Each person gets one
+                    90-day free trial, either Pro on their own workspace or Team
+                    on a team, with no card required. If you make a team while
+                    your Pro trial is running, the days you have left move to
+                    the team. Adding a card during a trial charges you right
+                    away and ends the trial. When a trial ends without a card
                     the workspace drops back to Free with no charge and nothing
-                    deleted. Paid Pro and Team plans are billed through Stripe
+                    deleted, and there is no second trial. Paid Pro and Team plans are billed through Stripe
                     as flat prices (monthly or yearly) and renew until
                     cancelled. Cancelling takes effect at the end of the period
                     you paid for. If a payment fails, existing artifacts keep

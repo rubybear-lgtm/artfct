@@ -23,6 +23,7 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
+use Throwable;
 
 /**
  * Spec 14 / RUB-529: flat Pro/Team checkout, custom hostname, trial banner.
@@ -54,6 +55,7 @@ class BillingController extends Controller
 
         $plan = $team->plan ?? Plan::Free;
         $onTrial = $trials->isActive($team);
+        $user = $request->user();
 
         return Inertia::render('teams/billing', [
             'team' => [
@@ -62,7 +64,12 @@ class BillingController extends Controller
                 'plan' => $plan->value,
                 'paymentStatus' => ($team->payment_status ?? PaymentStatus::Active)->value,
                 'hasSubscription' => $team->stripe_subscription_id !== null && ! $onTrial,
+                'isPersonal' => (bool) $team->is_personal,
                 'onTrial' => $onTrial,
+                'trialPlan' => $onTrial ? $plan->value : null,
+                'canStartTrial' => $team->owner_user_id === $user->id
+                    && $trials->canClaim($user)
+                    && $trials->isEligibleWorkspace($team),
                 'trialDaysLeft' => $onTrial ? $trials->daysLeft($team) : null,
                 'trialEndsAt' => $team->trial_ends_at?->toIso8601String(),
                 'seatsBilled' => $team->seats_billed,
@@ -91,6 +98,24 @@ class BillingController extends Controller
             'invoices' => $team->stripe_customer_id ? $billing->invoices($team) : [],
             'checkout' => $request->query('checkout'),
         ]);
+    }
+
+    /**
+     * RUB-498: start the person's one 90-day trial from their personal
+     * workspace (for example after joining a team by invitation).
+     */
+    public function startTrial(Request $request, Team $team, TeamTrialService $trials): RedirectResponse
+    {
+        Gate::authorize('manageBilling', $team);
+
+        $started = $team->owner_user_id === $request->user()->id
+            && $trials->start($team, $request->user(), 'web');
+
+        Inertia::flash('toast', $started
+            ? ['type' => 'success', 'message' => __('Your 90-day trial has started. No card needed.')]
+            : ['type' => 'error', 'message' => __('A trial can only be started once per person.')]);
+
+        return to_route('teams.billing.show', ['team' => $team->slug]);
     }
 
     public function cancel(Request $request, Team $team, BillingService $billing, AuditLogger $auditLogger): RedirectResponse
@@ -122,7 +147,6 @@ class BillingController extends Controller
     public function checkout(Request $request, Team $team, BillingService $billing, TeamTrialService $trials): SymfonyResponse
     {
         Gate::authorize('manageBilling', $team);
-        abort_if($team->is_personal, 403, __('Turn this workspace into a team before starting a plan.'));
 
         $validated = $request->validate([
             'plan' => ['required', Rule::in(['pro', 'team'])],
@@ -137,6 +161,12 @@ class BillingController extends Controller
         }
 
         $plan = Plan::from($validated['plan']);
+        if ($team->is_personal && $plan === Plan::Team) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => __('Team is for a workspace with teammates. Turn this workspace into a team first, or choose Pro.')]);
+
+            return to_route('teams.billing.show', ['team' => $team->slug]);
+        }
+
         if ($plan === Plan::Pro && MemberCap::humanMemberCount($team) > 1) {
             Inertia::flash('toast', [
                 'type' => 'error',
@@ -149,7 +179,16 @@ class BillingController extends Controller
         }
 
         $price = BillingPrice::for($plan, $validated['interval']);
-        $url = $billing->startCheckout($team, $price);
+
+        try {
+            $url = $billing->startCheckout($team, $price);
+        } catch (Throwable $exception) {
+            // Stripe cannot take payments yet (no key, or the account cannot charge).
+            report($exception);
+            Inertia::flash('toast', ['type' => 'error', 'message' => __('Payments are not switched on yet, so nothing was charged. Your trial and Free plan are unchanged. Try again soon.')]);
+
+            return to_route('teams.billing.show', ['team' => $team->slug]);
+        }
 
         return Inertia::location($url);
     }

@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  * but the session-grant check defensively handles raw string values.
  *
  * @property bool $is_bot
+ * @property Carbon|null $trial_claimed_at
  * @property Carbon|string|null $staff_at
  * @property Carbon|null $case_manager_at
  * @property array<string, string>|null $acquisition
@@ -101,6 +102,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'deactivated_at' => 'datetime',
+            'trial_claimed_at' => 'datetime',
             'staff_at' => 'datetime',
             'case_manager_at' => 'datetime',
             'password' => 'hashed',

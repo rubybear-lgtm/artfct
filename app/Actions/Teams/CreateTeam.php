@@ -23,8 +23,10 @@ class CreateTeam
      * When `$slug` is given it is used verbatim (validated by the caller
      * against {@see TeamSlug}); otherwise one is derived from the name.
      *
-     * Non-personal teams start a Stripe-backed 90-day Team trial (RUB-529).
-     * After commit, quota limits are pushed to the Worker.
+     * RUB-498: a new team takes over a running Pro trial (the personal
+     * workspace goes back to Free), otherwise starts the person's one Team
+     * trial if they have not used it. After commit, quota limits are pushed
+     * to the Worker.
      */
     public function handle(User $user, string $name, bool $isPersonal = false, ?string $slug = null): Team
     {
@@ -47,7 +49,12 @@ class CreateTeam
         });
 
         if (! $isPersonal) {
-            if (! $this->trials->start($team->fresh(), $user, 'web')) {
+            $personal = $user->personalTeam();
+
+            $placed = ($personal !== null && $this->trials->moveClock($personal->fresh(), $team->fresh()))
+                || $this->trials->start($team->fresh(), $user, 'web');
+
+            if (! $placed) {
                 $this->limitsWriter->push($team);
             }
             $team->refresh();

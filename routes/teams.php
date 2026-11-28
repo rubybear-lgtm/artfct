@@ -5,6 +5,7 @@ use App\Http\Controllers\ArtifactVersionController;
 use App\Http\Controllers\ConsoleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\OnboardingController;
+use App\Http\Controllers\WelcomeController;
 use App\Http\Controllers\Teams\AdminOverviewController;
 use App\Http\Controllers\Teams\ArtifactPreviewController;
 use App\Http\Controllers\Teams\AuditLogController;
@@ -41,6 +42,8 @@ Route::prefix('{current_team}')
 // Every team-scoped route sits in this group, so the auth_mode sign-in check (RUB-458) applies to all of them.
 Route::middleware(['auth', EnsureTeamSignIn::class])->group(function () {
     Route::get('onboarding/team', [OnboardingController::class, 'show'])->name('onboarding.team.show');
+    Route::get('welcome', [WelcomeController::class, 'show'])->name('welcome.show');
+    Route::post('welcome', [WelcomeController::class, 'store'])->name('welcome.store');
 
     Route::get('settings/account', [AccountController::class, 'show'])->name('account.show');
     Route::patch('settings/account', [AccountController::class, 'update'])->name('account.update');
@@ -116,6 +119,7 @@ Route::middleware(['auth', EnsureTeamSignIn::class])->group(function () {
 
         Route::patch('settings/teams/{team}/retention', [GovernanceController::class, 'updateRetention'])->name('teams.retention.update');
 
+        Route::post('settings/teams/{team}/billing/trial', [BillingController::class, 'startTrial'])->name('teams.billing.trial');
         Route::post('settings/teams/{team}/billing/checkout', [BillingController::class, 'checkout'])->name('teams.billing.checkout');
         Route::post('settings/teams/{team}/billing/resume', [BillingController::class, 'resume'])->name('teams.billing.resume');
         Route::post('settings/teams/{team}/billing/portal', [BillingController::class, 'portal'])->name('teams.billing.portal');
