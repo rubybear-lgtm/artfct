@@ -54,51 +54,6 @@ final class RealBilling implements BillingContract
         return (string) $response->json('url');
     }
 
-    public function createTrialSubscription(Team $team): array
-    {
-        $price = BillingPrice::TeamMonthly;
-        $priceId = $this->priceIdFor($price);
-        $customer = $this->customerFor($team);
-        $trialDays = (int) config('billing.trial_days', 90);
-
-        $response = $this->http()
-            ->withHeaders(['Idempotency-Key' => 'artfct-trial-'.$team->id.'-'.intdiv(now()->timestamp, 600)])
-            ->asForm()
-            ->post(self::BASE.'/subscriptions', [
-                'customer' => $customer,
-                'items' => [['price' => $priceId, 'quantity' => 1]],
-                'trial_period_days' => $trialDays,
-                'trial_settings' => [
-                    'end_behavior' => [
-                        'missing_payment_method' => 'cancel',
-                    ],
-                ],
-                'metadata' => [
-                    'team_id' => (string) $team->id,
-                    'team_slug' => $team->slug,
-                    'plan' => Plan::Team->value,
-                    'lookup_key' => $price->value,
-                    'trial' => 'true',
-                ],
-            ])
-            ->throw();
-
-        $id = $response->json('id');
-        $status = $response->json('status');
-        $trialEnd = $response->json('trial_end');
-
-        if (! is_string($id) || ! is_string($status) || ! is_int($trialEnd)) {
-            throw new RuntimeException('Stripe trial subscription response was missing id, status, or trial_end.');
-        }
-
-        return [
-            'id' => $id,
-            'customer' => $customer,
-            'status' => $status,
-            'trial_end' => $trialEnd,
-        ];
-    }
-
     public function updateSeats(string $subscriptionId, int $seatCount): void
     {
         // Flat pricing: quantity stays 1. Intentionally a no-op.

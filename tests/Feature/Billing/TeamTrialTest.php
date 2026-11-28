@@ -44,14 +44,23 @@ function legacyStripeTrialTeam(): Team
 
     /** @var FakeBilling $billing */
     $billing = app(BillingContract::class);
-    $subscription = $billing->createTrialSubscription($team);
+    $subscriptionId = 'sub_trial_legacy_'.$team->id;
+    $trialEnd = now()->addDays(90);
+    $billing->subscriptions[$subscriptionId] = [
+        'team_slug' => $team->slug,
+        'seat_count' => 1,
+        'cancelled' => false,
+        'status' => 'trialing',
+        'trial_end' => $trialEnd->timestamp,
+        'lookup_key' => BillingPrice::TeamMonthly->value,
+    ];
 
     $team->forceFill([
         'plan' => Plan::Team,
-        'stripe_customer_id' => $subscription['customer'],
-        'stripe_subscription_id' => $subscription['id'],
+        'stripe_customer_id' => 'cus_legacy_'.$team->id,
+        'stripe_subscription_id' => $subscriptionId,
         'trial_started_at' => now(),
-        'trial_ends_at' => Carbon\Carbon::createFromTimestamp($subscription['trial_end']),
+        'trial_ends_at' => $trialEnd,
     ])->save();
 
     return $team->fresh();
