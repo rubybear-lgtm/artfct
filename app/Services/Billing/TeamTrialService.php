@@ -181,16 +181,18 @@ final class TeamTrialService
             ->orderBy('id');
 
         if ($teamFilters !== null && $teamFilters !== []) {
-            $ids = array_values(array_map('intval', array_filter($teamFilters, static fn (string $value): bool => ctype_digit($value))));
-            $slugs = array_values(array_filter($teamFilters, static fn (string $value): bool => ! ctype_digit($value)));
+            $ids = [];
+            foreach ($teamFilters as $value) {
+                if (ctype_digit($value) && filter_var($value, FILTER_VALIDATE_INT) !== false) {
+                    $ids[] = (int) $value;
+                }
+            }
 
-            $query->where(function (Builder $filtered) use ($ids, $slugs): void {
+            $query->where(function (Builder $filtered) use ($ids, $teamFilters): void {
                 if ($ids !== []) {
                     $filtered->orWhereIn('id', $ids);
                 }
-                if ($slugs !== []) {
-                    $filtered->orWhereIn('slug', $slugs);
-                }
+                $filtered->orWhereIn('slug', $teamFilters);
             });
         }
 
@@ -205,7 +207,7 @@ final class TeamTrialService
         $granted = 0;
 
         $this->eligibleFreeTeamsQuery($teamFilters)
-            ->each(function (Team $team) use (&$granted): void {
+            ->eachById(function (Team $team) use (&$granted): void {
                 if ($this->start($team, $team->owner, 'migration')) {
                     $granted++;
                 }

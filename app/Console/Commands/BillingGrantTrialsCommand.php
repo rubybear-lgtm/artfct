@@ -19,11 +19,19 @@ class BillingGrantTrialsCommand extends Command
             return self::FAILURE;
         }
 
+        $rawTeamOptions = (array) $this->option('team');
+
         /** @var list<string> $filters */
         $filters = array_values(array_filter(
-            array_map(static fn (mixed $value): string => trim((string) $value), (array) $this->option('team')),
+            array_map(static fn (mixed $value): string => trim((string) $value), $rawTeamOptions),
             static fn (string $value): bool => $value !== '',
         ));
+
+        if ($rawTeamOptions !== [] && $filters === []) {
+            $this->error('Provide at least one non-empty --team value.');
+
+            return self::FAILURE;
+        }
 
         $eligible = $trials->eligibleFreeTeamsQuery($filters)->get();
 
@@ -36,7 +44,12 @@ class BillingGrantTrialsCommand extends Command
             return self::SUCCESS;
         }
 
-        $granted = $trials->grantToExistingFreeTeams($filters);
+        $granted = 0;
+        foreach ($eligible as $team) {
+            if ($trials->start($team, $team->owner, 'migration')) {
+                $granted++;
+            }
+        }
         $this->info("Granted {$granted} of {$eligible->count()} eligible trial(s).");
 
         if ($granted < $eligible->count()) {

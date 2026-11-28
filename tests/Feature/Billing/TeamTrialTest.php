@@ -351,3 +351,38 @@ test('grant_trials_command_supports_dry_run_team_filter_and_reports_failures', f
     expect($second->fresh()->plan)->toBe(Plan::Free)
         ->and($second->fresh()->trial_started_at)->toBeNull();
 });
+
+test('grant_trials_command_rejects_empty_team_filter_instead_of_backfilling_all_teams', function () {
+    $team = Team::factory()->create(['name' => 'Untouched Free', 'plan' => Plan::Free, 'is_personal' => false]);
+
+    test()->artisan('billing:grant-trials', ['--existing' => true, '--team' => ['   ']])
+        ->expectsOutputToContain('Provide at least one non-empty --team value.')
+        ->assertFailed();
+
+    expect($team->fresh()->plan)->toBe(Plan::Free)
+        ->and($team->fresh()->trial_started_at)->toBeNull();
+});
+
+test('upgrading_and_creating_teams_flash_success_toasts_when_trial_starts', function () {
+    $user = User::factory()->create();
+    $personal = app(CreateTeam::class)->handle($user, "{$user->name}'s Team", isPersonal: true);
+
+    test()->actingAs($user)
+        ->post(route('teams.upgrade', $personal), ['name' => 'Trial Success Co'])
+        ->assertRedirect(route('teams.billing.show', ['team' => $personal->slug]))
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Your workspace is now a team.',
+        ]);
+
+    $response = test()->actingAs($user)
+        ->post(route('teams.store'), ['name' => 'Second Trial Co']);
+
+    $created = Team::query()->where('name', 'Second Trial Co')->firstOrFail();
+
+    $response->assertRedirect(route('teams.edit', ['team' => $created->slug]))
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Team created.',
+        ]);
+});
