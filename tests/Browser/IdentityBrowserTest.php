@@ -11,6 +11,8 @@ test('registration_and_org_creation_flow', function () {
         ->fill('email', 'browser-user@example.com')
         ->fill('name', 'Browser User')
         ->click('Continue with Google')
+        ->assertSee('Who will use Artfct?')
+        ->click('Start my 90-day trial')
         ->assertSee('What are you looking for?');
 
     $page->navigate('/settings/teams');
@@ -33,6 +35,8 @@ test('console_pages_have_no_js_errors', function () {
         ->fill('email', 'console-user@example.com')
         ->fill('name', 'Console User')
         ->click('Continue with Google')
+        ->assertSee('Who will use Artfct?')
+        ->click('Start my 90-day trial')
         ->assertSee('What are you looking for?');
 
     // Navigate to console
@@ -46,6 +50,8 @@ test('admin_finds_artifact_by_repo_and_revokes_it', function () {
         ->fill('email', 'admin-user@example.com')
         ->fill('name', 'Admin User')
         ->click('Continue with Google')
+        ->assertSee('Who will use Artfct?')
+        ->click('Start my 90-day trial')
         ->assertSee('What are you looking for?');
 
     // The page now shows the team; navigate to console for that team
