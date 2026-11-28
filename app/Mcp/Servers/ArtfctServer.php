@@ -2,6 +2,8 @@
 
 namespace App\Mcp\Servers;
 
+use App\Mcp\Methods\ChatGptCallTool;
+use App\Mcp\Methods\ChatGptListTools;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Mcp\Tools\AddArtifactCommentTool;
 use App\Mcp\Tools\AddCollectionArtifactTool;
@@ -89,6 +91,14 @@ final class ArtfctServer extends Server
         DbDeleteTool::class,
         DbBatchTool::class,
     ];
+
+    protected function boot(): void
+    {
+        if (request()->is('mcp/chatgpt')) {
+            $this->addMethod('tools/list', ChatGptListTools::class);
+            $this->addMethod('tools/call', ChatGptCallTool::class);
+        }
+    }
 
     protected array $resources = [
         //

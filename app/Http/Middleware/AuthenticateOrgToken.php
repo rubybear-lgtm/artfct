@@ -54,6 +54,11 @@ class AuthenticateOrgToken
             return response()->json(['error' => 'Invalid token'], 401);
         }
 
+        $resource = $claims['resource'] ?? null;
+        if (($client === 'chatgpt' || ($request->is('mcp') && $resource !== null)) && $resource !== url($request->path())) {
+            return response()->json(['error' => 'Invalid token resource'], 401);
+        }
+
         if (! isset($claims['scope'])) {
             $claims['scope'] = McpScope::claimForRole(TeamRole::tryFrom($claims['role']));
         }
@@ -197,7 +202,9 @@ class AuthenticateOrgToken
                     ],
                 ],
             ],
-        ], 400);
+            // A step-up authorization can replace the connection. Streamable
+            // HTTP clients reinitialize when their previous session returns 404.
+        ], $request->is('mcp/chatgpt') ? 404 : 400);
     }
 
     /**

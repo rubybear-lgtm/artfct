@@ -343,6 +343,7 @@ final class AuthorizationServerController extends Controller
             'state' => $parameters['state'],
             'codeChallenge' => $parameters['code_challenge'],
             'codeChallengeMethod' => $parameters['code_challenge_method'],
+            'resource' => $parameters['resource'],
             'consentToken' => $this->consentToken($parameters),
             // Native form POST needs the session CSRF token in the body (RUB-510).
             'csrfToken' => csrf_token(),
@@ -409,6 +410,7 @@ final class AuthorizationServerController extends Controller
             'redirect_uri' => $parameters['redirect_uri'],
             'code_challenge' => $parameters['code_challenge'],
             'scope' => $parameters['scope'],
+            'resource' => $parameters['resource'],
             // Captured at consent: AuthKit sessions never set this, so a later
             // switch to polis can refuse the grant (RUB-482).
             'polis_proven' => TeamSignIn::provesPolisSignIn($request, $user, $team),
@@ -429,6 +431,7 @@ final class AuthorizationServerController extends Controller
         $rules = [
             'grant_type' => ['required', 'string', 'in:authorization_code,refresh_token'],
             'client_id' => ['required', 'string', 'max:200'],
+            'resource' => ['sometimes', 'required', 'string', 'max:2048'],
         ];
         if ($request->input('grant_type') === 'refresh_token') {
             $rules['refresh_token'] = ['required', 'string', 'max:200'];
@@ -443,6 +446,10 @@ final class AuthorizationServerController extends Controller
             return $this->tokenError('invalid_request', 'The token request is invalid.');
         }
         $validated = $validator->validated();
+
+        if (! $this->supportsResource($validated['resource'] ?? null)) {
+            return $this->tokenError('invalid_target', 'The requested resource is not supported.');
+        }
 
         if ($validated['grant_type'] === 'refresh_token') {
             return $this->refresh($validated, $request, $auditLogger, $tokenRevoker, $revocationRetry);
@@ -465,6 +472,11 @@ final class AuthorizationServerController extends Controller
             ]);
 
             return $this->tokenError('invalid_grant', 'The authorization code is not valid for this client.');
+        }
+
+        $resource = $authorization['resource'] ?? null;
+        if (! $this->matchesGrantResource($validated['resource'] ?? null, $resource)) {
+            return $this->tokenError('invalid_target', 'The requested resource does not match the authorization.');
         }
 
         if (! hash_equals($authorization['code_challenge'], $this->pkceChallenge($validated['code_verifier']))) {
@@ -536,7 +548,7 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $actor, $role, 300, $requestedScopes);
+            $minted = OrgJwtService::default()->mint($team, $actor, $role, 300, $requestedScopes, $resource);
         } catch (\Throwable) {
             return $this->tokenError('server_error', 'The authorization server is not configured.');
         }
@@ -560,7 +572,7 @@ final class AuthorizationServerController extends Controller
                 'consented_by_user_id' => $consenter->id,
             ])->save();
         }
-        $refreshToken = $this->createRefreshToken($team, $actor, $validated['client_id'], $requestedScopes, $connection, $polisProven);
+        $refreshToken = $this->createRefreshToken($team, $actor, $validated['client_id'], $requestedScopes, $connection, $polisProven, $resource);
         $auditLogger->recordForRequest(
             $request,
             AuditEventType::TokenCreated,
@@ -695,7 +707,7 @@ final class AuthorizationServerController extends Controller
         ], 503)->header('Cache-Control', 'no-store');
     }
 
-    /** @param array{grant_type: string, refresh_token?: string, client_id: string} $validated */
+    /** @param array{grant_type: string, refresh_token?: string, client_id: string, resource?: string} $validated */
     private function refresh(array $validated, Request $request, AuditLogger $auditLogger, OrgTokenRevoker $tokenRevoker, OrgTokenRevocationRetry $revocationRetry): JsonResponse
     {
         $rawRefreshToken = $validated['refresh_token'] ?? '';
@@ -703,15 +715,22 @@ final class AuthorizationServerController extends Controller
             return $this->tokenError('invalid_request', 'A refresh token is required.');
         }
 
+        $resourceMismatch = false;
         $replayedConnection = null;
         $replayedLegacyRefreshToken = null;
-        $refreshToken = DB::transaction(function () use ($rawRefreshToken, $validated, &$replayedConnection, &$replayedLegacyRefreshToken): ?OAuthRefreshToken {
+        $refreshToken = DB::transaction(function () use ($rawRefreshToken, $validated, &$resourceMismatch, &$replayedConnection, &$replayedLegacyRefreshToken): ?OAuthRefreshToken {
             $stored = OAuthRefreshToken::query()
                 ->where('token_hash', hash('sha256', $rawRefreshToken))
                 ->lockForUpdate()
                 ->first();
 
             if ($stored === null || $stored->client_id !== $validated['client_id']) {
+                return null;
+            }
+
+            if (! $this->matchesGrantResource($validated['resource'] ?? null, $stored->resource)) {
+                $resourceMismatch = true;
+
                 return null;
             }
 
@@ -757,6 +776,10 @@ final class AuthorizationServerController extends Controller
             $tokens = $this->legacyOAuthTokens($replayedLegacyRefreshToken);
             $workerTokensDenied = $tokenRevoker->denylistTokens($tokens);
             $this->revokeLegacyOAuthCredentials($replayedLegacyRefreshToken, $tokens, retryWorkerWrite: ! $workerTokensDenied ? $revocationRetry : null);
+        }
+
+        if ($resourceMismatch) {
+            return $this->tokenError('invalid_target', 'The requested resource does not match the authorization.');
         }
 
         if (! $refreshToken instanceof OAuthRefreshToken) {
@@ -807,7 +830,7 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $user, $role, 300, $scopes);
+            $minted = OrgJwtService::default()->mint($team, $user, $role, 300, $scopes, $refreshToken->resource);
         } catch (\Throwable) {
             return $this->tokenError('server_error', 'The authorization server is not configured.');
         }
@@ -835,7 +858,7 @@ final class AuthorizationServerController extends Controller
             $connection = $this->createOAuthConnection($team, $user, $validated['client_id'], $minted['jti'], $scopes);
         }
         $orgToken->forceFill(['mcp_connection_id' => $connection->id])->saveQuietly();
-        $newRefreshToken = $this->createRefreshToken($team, $user, $validated['client_id'], $scopes, $connection, $refreshToken->polis_proven);
+        $newRefreshToken = $this->createRefreshToken($team, $user, $validated['client_id'], $scopes, $connection, $refreshToken->polis_proven, $refreshToken->resource);
 
         $auditLogger->recordForRequest(
             $request,
@@ -858,7 +881,7 @@ final class AuthorizationServerController extends Controller
     }
 
     /** @param list<string> $scopes */
-    private function createRefreshToken(Team $team, User $user, string $clientId, array $scopes, ?McpConnection $connection = null, bool $polisProven = false): string
+    private function createRefreshToken(Team $team, User $user, string $clientId, array $scopes, ?McpConnection $connection = null, bool $polisProven = false, ?string $resource = null): string
     {
         $rawToken = Str::random(96);
 
@@ -870,6 +893,7 @@ final class AuthorizationServerController extends Controller
             'token_hash' => hash('sha256', $rawToken),
             'scopes' => $scopes,
             'polis_proven' => $polisProven,
+            'resource' => $resource,
             'expires_at' => now()->addDays(self::REFRESH_TOKEN_TTL_DAYS),
         ]);
 
@@ -962,10 +986,29 @@ final class AuthorizationServerController extends Controller
         });
     }
 
-    /** @return array{client_id: string, redirect_uri: string, scope: string, state: string|null, code_challenge: string, code_challenge_method: string, team: string|null} */
+    private function matchesGrantResource(?string $requested, ?string $granted): bool
+    {
+        // Existing clients can send the legacy resource on grants issued
+        // before the authorization server started recording it.
+        return $requested === null || $requested === ($granted ?? url('/mcp'));
+    }
+
+    /** @phpstan-assert-if-true string|null $resource */
+    private function supportsResource(mixed $resource): bool
+    {
+        return $resource === null || in_array($resource, [url('/mcp'), url('/mcp/chatgpt')], true);
+    }
+
+    /** @return array{client_id: string, redirect_uri: string, scope: string, state: string|null, code_challenge: string, code_challenge_method: string, resource: string|null, team: string|null} */
     private function authorizationParameters(Request $request): array
     {
+        $resource = $request->input('resource');
+        if (! $this->supportsResource($resource)) {
+            throw ValidationException::withMessages(['resource' => 'The requested resource is not supported.']);
+        }
+
         $parameters = [
+            'resource' => $resource,
             'client_id' => $request->string('client_id')->toString(),
             'redirect_uri' => $request->string('redirect_uri')->toString(),
             'scope' => trim($request->string('scope')->toString()),
@@ -1135,7 +1178,7 @@ final class AuthorizationServerController extends Controller
      * screen, preventing client, redirect, scope, or PKCE parameter tampering.
      * The token contains no request data and is safe to render as a form value.
      *
-     * @param  array{client_id: string, redirect_uri: string, scope: string, state: string|null, code_challenge: string, code_challenge_method: string, team: string|null}  $parameters
+     * @param  array{client_id: string, redirect_uri: string, scope: string, state: string|null, code_challenge: string, code_challenge_method: string, resource: string|null, team: string|null}  $parameters
      */
     private function consentToken(array $parameters): string
     {
@@ -1146,6 +1189,7 @@ final class AuthorizationServerController extends Controller
             'state' => $parameters['state'],
             'code_challenge' => $parameters['code_challenge'],
             'code_challenge_method' => $parameters['code_challenge_method'],
+            ...($parameters['resource'] === null ? [] : ['resource' => $parameters['resource']]),
         ], JSON_THROW_ON_ERROR);
 
         return hash_hmac('sha256', $payload, (string) config('app.key'));

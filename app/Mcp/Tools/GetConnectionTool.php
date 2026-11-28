@@ -74,6 +74,10 @@ final class GetConnectionTool extends Tool
                 ]);
         }
 
+        if ($httpRequest->is('mcp/chatgpt')) {
+            McpContext::requireScope(McpScope::ArtifactsRead->value, 'get_connection');
+        }
+
         $startedAt = hrtime(true);
         $claims = McpContext::claims();
         $team = McpContext::team();

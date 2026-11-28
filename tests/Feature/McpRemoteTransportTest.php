@@ -1703,6 +1703,14 @@ test('ChatGPT discovers the sign-in tool and gets a tool-level OAuth challenge w
         ['type' => 'oauth2', 'scopes' => ['artifacts:read']],
     ]);
 
+    foreach ($catalog->json('result.tools') as $tool) {
+        if ($tool['name'] !== 'get_connection') {
+            expect($tool['_meta']['securitySchemes'])->toBe([
+                ['type' => 'oauth2', 'scopes' => $tool['_meta']['artfct']['requiredScopes']],
+            ]);
+        }
+    }
+
     $call = [
         'jsonrpc' => '2.0', 'id' => 3, 'method' => 'tools/call',
         'params' => ['name' => 'get_connection', 'arguments' => (object) []],
@@ -1730,11 +1738,32 @@ test('ChatGPT discovers the sign-in tool and gets a tool-level OAuth challenge w
 
     $team = Team::factory()->create(['name' => 'Selected workspace']);
     $this->withToken(remoteMcpToken($team))->postJson($endpoint, $call)
+        ->assertUnauthorized();
+    $user = memberOfTeam($team, TeamRole::Admin);
+    $mint = fn (array $scopes): string => OrgJwtService::default()
+        ->mint($team, $user, TeamRole::Admin, scopes: $scopes, resource: url($endpoint))['token'];
+
+    $this->withToken($mint(['usage:read']))->postJson($endpoint, $call)
+        ->assertOk()->assertJsonPath('result.isError', true)
+        ->assertJsonMissingPath('result.structuredContent')
+        ->assertJsonFragment(['mcp/www_authenticate' => [
+            'Bearer resource_metadata="'.url($metadata).'", scope="usage:read artifacts:read", error="insufficient_scope", error_description="Grant the required permission to continue"',
+        ]]);
+
+    $this->withToken($mint(['artifacts:read']))->postJson($endpoint, [
+        ...$call,
+        'params' => ['name' => 'deploy_artifact'],
+    ])->assertOk()->assertJsonPath('result.isError', true)
+        ->assertJsonFragment(['mcp/www_authenticate' => [
+            'Bearer resource_metadata="'.url($metadata).'", scope="artifacts:read artifacts:deploy", error="insufficient_scope", error_description="Grant the required permission to continue"',
+        ]]);
+
+    $this->postJson($endpoint, $call)
         ->assertOk()
         ->assertJsonPath('result.structuredContent.organization_name', 'Selected workspace')
         ->assertJsonStructure(['result' => ['structuredContent' => ['search' => ['enabled']]]]);
 
     $this->withHeader('MCP-Session-Id', 'unregistered-session')->postJson($endpoint, $call)
-        ->assertBadRequest()
+        ->assertNotFound()
         ->assertJsonPath('error.data.artfct.errorCode', 'session_expired');
 });

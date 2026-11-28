@@ -191,6 +191,7 @@ function oauthConsentToken(array $parameters): string
         'state' => $parameters['state'] ?? null,
         'code_challenge' => $parameters['code_challenge'],
         'code_challenge_method' => $parameters['code_challenge_method'],
+        ...isset($parameters['resource']) ? ['resource' => $parameters['resource']] : [],
     ], JSON_THROW_ON_ERROR);
 
     return hash_hmac('sha256', $payload, (string) config('app.key'));

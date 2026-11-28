@@ -414,7 +414,9 @@ test('a registered public client can complete the PKCE authorization flow', func
     $team = Team::factory()->create(['name' => 'Selected workspace']);
     $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
     configureSigning(testSigningKey());
+    $resource = $endpoint === '/mcp/chatgpt' ? ['resource' => url($endpoint)] : [];
     $parameters = oauthParameters(oauthChallenge($verifier), [
+        ...$resource,
         'client_id' => $clientId,
         'redirect_uri' => 'https://client.example.test/oauth/callback',
     ]);
@@ -426,22 +428,57 @@ test('a registered public client can complete the PKCE authorization flow', func
     ])->assertRedirect();
     parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
 
-    $tokens = $this->postJson('/oauth/token', [
+    $exchange = [
+        ...$resource,
         'grant_type' => 'authorization_code',
         'code' => $query['code'],
         'client_id' => $clientId,
         'redirect_uri' => $parameters['redirect_uri'],
         'code_verifier' => $verifier,
-    ])->assertOk()->assertJsonStructure(['access_token', 'refresh_token']);
+    ];
+    $tokens = $this->postJson('/oauth/token', $exchange)->assertOk()->assertJsonStructure(['access_token', 'refresh_token']);
 
-    $this->withToken($tokens->json('access_token'))->postJson($endpoint, [
+    $call = [
         'jsonrpc' => '2.0',
         'id' => 1,
         'method' => 'tools/call',
         'params' => ['name' => 'get_connection'],
-    ])->assertOk()
+    ];
+    $this->withToken($tokens->json('access_token'))->postJson($endpoint, $call)->assertOk()
         ->assertJsonPath('result.structuredContent.organization_name', 'Selected workspace')
         ->assertJsonStructure(['result' => ['structuredContent' => ['search' => ['enabled']]]]);
+    if ($resource !== []) {
+        $this->postJson('/mcp', $call)->assertUnauthorized();
+        $refresh = [
+            'grant_type' => 'refresh_token',
+            'client_id' => $clientId,
+            'refresh_token' => $tokens->json('refresh_token'),
+        ];
+        $this->postJson('/oauth/token', [...$refresh, 'resource' => url('/mcp')])
+            ->assertBadRequest()->assertJsonPath('error', 'invalid_target');
+        $rotated = $this->postJson('/oauth/token', $refresh)->assertOk();
+        $this->withToken($rotated->json('access_token'))->postJson($endpoint, $call)->assertOk()
+            ->assertJsonPath('result.structuredContent.organization_name', 'Selected workspace');
+        $this->postJson('/mcp', $call)->assertUnauthorized();
+
+        $authorization = $this->post('/oauth/authorize', [
+            ...$parameters,
+            'decision' => 'approve',
+            'team' => $team->slug,
+        ])->assertRedirect();
+        parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $secondGrant);
+        $this->postJson('/oauth/token', [...$exchange, 'code' => $secondGrant['code'], 'resource' => url('/mcp')])
+            ->assertBadRequest()->assertJsonPath('error', 'invalid_target');
+    } else {
+        $rotated = $this->postJson('/oauth/token', [
+            'grant_type' => 'refresh_token',
+            'client_id' => $clientId,
+            'refresh_token' => $tokens->json('refresh_token'),
+            'resource' => url('/mcp'),
+        ])->assertOk();
+        $this->withToken($rotated->json('access_token'))->postJson('/mcp', $call)->assertOk()
+            ->assertJsonPath('result.structuredContent.organization_name', 'Selected workspace');
+    }
 })->with(['existing MCP client' => '/mcp', 'ChatGPT' => '/mcp/chatgpt']);
 
 test('rejects a redirect URI that was not registered for the client', function () {

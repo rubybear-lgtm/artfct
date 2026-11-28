@@ -57,7 +57,7 @@ final class OrgJwtService
      * @param  list<string>|null  $scopes  Optional least-privilege scope restriction.
      * @return array{token: string, jti: string, expires_at: Carbon}
      */
-    public function mint(Team $team, User $user, TeamRole $role, int $ttlSeconds = 300, ?array $scopes = null): array
+    public function mint(Team $team, User $user, TeamRole $role, int $ttlSeconds = 300, ?array $scopes = null, ?string $resource = null): array
     {
         $jti = (string) Str::uuid();
         $expiresAt = Carbon::now()->addSeconds($ttlSeconds);
@@ -74,6 +74,10 @@ final class OrgJwtService
 
         if ($scopes !== null) {
             $claims['scope'] = implode(' ', $scopes);
+        }
+
+        if ($resource !== null) {
+            $claims['resource'] = $resource;
         }
 
         $token = JWT::encode(
@@ -142,7 +146,7 @@ final class OrgJwtService
      * public key from the private key already held (RSA public material
      * is not secret), so no separate key needs configuring.
      *
-     * @return array{iss: string, aud: string, org_id: string, user_id: string, role: string, jti: string, scope?: string}
+     * @return array{iss: string, aud: string, org_id: string, user_id: string, role: string, jti: string, scope?: string, resource?: string}
      *
      * @throws RuntimeException on an invalid, expired, or malformed token.
      */
@@ -173,6 +177,10 @@ final class OrgJwtService
 
         if (isset($decoded->scope)) {
             $claims['scope'] = (string) $decoded->scope;
+        }
+
+        if (isset($decoded->resource) && is_string($decoded->resource)) {
+            $claims['resource'] = $decoded->resource;
         }
 
         return $claims;
