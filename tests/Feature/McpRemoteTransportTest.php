@@ -1790,6 +1790,7 @@ test('hosted MCP links artifact and library tools to readable MCP Apps', functio
     foreach (['artifact-card' => 'Open in Artfct', 'library' => 'search_artifacts'] as $view => $expected) {
         $html = $rpc('resources/read', ['uri' => 'ui://artfct/'.$view])
             ->assertOk()->assertJsonPath('result.contents.0.mimeType', 'text/html;profile=mcp-app')
+            ->assertJsonPath('result.contents.0._meta.ui.domain', rtrim((string) config('app.url'), '/'))
             ->json('result.contents.0.text');
         expect($html)->toContain($expected);
     }

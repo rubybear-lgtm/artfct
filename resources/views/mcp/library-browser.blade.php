@@ -12,6 +12,7 @@
         </style>
         <script type="module">
             createMcpApp((app) => {
+                app.autoResize();
                 const form = document.getElementById('search');
                 const query = document.getElementById('query');
                 const button = document.getElementById('submit');
@@ -50,7 +51,8 @@
                                 open.setAttribute('aria-label', `Open ${title.textContent} in Artfct`);
                                 open.addEventListener('click', async () => {
                                     try {
-                                        await app.openLink(artifact.view_url);
+                                        const result = await app.openLink(artifact.view_url);
+                                        if (result?.isError) status.textContent = 'The artifact could not be opened in this app.';
                                     } catch {
                                         status.textContent = 'The artifact could not be opened in this app.';
                                     }

@@ -9,6 +9,7 @@
         </style>
         <script type="module">
             createMcpApp((app) => {
+                app.autoResize();
                 const title = document.getElementById('title');
                 const notes = document.getElementById('notes');
                 const version = document.getElementById('version');
@@ -58,7 +59,8 @@
                 open.addEventListener('click', async () => {
                     if (link) {
                         try {
-                            await app.openLink(link);
+                            const result = await app.openLink(link);
+                            if (result?.isError) notes.textContent = 'Open the Artfct link from the conversation.';
                         } catch {
                             notes.textContent = 'Open the Artfct link from the conversation.';
                         }
