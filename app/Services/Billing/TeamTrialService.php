@@ -9,6 +9,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Notifications\Teams\TrialEndingSoon;
 use App\Services\Analytics\ProductAnalytics;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -166,17 +167,47 @@ final class TeamTrialService
         $this->analytics->trialEnded(null, $team, $source);
     }
 
-    public function grantToExistingFreeTeams(): int
+    /**
+     * @param  list<string>|null  $teamFilters  Optional team IDs or slugs to limit the query to.
+     * @return Builder<Team>
+     */
+    public function eligibleFreeTeamsQuery(?array $teamFilters = null): Builder
     {
-        $granted = 0;
-
-        Team::query()
+        $query = Team::query()
             ->where('is_personal', false)
             ->where('plan', Plan::Free)
             ->whereNull('trial_started_at')
             ->whereNull('stripe_subscription_id')
-            ->orderBy('id')
-            ->each(function (Team $team) use (&$granted): void {
+            ->orderBy('id');
+
+        if ($teamFilters !== null && $teamFilters !== []) {
+            $ids = [];
+            foreach ($teamFilters as $value) {
+                if (ctype_digit($value) && filter_var($value, FILTER_VALIDATE_INT) !== false) {
+                    $ids[] = (int) $value;
+                }
+            }
+
+            $query->where(function (Builder $filtered) use ($ids, $teamFilters): void {
+                if ($ids !== []) {
+                    $filtered->orWhereIn('id', $ids);
+                }
+                $filtered->orWhereIn('slug', $teamFilters);
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * @param  list<string>|null  $teamFilters  Optional team IDs or slugs to limit the grant to.
+     */
+    public function grantToExistingFreeTeams(?array $teamFilters = null): int
+    {
+        $granted = 0;
+
+        $this->eligibleFreeTeamsQuery($teamFilters)
+            ->eachById(function (Team $team) use (&$granted): void {
                 if ($this->start($team, $team->owner, 'migration')) {
                     $granted++;
                 }
