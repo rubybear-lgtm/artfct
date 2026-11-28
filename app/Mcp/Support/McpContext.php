@@ -44,6 +44,10 @@ final class McpContext
                 app(McpTelemetry::class)->record($tool, 'denied', hrtime(true));
             }
 
+            if (self::httpRequest()->is('mcp/chatgpt')) {
+                throw new McpScopeRequired($scope);
+            }
+
             throw new AuthorizationException(
                 "insufficient_scope: The MCP connection requires the {$scope} scope.",
             );

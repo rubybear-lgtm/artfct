@@ -260,6 +260,35 @@ export async function matrix(world) {
                 [401, 403, 405].includes(response.status),
                 `got ${response.status}`,
             );
+        } else if (cls === 'mcp-oauth') {
+            const call = (name) =>
+                plain(route.method, `${laravel}${route.uri}`, {
+                    body: JSON.stringify({
+                        jsonrpc: '2.0',
+                        id: 1,
+                        method: 'tools/call',
+                        params: { name },
+                    }),
+                });
+
+            const signIn = await call('get_connection');
+            const { result } = await signIn.json();
+            check(
+                `class mcp-oauth: anonymous sign-in gets an OAuth challenge ${route.uri}`,
+                signIn.status === 200 &&
+                    result?.isError === true &&
+                    result?._meta?.['mcp/www_authenticate']?.length > 0 &&
+                    result.structuredContent === undefined,
+                `got ${signIn.status}`,
+            );
+
+            const protectedCall = await call('search_artifacts');
+            await protectedCall.arrayBuffer();
+            check(
+                `class mcp-oauth: anonymous protected call is refused ${route.uri}`,
+                protectedCall.status === 401,
+                `got ${protectedCall.status}`,
+            );
         } else if (cls === 'signed') {
             const response = await anonymous(route);
             check(

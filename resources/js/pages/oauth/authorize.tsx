@@ -46,6 +46,7 @@ interface Props {
     state: string | null;
     codeChallenge: string;
     codeChallengeMethod: string;
+    resource: string | null;
     consentToken: string;
     csrfToken: string;
     team: Team | null;
@@ -113,6 +114,7 @@ function AuthorizeForm({
     state,
     codeChallenge,
     codeChallengeMethod,
+    resource,
     consentToken,
     csrfToken,
     team,
@@ -293,6 +295,13 @@ function AuthorizeForm({
                             value="code"
                         />
                         <input type="hidden" name="scope" value={scope} />
+                        {resource !== null && (
+                            <input
+                                type="hidden"
+                                name="resource"
+                                value={resource}
+                            />
+                        )}
                         <input type="hidden" name="state" value={state ?? ''} />
                         <input
                             type="hidden"

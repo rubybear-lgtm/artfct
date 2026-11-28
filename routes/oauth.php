@@ -11,7 +11,7 @@ Route::get('.well-known/oauth-authorization-server/{path}', [AuthorizationServer
 Route::get('.well-known/oauth-protected-resource', [AuthorizationServerController::class, 'protectedResourceMetadata'])
     ->name('oauth.resource-metadata');
 Route::get('.well-known/oauth-protected-resource/{path}', [AuthorizationServerController::class, 'protectedResourceMetadata'])
-    ->where('path', 'mcp')
+    ->where('path', 'mcp(?:/chatgpt)?')
     ->name('mcp.oauth.protected-resource.nested');
 
 Route::post('oauth/register', [AuthorizationServerController::class, 'register'])

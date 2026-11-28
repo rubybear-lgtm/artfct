@@ -101,7 +101,7 @@ test('consent marks a destructive scope and leaves a read-only scope unmarked', 
         ->assertNoJavaScriptErrors();
 });
 
-test('the consent form completes a native client login by handing an authorization code to the loopback callback', function () {
+test('the consent form completes a native client login by handing an authorization code to the loopback callback', function (string $endpoint) {
     $user = User::factory()->create(['name' => 'Native Approver']);
     $team = app(CreateTeam::class)->handle($user, 'Native Workspace');
 
@@ -119,8 +119,10 @@ test('the consent form completes a native client login by handing an authorizati
     $callbackPort = (string) parse_url($callback, PHP_URL_PORT);
     $verifier = str_repeat('v', 64);
     $state = 'native-browser-state';
+    $resource = $endpoint === '/mcp/chatgpt' ? ['resource' => url($endpoint)] : [];
 
     $parameters = http_build_query([
+        ...$resource,
         'response_type' => 'code',
         'client_id' => 'test-native-client',
         'redirect_uri' => $callback,
@@ -153,7 +155,8 @@ test('the consent form completes a native client login by handing an authorizati
     // the verifier the client never put in a URL completes the PKCE exchange.
     configureSigning(testSigningKey());
 
-    $this->postJson('/oauth/token', [
+    $token = $this->postJson('/oauth/token', [
+        ...$resource,
         'grant_type' => 'authorization_code',
         'code' => $callbackQuery['code'],
         'client_id' => 'test-native-client',
@@ -164,7 +167,14 @@ test('the consent form completes a native client login by handing an authorizati
         ->assertJsonPath('organization', $team->slug)
         ->assertJsonPath('scope', 'artifacts:read artifacts:deploy collections:read collections:write usage:read')
         ->assertJsonStructure(['access_token', 'refresh_token']);
-});
+
+    $this->withToken($token->json('access_token'))->postJson($endpoint, [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'tools/call',
+        'params' => ['name' => 'get_connection'],
+    ])->assertOk()->assertJsonPath('result.structuredContent.organization_name', 'Native Workspace');
+})->with(['existing MCP client' => '/mcp', 'ChatGPT resource' => '/mcp/chatgpt']);
 
 test('an invited Member clicking Allow access is redirected to the client callback with a code that can call MCP', function () {
     // RUB-510: owner on a paid Team plan invites a Member who also has a
