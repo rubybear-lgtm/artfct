@@ -62,7 +62,14 @@ class TeamController extends Controller
         $auditLogger->recordForRequest($request, AuditEventType::TeamCreated, $team, (string) $request->user()->id, $team->slug);
         $analytics->teamCreated($request->user(), $team->fresh(), 'web');
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Team created.')]);
+        if ($team->trial_started_at !== null) {
+            Inertia::flash('toast', ['type' => 'success', 'message' => __('Team created.')]);
+        } else {
+            Inertia::flash('toast', [
+                'type' => 'error',
+                'message' => __("Team created, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening."),
+            ]);
+        }
 
         return to_route('teams.edit', ['team' => $team->slug]);
     }
@@ -84,14 +91,21 @@ class TeamController extends Controller
             'heard_about_other' => ['nullable', 'string', 'max:120'],
         ]);
 
-        $upgradePersonalTeam->handle($request->user(), $team, $validated['name']);
+        $team = $upgradePersonalTeam->handle($request->user(), $team, $validated['name']);
 
         $this->applyHeardAbout($team, $validated['heard_about'] ?? null, $validated['heard_about_other'] ?? null, $analytics);
 
         $auditLogger->recordForRequest($request, AuditEventType::TeamCreated, $team, (string) $request->user()->id, $team->slug);
         $analytics->teamUpgraded($request->user(), $team->fresh());
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => __('Your workspace is now a team.')]);
+        if ($team->trial_started_at !== null) {
+            Inertia::flash('toast', ['type' => 'success', 'message' => __('Your workspace is now a team.')]);
+        } else {
+            Inertia::flash('toast', [
+                'type' => 'error',
+                'message' => __("Your workspace is now a team, but the 90-day Team trial couldn't be started. You're on Free for now — contact support if this keeps happening."),
+            ]);
+        }
 
         return to_route('teams.billing.show', ['team' => $team->slug]);
     }

@@ -62,7 +62,7 @@ final class RealBilling implements BillingContract
         $trialDays = (int) config('billing.trial_days', 90);
 
         $response = $this->http()
-            ->withHeaders(['Idempotency-Key' => 'artfct-trial-'.$team->id])
+            ->withHeaders(['Idempotency-Key' => 'artfct-trial-'.$team->id.'-'.intdiv(now()->timestamp, 600)])
             ->asForm()
             ->post(self::BASE.'/subscriptions', [
                 'customer' => $customer,
