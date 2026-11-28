@@ -135,7 +135,7 @@ final class TeamTrialService
      */
     public function convertRunningTrialToTeam(Team $team): void
     {
-        if (! $this->isActive($team) || $team->plan === Plan::Team) {
+        if (! $this->isActive($team) || PlanGate::is($team, Plan::Team)) {
             return;
         }
 
@@ -151,7 +151,7 @@ final class TeamTrialService
      */
     public function isEligibleWorkspace(Team $team): bool
     {
-        return $team->plan === Plan::Free
+        return PlanGate::is($team, Plan::Free)
             && $team->stripe_subscription_id === null
             && $team->trial_ends_at === null;
     }

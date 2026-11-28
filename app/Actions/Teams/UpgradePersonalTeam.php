@@ -6,6 +6,7 @@ use App\Enums\Plan;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Billing\OrgLimitsWriter;
+use App\Services\Billing\PlanGate;
 use App\Services\Billing\TeamTrialService;
 use Illuminate\Support\Facades\DB;
 
@@ -63,7 +64,7 @@ class UpgradePersonalTeam
 
     private function holdsPaidPro(Team $team): bool
     {
-        return $team->plan === Plan::Pro && $team->stripe_subscription_id !== null;
+        return PlanGate::is($team, Plan::Pro) && $team->stripe_subscription_id !== null;
     }
 
     private function moveProSubscription(Team $from, Team $to): void

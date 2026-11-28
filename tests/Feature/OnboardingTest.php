@@ -77,8 +77,13 @@ test('only_a_personal_team_can_be_upgraded_and_it_needs_a_valid_name', function 
     test()->actingAs($user)->post(route('teams.upgrade', $user->personalTeam()), ['name' => 'x'])->assertSessionHasErrors('name');
 });
 
-test('a_personal_team_cannot_start_checkout', function () {
+test('a_personal_team_can_buy_pro_but_cannot_start_a_team_checkout', function () {
     $user = freshSignUp();
+    $personal = $user->personalTeam();
 
-    test()->actingAs($user)->post(route('teams.billing.checkout', $user->personalTeam()))->assertForbidden();
+    test()->actingAs($user)->post(route('teams.billing.checkout', $personal), ['plan' => 'team', 'interval' => 'month'])
+        ->assertRedirect(route('teams.billing.show', ['team' => $personal->slug]));
+
+    test()->actingAs($user)->post(route('teams.billing.checkout', $personal), ['plan' => 'pro', 'interval' => 'month'], ['X-Inertia' => 'true'])
+        ->assertStatus(409);
 });
