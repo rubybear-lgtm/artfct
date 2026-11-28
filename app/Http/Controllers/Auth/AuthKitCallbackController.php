@@ -99,9 +99,10 @@ class AuthKitCallbackController extends Controller
         $pendingJoinUrl = InvitationLandingController::pendingJoinUrl($request);
 
         // RUB-498: new people choose "Just me" or "My team" before anything
-        // starts. Invited people skip it and start a trial from their personal
-        // workspace if they want one.
-        if ($wasCreated && $pendingJoinUrl === null && ! $user->isBot()) {
+        // starts. Invited people (an invitation link or a page they were headed
+        // to) skip it and start a trial from their personal workspace if they
+        // want one.
+        if ($wasCreated && $pendingJoinUrl === null && ! $request->session()->has('url.intended') && ! $user->isBot()) {
             return redirect()->route('welcome.show');
         }
 
