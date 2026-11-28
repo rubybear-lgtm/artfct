@@ -573,6 +573,7 @@ function PricingSection({
     signUpUrl: string;
 }) {
     const [yearly, setYearly] = useState(false);
+
     return (
         <section className="plansec pad rule" id="plans">
             <div className="eyebrow">Pricing</div>

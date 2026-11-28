@@ -18,15 +18,6 @@ interface BillingContract
     public function createCheckoutSession(Team $team, BillingPrice $price): string;
 
     /**
-     * Creates a Stripe subscription on `artfct_team_monthly` with a 90-day
-     * trial, no payment method required, and
-     * `trial_settings.end_behavior.missing_payment_method=cancel`.
-     *
-     * @return array{id: string, customer: string, status: string, trial_end: int}
-     */
-    public function createTrialSubscription(Team $team): array;
-
-    /**
      * @deprecated Per-seat quantity syncing was removed in RUB-529.
      */
     public function updateSeats(string $subscriptionId, int $seatCount): void;

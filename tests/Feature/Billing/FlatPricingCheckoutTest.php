@@ -51,28 +51,25 @@ test('checkout_resolves_each_lookup_key_with_quantity_one', function (BillingPri
     'team yearly' => BillingPrice::TeamYearly,
 ]);
 
-test('trial_subscription_uses_team_monthly_lookup_key_quantity_one_and_cancel_without_card', function () {
+test('checkout_session_has_no_trial_period_so_a_card_charges_at_once', function () {
+    config(['services.stripe.secret' => 'sk_test_x']);
     Http::fake([
         'api.stripe.com/v1/prices*' => Http::response([
-            'data' => [['id' => 'price_team_m', 'lookup_key' => 'artfct_team_monthly']],
+            'data' => [['id' => 'price_pro_m', 'lookup_key' => 'artfct_pro_monthly']],
         ]),
-        'api.stripe.com/v1/customers' => Http::response(['id' => 'cus_trial']),
-        'api.stripe.com/v1/subscriptions' => Http::response([
-            'id' => 'sub_trial',
-            'status' => 'trialing',
-            'trial_end' => now()->addDays(90)->timestamp,
-        ]),
+        'api.stripe.com/v1/customers' => Http::response(['id' => 'cus_new']),
+        'api.stripe.com/v1/checkout/sessions' => Http::response(['url' => 'https://c.test']),
     ]);
 
-    $team = Team::factory()->create();
-    $result = (new RealBilling)->createTrialSubscription($team);
+    $team = Team::factory()->personal()->create();
 
-    expect($result['id'])->toBe('sub_trial')->and($result['status'])->toBe('trialing');
-    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/subscriptions')
-        && $request['items'][0]['quantity'] === 1
-        && $request['items'][0]['price'] === 'price_team_m'
-        && (int) $request['trial_period_days'] === 90
-        && $request['trial_settings']['end_behavior']['missing_payment_method'] === 'cancel');
+    expect((new RealBilling)->createCheckoutSession($team, BillingPrice::ProMonthly))->toBe('https://c.test');
+
+    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/checkout/sessions')
+        && $request['mode'] === 'subscription'
+        && ! isset($request['subscription_data']['trial_period_days'])
+        && ! isset($request['subscription_data']['trial_end'])
+        && ! isset($request['subscription_data']['trial_settings']));
 });
 
 test('checkout_completed_sets_pro_or_team_from_metadata_and_clears_trial', function (Plan $plan) {

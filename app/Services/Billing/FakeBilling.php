@@ -21,8 +21,6 @@ final class FakeBilling implements BillingContract
     /** @var list<string> lookup keys resolved during this process */
     public array $resolvedLookupKeys = [];
 
-    public ?Throwable $failTrialWith = null;
-
     /** Test hook: Stripe refuses to create a Checkout session (for example the account cannot charge yet). */
     public ?Throwable $failCheckoutWith = null;
 
@@ -57,41 +55,6 @@ final class FakeBilling implements BillingContract
         ];
 
         return $subscriptionId;
-    }
-
-    public function createTrialSubscription(Team $team): array
-    {
-        $customer = $team->stripe_customer_id ?? 'cus_test_'.Str::random(10);
-        if ($team->stripe_customer_id === null) {
-            $team->forceFill(['stripe_customer_id' => $customer])->save();
-        }
-
-        if ($this->failTrialWith !== null) {
-            throw $this->failTrialWith;
-        }
-
-        $subscriptionId = 'sub_trial_'.Str::random(16);
-        $trialDays = (int) config('billing.trial_days', 90);
-        $trialEnd = now()->addDays($trialDays)->timestamp;
-        $lookupKey = BillingPrice::TeamMonthly->value;
-
-        $this->subscriptions[$subscriptionId] = [
-            'team_slug' => $team->slug,
-            'seat_count' => 1,
-            'cancelled' => false,
-            'status' => 'trialing',
-            'trial_period_days' => $trialDays,
-            'trial_end' => $trialEnd,
-            'lookup_key' => $lookupKey,
-        ];
-        $this->resolvedLookupKeys[] = $lookupKey;
-
-        return [
-            'id' => $subscriptionId,
-            'customer' => $customer,
-            'status' => 'trialing',
-            'trial_end' => $trialEnd,
-        ];
     }
 
     public function updateSeats(string $subscriptionId, int $seatCount): void

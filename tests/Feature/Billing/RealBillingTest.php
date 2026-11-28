@@ -112,31 +112,3 @@ test('a test mode key is refused in production and allowed elsewhere', function 
 
     expect(fn () => (new RealBilling)->createCheckoutSession($team, BillingPrice::ProMonthly))->toThrow(RuntimeException::class, 'test-mode key');
 });
-
-test('trial_subscription_uses_a_time_bucketed_idempotency_key', function () {
-    $this->freezeTime();
-    Http::fake([
-        'api.stripe.com/v1/prices*' => Http::response(['data' => [['id' => 'price_team']]]),
-        'api.stripe.com/v1/subscriptions' => Http::response([
-            'id' => 'sub_trial_1',
-            'status' => 'trialing',
-            'trial_end' => now()->addDays(90)->timestamp,
-        ]),
-    ]);
-    $team = Team::factory()->create(['stripe_customer_id' => 'cus_trial']);
-
-    $firstBucket = intdiv(now()->timestamp, 600);
-    (new RealBilling)->createTrialSubscription($team);
-
-    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/subscriptions')
-        && ($request->header('Idempotency-Key')[0] ?? '') === "artfct-trial-{$team->id}-{$firstBucket}");
-
-    $this->travel(11)->minutes();
-    $secondBucket = intdiv(now()->timestamp, 600);
-    expect($secondBucket)->not->toBe($firstBucket);
-
-    (new RealBilling)->createTrialSubscription($team);
-
-    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/subscriptions')
-        && ($request->header('Idempotency-Key')[0] ?? '') === "artfct-trial-{$team->id}-{$secondBucket}");
-});
