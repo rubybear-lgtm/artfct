@@ -41,12 +41,13 @@ export default function Terms({ version }: { version: string }) {
                     the team. Adding a card during a trial charges you right
                     away and ends the trial. When a trial ends without a card
                     the workspace drops back to Free with no charge and nothing
-                    deleted, and there is no second trial. Paid Pro and Team plans are billed through Stripe
-                    as flat prices (monthly or yearly) and renew until
-                    cancelled. Cancelling takes effect at the end of the period
-                    you paid for. If a payment fails, existing artifacts keep
-                    serving but new ones are blocked until it is fixed. Teams
-                    larger than ten people should contact us about Business.
+                    deleted, and there is no second trial. Paid Pro and Team
+                    plans are billed through Stripe as flat prices (monthly or
+                    yearly) and renew until cancelled. Cancelling takes effect
+                    at the end of the period you paid for. If a payment fails,
+                    existing artifacts keep serving but new ones are blocked
+                    until it is fixed. Teams larger than ten people should
+                    contact us about Business.
                 </p>
             </Section>
             <Section title="Acceptable use and enforcement">

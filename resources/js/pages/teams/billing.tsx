@@ -167,7 +167,9 @@ export default function Billing({
     checkout,
 }: Props) {
     const paid = team.plan !== 'free' && !team.onTrial;
-    const trialLabel = team.trialPlan ? PLAN_DISPLAY_NAMES[team.trialPlan] : 'Team';
+    const trialLabel = team.trialPlan
+        ? PLAN_DISPLAY_NAMES[team.trialPlan]
+        : 'Team';
     const awaitingWebhook = checkout === 'success' && !paid;
     const [pollExhausted, setPollExhausted] = useState(false);
     const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -260,8 +262,8 @@ export default function Billing({
                     >
                         {trialLabel} trial: {team.trialDaysLeft} day
                         {team.trialDaysLeft === 1 ? '' : 's'} left. Add a card
-                        any time to keep your plan and be charged right away.
-                        If the trial ends first you keep Free: no charge, and
+                        any time to keep your plan and be charged right away. If
+                        the trial ends first you keep Free: no charge, and
                         nothing is deleted.
                     </Alert>
                 )}
@@ -462,48 +464,46 @@ export default function Billing({
                             </div>
                         )}
                         {team.hasSubscription && canManage && (
-                                <div className="flex flex-wrap items-center gap-3">
-                                    <Button
-                                        variant="outline"
-                                        onClick={() =>
-                                            router.post(
-                                                teams.billing.portal.url({
-                                                    team: team.slug,
-                                                }),
-                                            )
-                                        }
-                                    >
-                                        Payment method &amp; invoices
-                                    </Button>
-                                    {paid &&
-                                        team.hasSubscription &&
-                                        isOwner &&
-                                        (team.cancelAtPeriodEnd ? (
-                                            <Button
-                                                onClick={() =>
-                                                    router.post(
-                                                        teams.billing.resume.url(
-                                                            {
-                                                                team: team.slug,
-                                                            },
-                                                        ),
-                                                    )
-                                                }
-                                            >
-                                                Resume subscription
-                                            </Button>
-                                        ) : (
-                                            <Button
-                                                variant="outline"
-                                                onClick={() =>
-                                                    setConfirmingCancel(true)
-                                                }
-                                            >
-                                                Cancel subscription
-                                            </Button>
-                                        ))}
-                                </div>
-                            )}
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Button
+                                    variant="outline"
+                                    onClick={() =>
+                                        router.post(
+                                            teams.billing.portal.url({
+                                                team: team.slug,
+                                            }),
+                                        )
+                                    }
+                                >
+                                    Payment method &amp; invoices
+                                </Button>
+                                {paid &&
+                                    team.hasSubscription &&
+                                    isOwner &&
+                                    (team.cancelAtPeriodEnd ? (
+                                        <Button
+                                            onClick={() =>
+                                                router.post(
+                                                    teams.billing.resume.url({
+                                                        team: team.slug,
+                                                    }),
+                                                )
+                                            }
+                                        >
+                                            Resume subscription
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                setConfirmingCancel(true)
+                                            }
+                                        >
+                                            Cancel subscription
+                                        </Button>
+                                    ))}
+                            </div>
+                        )}
                         {paid && !team.hasSubscription && !team.onTrial && (
                             <p className="text-sm text-muted-foreground">
                                 Managed outside Stripe — no payment method or

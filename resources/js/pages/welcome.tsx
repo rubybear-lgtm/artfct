@@ -62,7 +62,9 @@ export default function Welcome({ trialDays }: { trialDays: number }) {
                 <CardContent>
                     <form className="flex flex-col gap-4" onSubmit={submit}>
                         <fieldset className="flex flex-col gap-2">
-                            <legend className="sr-only">Who will use Artfct</legend>
+                            <legend className="sr-only">
+                                Who will use Artfct
+                            </legend>
                             {CHOICES.map((choice) => (
                                 <label
                                     key={choice.value}
