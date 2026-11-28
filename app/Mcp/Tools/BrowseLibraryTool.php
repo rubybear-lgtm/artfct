@@ -18,7 +18,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('browse_library')]
 #[Title('Artfct Library')]
-#[Description('Open the workspace library when the person wants to browse it interactively. Use search_artifacts when you need to find sources for your own work.')]
+#[Description('Use when the person wants to browse the workspace library interactively. Use search_artifacts when you need to find sources for your own work.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsDestructive(false)]
