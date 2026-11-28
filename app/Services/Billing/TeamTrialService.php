@@ -97,30 +97,56 @@ final class TeamTrialService
      */
     public function moveClock(Team $from, Team $to): bool
     {
-        if ($from->is($to) || ! $this->isActive($from) || ! $this->isEligibleWorkspace($to)) {
+        if ($from->is($to)) {
             return false;
         }
 
-        $endsAt = $from->trial_ends_at;
-        $startedAt = $from->trial_started_at;
-        $reminderSentAt = $from->trial_reminder_sent_at;
-        $fromPlan = $from->plan ?? Plan::Pro;
+        $moved = DB::transaction(function () use ($from, $to): bool {
+            $lockedById = Team::query()
+                ->whereKey([$from->getKey(), $to->getKey()])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
 
-        DB::transaction(function () use ($from, $to, $endsAt, $startedAt, $reminderSentAt): void {
-            $from->forceFill([
+            $lockedFrom = $lockedById->get($from->getKey());
+            $lockedTo = $lockedById->get($to->getKey());
+
+            if ($lockedFrom === null || $lockedTo === null) {
+                return false;
+            }
+
+            if (! $this->isActive($lockedFrom) || ! $this->isEligibleWorkspace($lockedTo)) {
+                return false;
+            }
+
+            $endsAt = $lockedFrom->trial_ends_at;
+            $startedAt = $lockedFrom->trial_started_at;
+            $reminderSentAt = $lockedFrom->trial_reminder_sent_at;
+
+            $lockedFrom->forceFill([
                 'plan' => Plan::Free,
                 'trial_ends_at' => null,
                 'trial_reminder_sent_at' => null,
             ])->save();
 
-            $to->forceFill([
+            $lockedTo->forceFill([
                 'plan' => Plan::Team,
                 'payment_status' => PaymentStatus::Active,
                 'trial_started_at' => $startedAt,
                 'trial_ends_at' => $endsAt,
                 'trial_reminder_sent_at' => $reminderSentAt,
             ])->save();
+
+            return true;
         });
+
+        if (! $moved) {
+            return false;
+        }
+
+        $from->refresh();
+        $to->refresh();
 
         $this->limitsWriter->push($from);
         $this->limitsWriter->push($to);
