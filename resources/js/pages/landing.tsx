@@ -635,9 +635,7 @@ function PricingSection({
                         Free or upgrade.
                     </p>
                     <Button asChild className="btn btn-ghost">
-                        <Link href={accountUrl} data-testid="landing-pro-cta">
-                            Try Pro free for 90 days
-                        </Link>
+                        <Link href={accountUrl}>Try Pro free for 90 days</Link>
                     </Button>
                 </div>
                 <div className="plan hl">

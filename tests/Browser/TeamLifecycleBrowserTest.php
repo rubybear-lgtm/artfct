@@ -49,6 +49,8 @@ test('new_user_signs_up_becomes_owner_and_invites_a_teammate', function () {
         ->fill('email', 'captain@example.com')
         ->fill('name', 'Casey Captain')
         ->click('Continue with Google')
+        ->assertSee('Who will use Artfct?')
+        ->click('Start my 90-day trial')
         ->assertSee('What are you looking for?')
         ->assertNoJavaScriptErrors();
 

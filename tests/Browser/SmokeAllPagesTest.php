@@ -39,6 +39,7 @@ function coveredElsewhere(): array
         'connect.show' => 'ConnectPagesTest',
         'invitations.show' => 'InvitationBrowserTest',
         'onboarding.team.show' => 'OnboardingTest (redirects to the dashboard)',
+        'welcome.show' => 'OneTrialPerPersonTest (the signup question)',
         'terms.accept.show' => 'TeamLifecycleBrowserTest (consent)',
         'console.open' => 'ConsoleOpenLinkBrowserTest (control) and ConsoleTest (signed redirect)',
         'console.versions' => 'ArtifactVersionsBrowserTest (needs a seeded permanent artifact id)',
