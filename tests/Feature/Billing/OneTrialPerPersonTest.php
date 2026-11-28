@@ -181,6 +181,22 @@ test('making_a_team_during_a_pro_trial_moves_the_clock_and_the_new_personal_work
     expectNoStripeTraffic();
 });
 
+test('a_stale_copy_of_the_personal_workspace_cannot_move_the_clock_a_second_time', function () {
+    $user = signedUpPerson();
+    $personal = $user->personalTeam();
+    app(TeamTrialService::class)->start($personal, $user, 'signup');
+    $staleCopy = $personal->fresh();
+
+    $first = app(CreateTeam::class)->handle($user, 'First Co');
+    $second = app(CreateTeam::class)->handle($user, 'Second Co');
+
+    expect(app(TeamTrialService::class)->moveClock($staleCopy, $second->fresh()))->toBeFalse()
+        ->and($first->fresh()->plan)->toBe(Plan::Team)
+        ->and($second->fresh()->plan)->toBe(Plan::Free)
+        ->and($second->fresh()->trial_ends_at)->toBeNull()
+        ->and($personal->fresh()->plan)->toBe(Plan::Free);
+});
+
 test('converting_a_personal_workspace_on_a_pro_trial_moves_the_remaining_days_to_the_team', function () {
     $this->freezeTime();
     $user = signedUpPerson();
