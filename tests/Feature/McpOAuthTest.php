@@ -403,7 +403,7 @@ test('bounds dynamic registration metadata and rate limits new registrations', f
     ])->assertTooManyRequests()->assertHeader('Retry-After');
 });
 
-test('a registered public client can authorize with PKCE and connect to hosted MCP', function (string $endpoint) {
+test('a registered public client can complete the PKCE authorization flow', function (string $endpoint) {
     $registration = $this->postJson('/oauth/register', [
         'client_name' => 'Hosted MCP Client',
         'redirect_uris' => ['https://client.example.test/oauth/callback'],
