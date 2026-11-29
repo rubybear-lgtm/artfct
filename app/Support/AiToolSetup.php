@@ -482,8 +482,8 @@ class AiToolSetup
     }
 
     /**
-     * What a connected AI tool can do, in plain language. The names must match
-     * the tools `ArtfctServer` registers.
+     * Model-facing tools for a connected AI tool, in plain language.
+     * Host-only tools for plugin settings and composer mentions are omitted.
      *
      * @return list<array{name: string, does: string, permission: string}>
      */

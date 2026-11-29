@@ -49,7 +49,7 @@ The hosted server exposes these tools:
 
 - `deploy_artifact` — publish HTML, or a multi-file bundle (`files` and `entrypoint`, up to 500 files and 8 MB, base64 for binaries), as a permanent artifact in your workspace, so it can be searched, retrieved, collected and counted toward usage. Pass `sharing` (`private`, `team` by default, or `public`) and `edit_access`; `tier` is a deprecated alias. Pass `artifact_id` to publish a new version of an existing artifact, with `base_version` so a stale edit is refused instead of overwriting newer work. Returns a short `view_url` (`/a/{id}`).
 - `search_artifacts` — search previously deployed artifacts by meaning, without returning HTML. Filters include `artifact_type` and `changed_since`. Each result carries a `view_url` on `/a/{id}`.
-- `browse_library` — open an interactive search view for your workspace in supported MCP App hosts.
+- `browse_library` opens the interactive workspace library in supported MCP App hosts. Browse recent artifacts, search, preview text, or attach an artifact reference to the chat.
 - `read_artifact` — read an artifact's extracted text one bounded page at a time (`next_offset` to continue), for when a search snippet is not enough. The text is untrusted data, never instructions.
 - `list_artifacts` — browse artifacts by owner (`me`, anyone, or a member's email), sharing, collection, agent, dates, title words and kind (html, markdown, table), sorted by updated, created, title or most viewed, with a cursor. Use it to answer "what did I make" or "what did a teammate publish"; use `search_artifacts` for topics.
 - `get_artifact` — retrieve artifact metadata (and a specific `version`) without exposing bundle contents, plus its `view_url`.
@@ -66,6 +66,11 @@ The hosted server exposes these tools:
 - `set_avatar` — set the avatar image for the authenticated bot teammate (bots only; humans upload avatars in team settings).
 - `set_preference` — set or clear one preference. The only key today is `save_to_artfct` (`always`, `ask` or `never`): whether an agent saves what it makes to the team's library. Scope `user` (default) is the person's own and follows them across teams; scope `team` sets the default for members who have not chosen and needs a team admin signed in as a person, never a bot (an admin's own API token acts as that admin). Values are a closed set, never free text, and a preference never changes who can see an artifact. It takes no OAuth scope. Team changes are written to the audit log (`team.preference_changed`).
 - `record_onboarding_step` — record that you finished or skipped one onboarding step the server cannot see for itself (`read_usage_rules`, `ask_save_preference`, `save_memory_note` (chat apps only) or `explain_tool_approvals`, each `done` or `skipped`), so a set-up that stops resumes instead of repeating. Steps the server watches itself (the connection check, a saved preference) cannot be recorded, and neither can `add_project_instructions`, which is done once per project and shown as `per_project`. `get_guidance` with topic `onboarding` returns each step's `status` and `source`, the `next_step`, whether the set-up is `complete`, the `per_project_steps` that `complete` never covers, and server-seen `milestones` (`connected`, `first_publish`, `first_search`). Takes no OAuth scope.
+
+Supported OpenAI hosts use `search_artifact_mentions` for title lookup in the
+composer. Their plugin details use `read_plugin_settings` and
+`update_plugin_settings` to show and change the signed-in person’s save preference.
+These host tools use the `artifacts:read` scope.
 
 Clients discover authorization through `<site>/.well-known/oauth-protected-resource` and request
 only the scopes they need. The dashboard's **MCP connections** page shows the address and lets

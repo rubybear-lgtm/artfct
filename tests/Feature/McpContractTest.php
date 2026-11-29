@@ -209,6 +209,33 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
                 'openWorldHint' => false,
             ],
         ],
+        'read_plugin_settings' => [
+            'scopes' => ['artifacts:read'],
+            'annotations' => [
+                'readOnlyHint' => true,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'update_plugin_settings' => [
+            'scopes' => ['artifacts:read'],
+            'annotations' => [
+                'readOnlyHint' => false,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'search_artifact_mentions' => [
+            'scopes' => ['artifacts:read'],
+            'annotations' => [
+                'readOnlyHint' => true,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
     ];
 
     expect($tools->keys()->all())->toBe(array_keys($expectedContracts));

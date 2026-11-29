@@ -18,7 +18,7 @@ use ReflectionClass;
  * registry's `server.json` fields (`name`, `remotes`, `websiteUrl`). Every
  * value comes from a source that already exists: the server's own name and
  * version attributes, the registry listing in `server.json`, and the tool
- * list the docs render (DocsTest keeps that equal to the registered tools).
+ * list the docs render (DocsTest keeps that equal to the model-facing tools).
  */
 class McpServerCardController extends Controller
 {

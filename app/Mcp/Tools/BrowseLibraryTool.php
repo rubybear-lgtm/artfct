@@ -43,6 +43,13 @@ final class BrowseLibraryTool extends Tool
         'openai/ui' => ['entrypoints' => [['type' => 'global'], ['type' => 'thread']]],
     ];
 
+    public function toArray(): array
+    {
+        return parent::toArray() + [
+            'icons' => [['src' => asset('icon-512.png'), 'mimeType' => 'image/png', 'sizes' => ['512x512']]],
+        ];
+    }
+
     public function handle(): ResponseFactory
     {
         McpContext::requireScope('artifacts:read', 'browse_library');

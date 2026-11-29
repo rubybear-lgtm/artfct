@@ -104,6 +104,14 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.instructions', ArtifactGuidance::INSTRUCTIONS)
         ->assertJsonPath('result.capabilities.resources.listChanged', false);
 
+    $extensions = $initialize->json('result.capabilities.extensions');
+    expect($extensions['io.modelcontextprotocol/ui']['mimeTypes'])->toBe(['text/html;profile=mcp-app'])
+        ->and($extensions['openai/mentions']['searchTool'])->toBe('search_artifact_mentions')
+        ->and($extensions['openai/settings'])->toBe([
+            'readTool' => 'read_plugin_settings',
+            'updateTool' => 'update_plugin_settings',
+        ]);
+
     expect(McpConnection::query()
         ->where('team_id', $team->id)
         ->where('client_name', 'remote-test')
@@ -130,7 +138,10 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.tools.18.name', 'set_preference')
         ->assertJsonPath('result.tools.19.name', 'record_onboarding_step')
         ->assertJsonPath('result.tools.20.name', 'browse_library')
-        ->assertJsonMissingPath('result.tools.21')
+        ->assertJsonPath('result.tools.21.name', 'read_plugin_settings')
+        ->assertJsonPath('result.tools.22.name', 'update_plugin_settings')
+        ->assertJsonPath('result.tools.23.name', 'search_artifact_mentions')
+        ->assertJsonMissingPath('result.tools.24')
         ->assertJsonPath('result.tools.0._meta.artfct.contractVersion', '1.0.0')
         ->assertJsonPath('result.tools.0._meta.artfct.requiredScopes.0', 'artifacts:deploy')
         ->assertJsonMissingPath('result.nextCursor');
@@ -1791,7 +1802,35 @@ test('hosted MCP links artifact and library tools to readable MCP Apps', functio
         $html = $rpc('resources/read', ['uri' => 'ui://artfct/'.$view])
             ->assertOk()->assertJsonPath('result.contents.0.mimeType', 'text/html;profile=mcp-app')
             ->assertJsonPath('result.contents.0._meta.ui.domain', rtrim((string) config('app.url'), '/'))
+            ->assertJsonPath('result.contents.0._meta.ui.csp.resourceDomains', [rtrim((string) config('app.url'), '/')])
             ->json('result.contents.0.text');
-        expect($html)->toContain($expected);
+        expect($html)->toContain($expected, '#701a24')
+            ->not->toContain('fonts.bunny.net');
     }
 });
+
+test('native plugin settings use and clear the same personal preference as chat', function (string $endpoint) {
+    configureSigning(testSigningKey());
+    $team = Team::factory()->create();
+    $actor = memberOfTeam($team, TeamRole::Admin);
+    $token = OrgJwtService::default()->mint(
+        $team, $actor, TeamRole::Admin, scopes: ['artifacts:read'],
+        resource: $endpoint === '/mcp/chatgpt' ? url($endpoint) : null,
+    )['token'];
+    $call = fn (string $tool, array $arguments = []) => $this->withToken($token)->postJson($endpoint, [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => $tool, 'arguments' => (object) $arguments],
+    ])->assertOk();
+
+    $call('read_plugin_settings')->assertJsonPath('result.structuredContent.values.save_to_artfct', 'workspace default')
+        ->assertJsonPath('result.structuredContent.schema.properties.save_to_artfct.enum', ['workspace default', 'always', 'ask', 'never']);
+    $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'never']])
+        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'never');
+    $call('get_connection')->assertJsonPath('result.structuredContent.preferences.save_to_artfct.value', 'never');
+    $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'workspace default']])
+        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'workspace default');
+    $call('get_connection')->assertJsonPath('result.structuredContent.preferences.save_to_artfct.source', 'default');
+    $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'always', 'scope' => 'team']])
+        ->assertJsonPath('result.isError', true);
+    $call('get_connection')->assertJsonPath('result.structuredContent.preferences.save_to_artfct.source', 'default');
+})->with(['/mcp', '/mcp/chatgpt']);

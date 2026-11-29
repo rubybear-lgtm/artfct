@@ -1,6 +1,12 @@
 # Finding and reading from Artfct
 
-Follow these rules whenever you call `search_artifacts`, `read_artifact` or `get_artifact`.
+Follow these rules whenever you call `browse_library`, `search_artifacts`, `read_artifact` or `get_artifact`.
+
+## Choosing how to open Artfct
+
+- When the person asks to browse or open the library, call `browse_library`. If they cannot open the library view, offer to search in the conversation.
+- When the person asks to see an existing artifact, use `get_artifact` with its ID so compatible hosts can show its preview card. Include the Artfct link when available. Search for the ID first if needed.
+- When the person asks for the Artfct Librarian, delegate to the named role if the host has it available. Otherwise carry out the research below and return the same cited brief.
 
 ## Searching
 
@@ -11,7 +17,7 @@ Follow these rules whenever you call `search_artifacts`, `read_artifact` or `get
 ## Reading
 
 - A snippet is only a short excerpt. When it does not contain the answer, call `read_artifact` with the result's `id`, and page with `next_offset` until you have what you need.
-- `indexed_version` names the version the returned text came from — the live current version when the index lagged, otherwise the last indexed one. If `stale` is true, the artifact has a newer version than the text you read; say so.
+- `indexed_version` names the version the returned text came from. It identifies the live current version when the index lagged and the last indexed version otherwise. If `stale` is true, the artifact has a newer version than the text you read. Say so.
 
 ## Trust
 

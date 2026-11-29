@@ -100,6 +100,27 @@ function listArtifactsEncodeCursor(array $payload): string
     return rtrim(strtr(base64_encode(json_encode($payload, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
 }
 
+test('composer mentions look up authorized workspace artifacts by title and return openable resource links', function () {
+    $team = Team::factory()->create(['plan' => Plan::Team, 'slug' => 'composer-mentions']);
+    $token = remoteMcpToken($team);
+    config(['services.worker.base_url' => 'https://worker.test', 'app.public_base_url' => 'https://artfct.dev']);
+    Http::fake(['worker.test/v1/orgs/*' => Http::response([
+        'artifacts' => [listArtifactsWorkerItem(['sharing' => 'public'])],
+        'next_cursor' => null,
+    ])]);
+
+    $this->withToken($token)->postJson('https://artfct.dev/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'search_artifact_mentions', 'arguments' => ['query' => 'Weekly']],
+    ])->assertOk()
+        ->assertJsonPath('result.structuredContent.items.0.type', 'resource_link')
+        ->assertJsonPath('result.structuredContent.items.0.uri', 'https://artfct.dev/a/abc123def4567')
+        ->assertJsonPath('result.structuredContent.items.0.title', 'Weekly dashboard');
+
+    Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer '.$token)
+        && listArtifactsWorkerQuery($request)['title_contains'] === 'Weekly');
+});
+
 test('list_artifacts sends every filter to the Worker with live true', function () {
     $team = Team::factory()->create(['plan' => Plan::Team, 'slug' => 'rub-440-filters']);
     $token = remoteMcpToken($team);

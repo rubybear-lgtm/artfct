@@ -31,12 +31,15 @@ use App\Mcp\Tools\ListCollectionsTool;
 use App\Mcp\Tools\ListTemplatesTool;
 use App\Mcp\Tools\PullTemplateTool;
 use App\Mcp\Tools\ReadArtifactTool;
+use App\Mcp\Tools\ReadPluginSettingsTool;
 use App\Mcp\Tools\RecordOnboardingStepTool;
 use App\Mcp\Tools\RemoveCollectionArtifactTool;
 use App\Mcp\Tools\ResolveArtifactCommentTool;
+use App\Mcp\Tools\SearchArtifactMentionsTool;
 use App\Mcp\Tools\SearchArtifactsTool;
 use App\Mcp\Tools\SetAvatarTool;
 use App\Mcp\Tools\SetPreferenceTool;
+use App\Mcp\Tools\UpdatePluginSettingsTool;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Instructions;
 use Laravel\Mcp\Server\Attributes\Name;
@@ -87,6 +90,9 @@ final class ArtfctServer extends Server
         SetPreferenceTool::class,
         RecordOnboardingStepTool::class,
         BrowseLibraryTool::class,
+        ReadPluginSettingsTool::class,
+        UpdatePluginSettingsTool::class,
+        SearchArtifactMentionsTool::class,
         // Released per team through the `artifact-db` feature; see DatabaseTool.
         DbSchemaTool::class,
         DbGetTool::class,
@@ -103,6 +109,15 @@ final class ArtfctServer extends Server
             $this->addMethod('tools/list', ChatGptListTools::class);
             $this->addMethod('tools/call', ChatGptCallTool::class);
         }
+    }
+
+    protected function detectUiCapability(): void
+    {
+        $this->capabilities['extensions'] = (object) [
+            'io.modelcontextprotocol/ui' => ['mimeTypes' => ['text/html;profile=mcp-app']],
+            'openai/mentions' => ['searchTool' => 'search_artifact_mentions'],
+            'openai/settings' => ['readTool' => 'read_plugin_settings', 'updateTool' => 'update_plugin_settings'],
+        ];
     }
 
     protected array $resources = [
