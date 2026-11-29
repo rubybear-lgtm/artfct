@@ -29,6 +29,8 @@ final class McpFonts
 
         $families = File::json($manifest)['style']['familyStyles'] ?? [];
         $css = implode("\n", array_filter([$families['manrope'] ?? null, $families['newsreader'] ?? null]));
+        preg_match_all('/@font-face\s*{[^}]*}/', $css, $rules);
+        $css = implode("\n", $rules[0]);
 
         return str_replace('/build/assets/', rtrim((string) config('app.url'), '/').'/mcp-fonts/', $css);
     }
