@@ -437,3 +437,24 @@ test('chunker_splits_long_text_with_overlap', function () {
 test('chunker_returns_single_chunk_for_short_text', function () {
     expect(Chunker::chunk('short text'))->toBe(['short text']);
 });
+
+test('extracted table text keeps one row per line with separated cells', function () {
+    $html = '<h2>Q3 churn</h2><table><thead><tr><th>Plan</th><th>Q2</th><th>Q3</th></tr></thead>'
+        .'<tbody><tr><td>Starter</td> <td>4.2%</td><td></td></tr><tr><td><p>Team</p><td>2.6%<td>2.0%</tbody></table><p>Small teams churn faster.</p>';
+
+    expect(ExtractionHeuristics::visibleText($html))
+        ->toBe("Q3 churn\nPlan | Q2 | Q3\nStarter | 4.2% |\nTeam | 2.6% | 2.0%\nSmall teams churn faster.");
+});
+
+test('an empty table shell still needs a render pass', function () {
+    $html = '<div id="root"><table>'.str_repeat('<tr><td></td><td></td></tr>', 40).'</table></div><script src="/app.js"></script>';
+
+    expect(ExtractionHeuristics::needsRender($html))->toBeTrue();
+});
+
+test('markdown table rows keep their own lines', function () {
+    $markdown = "# Churn\n\nBy plan:\n\n| Plan | Q2 | Q3 |\n| --- | --- | --- |\n| Starter | 4.2% | |\n\nSmall teams churn faster.";
+
+    expect(ExtractionHeuristics::plainTextFromMarkdown($markdown))
+        ->toBe("Churn By plan:\nPlan | Q2 | Q3\nStarter | 4.2% |\nSmall teams churn faster.");
+});
