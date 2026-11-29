@@ -22,7 +22,7 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Added
 
-- Artfct's MCP Apps now use Oxblood & Bone in both host themes. The library opens with recent artifacts and can preview and attach versioned references in supported chats. OpenAI hosts can look up artifact titles from the composer and edit the personal save preference in native plugin settings. Both MCP endpoints use the same workspace permissions and persisted preference as the chat tools.
+- [#239](https://github.com/rubybear-lgtm/artfct/pull/239): Artfct's MCP Apps now use Oxblood & Bone in both host themes. The library opens with recent artifacts and can preview and attach versioned references in supported chats. OpenAI hosts can look up artifact titles from the composer and edit the personal save preference in native plugin settings. Both MCP endpoints use the same workspace permissions and persisted preference as the chat tools.
 
 - Artfct MCP Apps add an artifact card with a text preview and an interactive workspace library. Supported hosts can open the library from their sidebar and people can still follow artifact links to the full viewer.
 

@@ -1802,9 +1802,10 @@ test('hosted MCP links artifact and library tools to readable MCP Apps', functio
         $html = $rpc('resources/read', ['uri' => 'ui://artfct/'.$view])
             ->assertOk()->assertJsonPath('result.contents.0.mimeType', 'text/html;profile=mcp-app')
             ->assertJsonPath('result.contents.0._meta.ui.domain', rtrim((string) config('app.url'), '/'))
-            ->assertJsonPath('result.contents.0._meta.ui.csp.resourceDomains', ['https://fonts.bunny.net'])
+            ->assertJsonPath('result.contents.0._meta.ui.csp.resourceDomains', [rtrim((string) config('app.url'), '/')])
             ->json('result.contents.0.text');
-        expect($html)->toContain($expected, 'fonts.bunny.net', '#701a24');
+        expect($html)->toContain($expected, '#701a24')
+            ->not->toContain('fonts.bunny.net');
     }
 });
 

@@ -30,7 +30,10 @@
 
                 app.onToolResult(({structuredContent, isError}) => {
                     const name = structuredContent?.organization_name;
-                    if (isError || !name) return;
+                    if (isError || !name) {
+                        status.textContent = 'The library could not be opened. Search to try again, or ask to search in the conversation.';
+                        return;
+                    }
                     document.getElementById('workspace').textContent = name;
                     connected = true;
                     if (!openDeepLink(app.getHostContext()) && !results.children.length && !button.disabled) {

@@ -1,4 +1,6 @@
-<link rel="stylesheet" href="https://fonts.bunny.net/css?family=manrope:400,600|newsreader:400&amp;display=swap">
+<style>
+{!! \App\Support\McpFonts::css() !!}
+</style>
 <style>
     :root {
         color-scheme: light dark;

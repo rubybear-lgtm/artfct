@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Support\McpContext;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -25,6 +26,7 @@ final class SearchArtifactMentionsTool extends OpenAiUiTool
 {
     public function handle(Request $request, ListArtifactsTool $library): ResponseFactory
     {
+        McpContext::requireScope('artifacts:read', 'search_artifact_mentions');
         $validated = $request->validate(['query' => ['present', 'nullable', 'string', 'max:200']]);
         $query = trim($validated['query'] ?? '');
         $result = $library->handle(new Request(

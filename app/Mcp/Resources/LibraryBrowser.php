@@ -15,9 +15,11 @@ final class LibraryBrowser extends AppResource
 {
     public function appMeta(): AppMeta
     {
+        $origin = rtrim((string) config('app.url'), '/');
+
         return AppMeta::make()
-            ->csp(Csp::make()->resourceDomains(['https://fonts.bunny.net']))
-            ->domain(rtrim((string) config('app.url'), '/'));
+            ->csp(Csp::make()->resourceDomains([$origin]))
+            ->domain($origin);
     }
 
     public function handle(): Response
