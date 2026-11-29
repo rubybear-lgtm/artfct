@@ -246,9 +246,7 @@ final class ReadArtifactTool extends Tool
         $text = $live['text'] ?? $entry->extracted_text;
         // Indexing already strips a leading title; do it again so older rows
         // and a title that only appears as a prefix still avoid duplication.
-        if ($title !== null && $title !== '' && str_starts_with(ltrim($text), $title)) {
-            $text = trim(mb_substr(ltrim($text), mb_strlen($title)));
-        }
+        $text = ExtractionHeuristics::withoutLeadingTitle($text, $title);
         $totalCharacters = mb_strlen($text);
         $offset = (int) ($validated['offset'] ?? 0);
         $limit = min((int) ($validated['limit'] ?? self::DEFAULT_LIMIT), self::MAX_LIMIT);

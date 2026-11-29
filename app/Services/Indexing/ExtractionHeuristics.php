@@ -13,6 +13,11 @@ final class ExtractionHeuristics
     /** Below this many visible characters, raw HTML is treated as an empty shell. */
     private const MIN_VISIBLE_TEXT_LENGTH = 40;
 
+    /** Placeholders that carry table structure through whitespace collapsing. */
+    private const ROW_BREAK = "\x1E";
+
+    private const CELL_BREAK = "\x1F";
+
     /**
      * Whether `$html`'s raw source has enough visible text to skip a
      * render pass. A hydration shell (`<div id="root"></div>` plus a
@@ -60,15 +65,38 @@ final class ExtractionHeuristics
      * Strips `<script>`/`<style>` blocks, then every remaining tag,
      * collapsing whitespace — the same "visible text" extraction spec 12
      * describes for the post-render path, reused here to judge the raw
-     * source before deciding whether to render at all.
+     * source before deciding whether to render at all. Each table row is
+     * its own line, with cells separated by `|`, so a table stays readable.
      */
     public static function visibleText(string $html): string
     {
-        $stripped = self::withoutNonVisible($html);
-        $withoutTags = preg_replace('#<[^>]+>#', ' ', $stripped) ?? $stripped;
-        $decoded = html_entity_decode($withoutTags, ENT_QUOTES | ENT_HTML5);
+        $stripped = str_replace([self::ROW_BREAK, self::CELL_BREAK], ' ', self::withoutNonVisible($html));
+        $marked = preg_replace(
+            ['#</?(?:table|tr|caption)(?![\w-])[^>]*+>#i', '#<t[dh](?![\w-])[^>]*+>#i'],
+            [self::ROW_BREAK, self::CELL_BREAK],
+            $stripped,
+        ) ?? $stripped;
+        $withoutTags = preg_replace('#<[^>]+>#', ' ', $marked) ?? $marked;
 
-        return trim(preg_replace('/\s+/', ' ', $decoded) ?? $decoded);
+        $lines = [];
+        foreach (explode(self::ROW_BREAK, $withoutTags) as $row) {
+            // Entities are decoded only after splitting, so `&#31;` in the
+            // page cannot pose as a cell or row break.
+            $cells = array_map(function (string $cell): string {
+                $decoded = html_entity_decode($cell, ENT_QUOTES | ENT_HTML5);
+
+                return trim(preg_replace('/\s+/', ' ', $decoded) ?? $decoded);
+            }, explode(self::CELL_BREAK, $row));
+            // What precedes the first cell tag of a row is not a cell.
+            if (count($cells) > 1 && $cells[0] === '') {
+                array_shift($cells);
+            }
+            if (implode('', $cells) !== '') {
+                $lines[] = trim(implode(' | ', $cells));
+            }
+        }
+
+        return implode("\n", $lines);
     }
 
     /**
@@ -117,12 +145,14 @@ final class ExtractionHeuristics
     }
 
     /**
-     * Plain text from markdown without heading markers or table rules.
+     * Plain text from markdown without heading markers or table rules. Table
+     * rows keep their own line, as in `visibleText`.
      */
     public static function plainTextFromMarkdown(string $markdown): string
     {
         $lines = preg_split('/\R/', $markdown) ?: [];
         $out = [];
+        $previousWasRow = false;
 
         foreach ($lines as $line) {
             $trimmed = trim($line);
@@ -132,23 +162,26 @@ final class ExtractionHeuristics
             if (preg_match('/^\|?[\s:|-]*-{3,}[\s:|-]*\|?\s*$/', $trimmed) === 1) {
                 continue;
             }
-            if (preg_match('/^#{1,6}\s+(.*)$/', $trimmed, $heading) === 1) {
-                $out[] = trim($heading[1]);
-
-                continue;
-            }
-            if (str_starts_with($trimmed, '|')) {
-                $cells = array_values(array_filter(array_map('trim', explode('|', trim($trimmed, '|'))), fn (string $cell): bool => $cell !== ''));
-                if ($cells !== []) {
-                    $out[] = implode(' ', $cells);
+            $isRow = str_starts_with($trimmed, '|');
+            if ($isRow) {
+                $cells = array_map('trim', explode('|', trim($trimmed, '|')));
+                if (implode('', $cells) === '') {
+                    continue;
                 }
-
-                continue;
+                $text = trim(implode(' | ', $cells));
+            } elseif (preg_match('/^#{1,6}\s+(.*)$/', $trimmed, $heading) === 1) {
+                $text = trim($heading[1]);
+            } else {
+                $text = preg_replace('/\*{1,2}|_{1,2}|`+/', '', $trimmed) ?? $trimmed;
             }
-            $out[] = preg_replace('/\*{1,2}|_{1,2}|`+/', '', $trimmed) ?? $trimmed;
+            if ($out !== []) {
+                $out[] = $isRow || $previousWasRow ? "\n" : ' ';
+            }
+            $out[] = preg_replace('/\s+/', ' ', $text) ?? $text;
+            $previousWasRow = $isRow;
         }
 
-        return trim(preg_replace('/\s+/', ' ', implode(' ', $out)) ?? implode(' ', $out));
+        return trim(implode('', $out));
     }
 
     /** @return list<string> */
@@ -225,7 +258,10 @@ final class ExtractionHeuristics
 
         $trimmed = ltrim($text);
         if (str_starts_with($trimmed, $title)) {
-            return trim(mb_substr($trimmed, mb_strlen($title)));
+            $rest = trim(mb_substr($trimmed, mb_strlen($title)));
+
+            // A title followed by a cell separator is a table's first cell.
+            return str_starts_with($rest, '|') ? $text : $rest;
         }
 
         return $text;
