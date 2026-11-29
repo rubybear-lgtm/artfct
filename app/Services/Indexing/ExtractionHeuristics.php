@@ -77,12 +77,16 @@ final class ExtractionHeuristics
             $stripped,
         ) ?? $stripped;
         $withoutTags = preg_replace('#<[^>]+>#', ' ', $marked) ?? $marked;
-        $decoded = html_entity_decode($withoutTags, ENT_QUOTES | ENT_HTML5);
-        $collapsed = preg_replace('/\s+/', ' ', $decoded) ?? $decoded;
 
         $lines = [];
-        foreach (explode(self::ROW_BREAK, $collapsed) as $row) {
-            $cells = array_map('trim', explode(self::CELL_BREAK, $row));
+        foreach (explode(self::ROW_BREAK, $withoutTags) as $row) {
+            // Entities are decoded only after splitting, so `&#31;` in the
+            // page cannot pose as a cell or row break.
+            $cells = array_map(function (string $cell): string {
+                $decoded = html_entity_decode($cell, ENT_QUOTES | ENT_HTML5);
+
+                return trim(preg_replace('/\s+/', ' ', $decoded) ?? $decoded);
+            }, explode(self::CELL_BREAK, $row));
             // What precedes the first cell tag of a row is not a cell.
             if (count($cells) > 1 && $cells[0] === '') {
                 array_shift($cells);
@@ -254,7 +258,10 @@ final class ExtractionHeuristics
 
         $trimmed = ltrim($text);
         if (str_starts_with($trimmed, $title)) {
-            return trim(mb_substr($trimmed, mb_strlen($title)));
+            $rest = trim(mb_substr($trimmed, mb_strlen($title)));
+
+            // A title followed by a cell separator is a table's first cell.
+            return str_starts_with($rest, '|') ? $text : $rest;
         }
 
         return $text;

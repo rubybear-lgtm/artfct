@@ -458,3 +458,14 @@ test('markdown table rows keep their own lines', function () {
     expect(ExtractionHeuristics::plainTextFromMarkdown($markdown))
         ->toBe("Churn By plan:\nPlan | Q2 | Q3\nStarter | 4.2% |\nSmall teams churn faster.");
 });
+
+test('page text cannot forge a cell break with an entity', function () {
+    expect(ExtractionHeuristics::visibleText('<table><tr><td>one&#31;two&#30;three</td></tr></table>'))
+        ->not->toContain('|')
+        ->not->toContain("\n");
+});
+
+test('a table first cell that matches the title is kept', function () {
+    expect(ExtractionHeuristics::withoutLeadingTitle("Plan | Q2\nTeam | 2%", 'Plan'))->toBe("Plan | Q2\nTeam | 2%")
+        ->and(ExtractionHeuristics::withoutLeadingTitle("Plan\nTeam | 2%", 'Plan'))->toBe('Team | 2%');
+});

@@ -6,9 +6,7 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Fixed
 
-- Tables in artifact text now read one row per line with cells separated by `|`, in the MCP card preview and `read_artifact`. Pages already indexed change when their next version is published or they are reindexed.
-
-### Fixed
+- [#241](https://github.com/rubybear-lgtm/artfct/pull/241): Tables in artifact text read one row per line, with cells separated by `|`, in `read_artifact` and the MCP card preview. Why: the preview showed a table as one run-on line. Impact: layout tables read the same way, search snippets keep the separators, and pages already indexed change when their next version is published or they are reindexed. Verification: `IndexingTest`.
 
 - [#234](https://github.com/rubybear-lgtm/artfct/pull/234) (RUB-643): Added a ChatGPT MCP endpoint at `/mcp/chatgpt` so a disconnected session can discover `get_connection` and receive an OAuth challenge. Existing clients still discover OAuth through an HTTP 401 at `/mcp`. ChatGPT OAuth grants bind access and refresh tokens to the advertised resource. Protected tools declare their OAuth scopes and prompt for missing grants. Deploy the refresh-token migration with the server, then register the new endpoint through the submission portal’s With MCP flow.
 
