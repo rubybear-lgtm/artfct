@@ -5,7 +5,13 @@ import { Toaster } from '@/components/ui/sonner';
 import { useAppTheme } from '@/lib/useAppTheme';
 import { home } from '@/routes';
 
-export default function AuthLayout({ children }: { children: ReactNode }) {
+export default function AuthLayout({
+    children,
+    wide = false,
+}: {
+    children: ReactNode;
+    wide?: boolean;
+}) {
     useAppTheme();
 
     return (
@@ -16,7 +22,9 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
             >
                 Artfct
             </Link>
-            <main className="w-full max-w-sm">{children}</main>
+            <main className={wide ? 'w-full max-w-4xl' : 'w-full max-w-sm'}>
+                {children}
+            </main>
             <Toaster />
         </div>
     );
