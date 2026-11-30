@@ -489,7 +489,11 @@ test('rejects a redirect URI that was not registered for the client', function (
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'client_id' => $client->client_id,
         'redirect_uri' => 'https://agent.acme.test/other',
-    ])))->assertRedirect();
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 });
 
 test('rejects a client impersonation that pairs client A with client B redirect metadata', function () {
