@@ -6,7 +6,7 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Fixed
 
-- [#PR](https://github.com/rubybear-lgtm/artfct/pulls): `tools/list` now sets `annotations.title` on every MCP tool, keeping the top-level `title`. Why: the Anthropic connector portal listed 31 non-blocking suggestions, nearly all for a missing `annotations.title`. Impact: tool names show in directory validators and clients that read annotations; no behaviour change. Verification: `tests/Feature/McpRemoteTransportTest.php`.
+- [#242](https://github.com/rubybear-lgtm/artfct/pull/242): `tools/list` now sets `annotations.title` on every MCP tool, keeping the top-level `title`. Why: the Anthropic connector portal listed 31 non-blocking suggestions, nearly all for a missing `annotations.title`. Impact: tool names show in directory validators and clients that read annotations; no behaviour change. Verification: `tests/Feature/McpRemoteTransportTest.php`.
 
 - [#241](https://github.com/rubybear-lgtm/artfct/pull/241): Tables in artifact text read one row per line, with cells separated by `|`, in `read_artifact` and the MCP card preview. Why: the preview showed a table as one run-on line. Impact: layout tables read the same way, search snippets keep the separators, and pages already indexed change when their next version is published or they are reindexed. Verification: `IndexingTest`.
 
