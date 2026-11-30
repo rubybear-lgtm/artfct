@@ -1040,7 +1040,7 @@ final class AuthorizationServerController extends Controller
         ];
 
         if ($request->string('response_type')->toString() !== 'code') {
-            throw ValidationException::withMessages(['response_type' => 'Only the authorization code flow is supported.']);
+            throw ValidationException::withMessages(['response_type' => $request->string('response_type')->toString() === '' ? 'The link is missing the details an AI tool sends when it starts a connection.' : 'Only the authorization code flow is supported.']);
         }
 
         if ($parameters['client_id'] === '' || $parameters['code_challenge'] === '' || $parameters['code_challenge_method'] !== 'S256') {
@@ -1050,7 +1050,7 @@ final class AuthorizationServerController extends Controller
         $client = OAuthClient::query()->where('client_id', $parameters['client_id'])->first();
 
         if (! $client instanceof OAuthClient || ! in_array($parameters['redirect_uri'], $client->redirect_uris, true)) {
-            throw ValidationException::withMessages(['redirect_uri' => 'The redirect URI is not allowed.']);
+            throw ValidationException::withMessages(['redirect_uri' => $client instanceof OAuthClient ? 'The redirect URI is not allowed.' : 'This app is not registered with Artfct.']);
         }
 
         if (! $this->isAllowedRedirectUri($parameters['redirect_uri'])) {
