@@ -142,3 +142,48 @@ test('expired connections tell the member to reconnect from their AI tool', func
         ->assertSee('Reconnect from your AI tool to sign in again.')
         ->assertNoJavaScriptErrors();
 });
+
+test('a long connection list defaults to active connections, filters and paginates', function () {
+    $owner = User::factory()->create();
+    $team = app(CreateTeam::class)->handle($owner, 'MCP Large Co');
+    McpConnection::factory()->count(12)->create([
+        'team_id' => $team->id,
+        'user_id' => $owner->id,
+        'client_name' => 'Codex MCP',
+    ]);
+    McpConnection::factory()->create([
+        'team_id' => $team->id,
+        'user_id' => $owner->id,
+        'name' => 'Retired agent',
+        'revoked_at' => now()->subDay(),
+    ]);
+
+    test()->actingAs($owner);
+
+    visit(route('teams.mcp-connections.index', $team))
+        ->assertSee('Page 1 of 2')
+        ->assertDontSee('Retired agent')
+        ->select('status', 'inactive')
+        ->assertSee('Retired agent')
+        ->assertSee('Reconnect from your AI tool to sign in again.')
+        ->assertNoJavaScriptErrors();
+});
+
+test('on a phone each connection shows its status and revoke action without sideways scrolling', function () {
+    $owner = User::factory()->create();
+    $team = app(CreateTeam::class)->handle($owner, 'MCP Phone Co');
+    McpConnection::factory()->create([
+        'team_id' => $team->id,
+        'user_id' => $owner->id,
+        'name' => 'Phone agent',
+    ]);
+
+    test()->actingAs($owner);
+
+    visit(route('teams.mcp-connections.index', $team))
+        ->on()->mobile()
+        ->assertSee('Phone agent')
+        ->assertVisible('@connection-row')
+        ->assertSee('Revoke')
+        ->assertNoJavaScriptErrors();
+});

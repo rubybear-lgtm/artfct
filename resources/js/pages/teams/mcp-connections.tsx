@@ -11,6 +11,10 @@ import {
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
+import ConnectedToolsList, {
+    connectionStatus,
+} from '@/components/connected-tools-list';
+import type { ConnectedTool } from '@/components/connected-tools-list';
 import LocalDate, { LocalNumber } from '@/components/local-date';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -32,19 +36,8 @@ import { docs } from '@/routes';
 import teamRoutes from '@/routes/teams';
 import type { SharedProps } from '@/types/shared';
 
-interface Connection {
-    id: string;
-    name: string;
-    clientName: string;
-    clientVersion: string | null;
+interface Connection extends ConnectedTool {
     transport: string;
-    scopes: string[];
-    createdAt: string | null;
-    lastUsedAt: string | null;
-    expiresAt: string | null;
-    revokedAt: string | null;
-    createdBy: string | null;
-    canRevoke: boolean;
 }
 
 interface Activity {
@@ -87,27 +80,6 @@ interface Props {
     defaultScopes: string[];
 }
 
-function statusFor(connection: Connection): 'active' | 'expired' | 'revoked' {
-    if (connection.revokedAt) {
-        return 'revoked';
-    }
-
-    if (
-        connection.expiresAt &&
-        new Date(connection.expiresAt).getTime() <= Date.now()
-    ) {
-        return 'expired';
-    }
-
-    return 'active';
-}
-
-const statusVariant = {
-    active: 'success',
-    expired: 'warning',
-    revoked: 'destructive',
-} as const;
-
 export default function McpConnections({
     team,
     mcpEndpoint,
@@ -127,7 +99,7 @@ export default function McpConnections({
         ...new Set(connections.map((connection) => connection.transport)),
     ];
     const activeConnectionCount = connections.filter(
-        (connection) => statusFor(connection) === 'active',
+        (connection) => connectionStatus(connection) === 'active',
     ).length;
     const inactiveConnectionCount = connections.length - activeConnectionCount;
 
@@ -158,7 +130,7 @@ export default function McpConnections({
             .catch(() => undefined);
     };
 
-    const revoke = (connection: Connection) => {
+    const revoke = (connection: ConnectedTool) => {
         setPendingRevokeId(null);
         router.delete(
             teamRoutes.mcpConnections.destroy.url({
@@ -168,7 +140,7 @@ export default function McpConnections({
         );
     };
 
-    const reauthorize = (connection: Connection) => {
+    const reauthorize = (connection: ConnectedTool) => {
         setPendingReauthorizeId(null);
         router.post(
             teamRoutes.mcpConnections.reauthorize.url({
@@ -577,190 +549,16 @@ export default function McpConnections({
                                 </Button>
                             </EmptyState>
                         ) : (
-                            <div className="overflow-x-auto">
-                                <Table>
-                                    <thead>
-                                        <tr>
-                                            <TableHead>AI tool</TableHead>
-                                            <TableHead>Permissions</TableHead>
-                                            <TableHead>Last used</TableHead>
-                                            <TableHead>Status</TableHead>
-                                            <TableHead />
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {connections.map((connection) => {
-                                            const status =
-                                                statusFor(connection);
-
-                                            return (
-                                                <TableRow key={connection.id}>
-                                                    <TableCell className="min-w-0">
-                                                        <div className="font-medium break-words">
-                                                            {connection.name}
-                                                        </div>
-                                                        <div className="text-xs break-words text-muted-foreground">
-                                                            {
-                                                                connection.clientName
-                                                            }
-                                                            {connection.clientVersion
-                                                                ? ` ${connection.clientVersion}`
-                                                                : ''}
-                                                            {connection.createdBy
-                                                                ? ` · ${connection.createdBy}`
-                                                                : ''}
-                                                        </div>
-                                                        {status !==
-                                                            'active' && (
-                                                            <p className="mt-2 text-xs text-muted-foreground">
-                                                                Reconnect from
-                                                                your AI tool to
-                                                                sign in again.
-                                                            </p>
-                                                        )}
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <div className="flex max-w-64 flex-wrap gap-1">
-                                                            {connection.scopes.map(
-                                                                (scope) => (
-                                                                    <Badge
-                                                                        key={
-                                                                            scope
-                                                                        }
-                                                                        variant="outline"
-                                                                    >
-                                                                        {labelForScope(
-                                                                            scope,
-                                                                        )}
-                                                                    </Badge>
-                                                                ),
-                                                            )}
-                                                        </div>
-                                                    </TableCell>
-                                                    <TableCell className="text-sm whitespace-nowrap">
-                                                        <LocalDate
-                                                            value={
-                                                                connection.lastUsedAt
-                                                            }
-                                                            options={{
-                                                                dateStyle:
-                                                                    'medium',
-                                                                timeStyle:
-                                                                    'short',
-                                                            }}
-                                                            time
-                                                            fallback="Never"
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <Badge
-                                                                variant={
-                                                                    statusVariant[
-                                                                        status
-                                                                    ]
-                                                                }
-                                                            >
-                                                                {status}
-                                                            </Badge>
-                                                        </div>
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <div className="flex justify-end gap-2">
-                                                            {status ===
-                                                                'active' &&
-                                                                connection.canRevoke && (
-                                                                    <>
-                                                                        {pendingReauthorizeId ===
-                                                                        connection.id ? (
-                                                                            <>
-                                                                                <Button
-                                                                                    variant="ghost"
-                                                                                    size="sm"
-                                                                                    onClick={() =>
-                                                                                        setPendingReauthorizeId(
-                                                                                            null,
-                                                                                        )
-                                                                                    }
-                                                                                >
-                                                                                    Cancel
-                                                                                </Button>
-                                                                                <Button
-                                                                                    variant="outline"
-                                                                                    size="sm"
-                                                                                    onClick={() =>
-                                                                                        reauthorize(
-                                                                                            connection,
-                                                                                        )
-                                                                                    }
-                                                                                >
-                                                                                    Confirm
-                                                                                    reauthorize?
-                                                                                </Button>
-                                                                            </>
-                                                                        ) : (
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                onClick={() =>
-                                                                                    setPendingReauthorizeId(
-                                                                                        connection.id,
-                                                                                    )
-                                                                                }
-                                                                            >
-                                                                                Reauthorize
-                                                                            </Button>
-                                                                        )}
-                                                                        {pendingRevokeId ===
-                                                                        connection.id ? (
-                                                                            <>
-                                                                                <Button
-                                                                                    variant="ghost"
-                                                                                    size="sm"
-                                                                                    onClick={() =>
-                                                                                        setPendingRevokeId(
-                                                                                            null,
-                                                                                        )
-                                                                                    }
-                                                                                >
-                                                                                    Cancel
-                                                                                </Button>
-                                                                                <Button
-                                                                                    variant="destructive"
-                                                                                    size="sm"
-                                                                                    onClick={() =>
-                                                                                        revoke(
-                                                                                            connection,
-                                                                                        )
-                                                                                    }
-                                                                                >
-                                                                                    Confirm
-                                                                                    revoke?
-                                                                                </Button>
-                                                                            </>
-                                                                        ) : (
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="sm"
-                                                                                onClick={() =>
-                                                                                    setPendingRevokeId(
-                                                                                        connection.id,
-                                                                                    )
-                                                                                }
-                                                                            >
-                                                                                Revoke
-                                                                            </Button>
-                                                                        )}
-                                                                    </>
-                                                                )}
-                                                        </div>
-                                                    </TableCell>
-                                                </TableRow>
-                                            );
-                                        })}
-                                    </tbody>
-                                </Table>
-                            </div>
+                            <ConnectedToolsList
+                                connections={connections}
+                                labelForScope={labelForScope}
+                                pendingRevokeId={pendingRevokeId}
+                                pendingReauthorizeId={pendingReauthorizeId}
+                                onPendingRevoke={setPendingRevokeId}
+                                onPendingReauthorize={setPendingReauthorizeId}
+                                onRevoke={revoke}
+                                onReauthorize={reauthorize}
+                            />
                         )}
                     </CardContent>
                 </Card>
