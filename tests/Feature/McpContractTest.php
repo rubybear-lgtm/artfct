@@ -19,7 +19,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
-                'destructiveHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => true,
             ],
         ],

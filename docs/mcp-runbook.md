@@ -250,15 +250,15 @@ Preferences and onboarding progress now live on the server.
 
 ### RUB-550 additions (guidance 1.4.0, app detection 1.4.1)
 
-Agents are told to use Artfct, not the built-in artifact, and to follow the save
-setting, in every place that instructs them.
+Agents are told to use `deploy_artifact` when asked to publish to Artfct, and to
+follow the save setting, in every place that instructs them. As of RUB-648 no
+served text tells them to prefer Artfct over the host's own artifact feature.
 
 - **Which tool.** When the person asks to publish or share, the publish guidance,
   the server instructions, the `artfct` and `artfct-publish` skills and every
-  project block say to use `deploy_artifact` and give the link, not a built-in
-  artifact feature, unless a built-in one is asked for by name. A built-in
-  artifact already made can still be saved afterwards, but only if the preference
-  allows it. The built-in artifact is not blocked.
+  project block say to use `deploy_artifact` and give the link when asked to publish to Artfct.
+  An artifact made elsewhere can still be saved afterwards, but only if the person
+  asks or the preference allows it. The host's own artifact is never discouraged.
 - **The project block** no longer says "publish anything worth keeping". For
   anything unasked it follows `save_to_artfct`. This covers the one-line rule, the
   long block on `/docs` and in `llms-full.txt`, the pasted prompt, and the

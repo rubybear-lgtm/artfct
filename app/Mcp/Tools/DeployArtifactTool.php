@@ -41,7 +41,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('Publish artifact')]
 #[IsReadOnly(false)]
 #[IsIdempotent(true)]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(true)]
 #[RendersApp(ArtifactCard::class)]
 final class DeployArtifactTool extends Tool

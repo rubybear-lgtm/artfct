@@ -20,7 +20,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('Write a database document')]
 #[IsReadOnly(false)]
 #[IsIdempotent]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class DbSetTool extends DatabaseTool
 {
