@@ -446,11 +446,21 @@ export default function ArtifactShow({
         // re-runs the effect with fresh props, and the new poll starts
         // unstopped instead of inheriting the old run's stop.
         let stopped = false;
+        let inFlight = false;
         const poll = async () => {
-            if (stopped || document.visibilityState !== 'visible') {
+            if (stopped || inFlight || document.visibilityState !== 'visible') {
                 return;
             }
 
+            inFlight = true;
+
+            try {
+                await runPoll();
+            } finally {
+                inFlight = false;
+            }
+        };
+        const runPoll = async () => {
             const headers: Record<string, string> = {
                 Accept: 'application/json',
             };

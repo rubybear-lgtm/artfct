@@ -2,13 +2,12 @@
 
 namespace App\Jobs;
 
+use App\Contracts\ArtifactContentSource;
 use App\Models\ArtifactIndexingFailure;
 use App\Models\Team;
 use App\Services\Indexing\IndexingService;
-use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 
@@ -21,7 +20,7 @@ use Throwable;
  */
 class IndexArtifactJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable;
+    use Queueable;
 
     /** @var int */
     public $tries = 3;
@@ -30,13 +29,13 @@ class IndexArtifactJob implements ShouldQueue
     public $timeout = 180;
 
     /**
-     * @param  array{agent: ?string, repo_url: ?string, commit_sha: ?string}  $provenance
+     * @param  array{agent?: ?string, repo_url?: ?string, commit_sha?: ?string}  $provenance
      */
     public function __construct(
         public readonly int $teamId,
         public readonly string $artifactId,
-        public readonly string $html,
-        public readonly array $provenance,
+        public readonly ?string $html = null,
+        public readonly array $provenance = [],
         public readonly ?int $version = null,
     ) {}
 
@@ -53,10 +52,32 @@ class IndexArtifactJob implements ShouldQueue
         return "reindex:{$teamId}:{$artifactId}";
     }
 
-    public function handle(IndexingService $indexer): void
+    public function handle(IndexingService $indexer, ?ArtifactContentSource $content = null): void
     {
         $team = Team::query()->findOrFail($this->teamId);
-        $indexer->indexArtifact($team, $this->artifactId, $this->html, $this->provenance, $this->version);
+        $html = $this->html;
+        $provenance = $this->provenance;
+        $version = $this->version;
+
+        if ($html === null) {
+            $fetched = ($content ?? app(ArtifactContentSource::class))->fetch($team->slug, $this->artifactId);
+
+            if ($fetched === null) {
+                Cache::forget(self::reindexCacheKey($this->teamId, $this->artifactId));
+
+                return;
+            }
+
+            $html = $fetched['html'];
+            $provenance = [
+                'agent' => $fetched['provenance']['agent'] ?? $provenance['agent'] ?? null,
+                'repo_url' => $fetched['provenance']['repo_url'] ?? $provenance['repo_url'] ?? null,
+                'commit_sha' => $fetched['provenance']['commit_sha'] ?? $provenance['commit_sha'] ?? null,
+            ];
+            $version = $fetched['version'] ?? $version;
+        }
+
+        $indexer->indexArtifact($team, $this->artifactId, $html, $provenance, $version);
         ArtifactIndexingFailure::query()->where('team_id', $this->teamId)->where('artifact_id', $this->artifactId)->delete();
         Cache::forget(self::reindexCacheKey($this->teamId, $this->artifactId));
     }

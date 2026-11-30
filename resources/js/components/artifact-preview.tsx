@@ -21,13 +21,14 @@ interface ArtifactPreviewProps {
 /**
  * A lazy, non-interactive live preview of an artifact's actual HTML.
  *
- * The frame only mounts while the preview is near the viewport
- * (IntersectionObserver with a ~200px margin) and scales a fixed 1024px-wide
- * document down to the container width measured with a ResizeObserver,
- * clipped to an 8:5 window. Layout uses aspect-ratio so the first paint does
- * not jump from a 640px-tall guess (RUB-477). Sandboxed with no permissions,
- * no referrer, out of the tab order, and pointer-transparent, so embedded
- * content can never capture input or navigate the page.
+ * The frame mounts once the preview comes near the viewport
+ * (IntersectionObserver with a 400px margin) and stays mounted so scrolling
+ * back and forth does not tear down and reload the iframe. It scales a fixed
+ * 1024px-wide document down to the container width measured with a
+ * ResizeObserver, clipped to an 8:5 window. Layout uses aspect-ratio so the
+ * first paint does not jump from a 640px-tall guess (RUB-477). Sandboxed with
+ * no permissions, no referrer, out of the tab order, and pointer-transparent,
+ * so embedded content can never capture input or navigate the page.
  */
 export function ArtifactPreview({
     previewUrl,
@@ -42,31 +43,33 @@ export function ArtifactPreview({
     const [scale, setScale] = useState(0);
 
     useEffect(() => {
-        const node = containerRef.current;
-
-        if (!node) {
+        if (nearViewport) {
             return;
         }
 
-        if (typeof IntersectionObserver === 'undefined') {
+        const node = containerRef.current;
+
+        if (!node || typeof IntersectionObserver === 'undefined') {
             return;
         }
 
         const observer = new IntersectionObserver(
             (entries) => {
                 for (const entry of entries) {
-                    if (entry.target === node) {
-                        setNearViewport(entry.isIntersecting);
+                    if (entry.target === node && entry.isIntersecting) {
+                        setNearViewport(true);
+                        observer.disconnect();
+                        break;
                     }
                 }
             },
-            { rootMargin: '200px' },
+            { rootMargin: '400px' },
         );
 
         observer.observe(node);
 
         return () => observer.disconnect();
-    }, []);
+    }, [nearViewport]);
 
     useEffect(() => {
         const node = containerRef.current;
@@ -76,7 +79,12 @@ export function ArtifactPreview({
         }
 
         const measure = () => {
-            setScale(node.clientWidth / ARTIFACT_PREVIEW_DOCUMENT_WIDTH);
+            const nextScale =
+                node.clientWidth / ARTIFACT_PREVIEW_DOCUMENT_WIDTH;
+
+            setScale((previous) =>
+                previous === nextScale ? previous : nextScale,
+            );
         };
 
         measure();

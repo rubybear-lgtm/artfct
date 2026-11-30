@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Artifacts\ArtifactAccessLink;
 use App\Services\Artifacts\HttpArtifactContentSource;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 
@@ -266,6 +267,18 @@ test('a_preview_needs_no_artifact_signing_secret', function () {
 
     $response->assertOk()->assertSee('<h1>Secure and shown</h1>', false);
     assertArtifactPreviewHeaders($response);
+});
+
+test('team_role_ignores_a_pivot_hydrated_for_another_user', function () {
+    $team = Team::factory()->create(['slug' => 'pivot-guard-org']);
+    $admin = memberOfTeam($team, TeamRole::Admin);
+    $member = memberOfTeam($team, TeamRole::Member);
+
+    $teamFromAdmin = $admin->teams()->where('teams.id', $team->id)->firstOrFail();
+
+    expect($admin->teamRole($teamFromAdmin))->toBe(TeamRole::Admin)
+        ->and($member->teamRole($teamFromAdmin))->toBe(TeamRole::Member)
+        ->and($member->isAdminOf($teamFromAdmin))->toBeFalse();
 });
 
 test('a_non_member_is_refused_before_the_worker_is_called', function () {

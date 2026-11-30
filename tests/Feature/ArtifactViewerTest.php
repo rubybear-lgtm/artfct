@@ -122,6 +122,49 @@ test('a_member_views_a_team_artifact_with_a_signed_frame_and_an_audited_mint', f
         ->and($event->target)->not->toContain($token);
 });
 
+test('a_partial_reload_for_comments_does_not_mint_a_new_frame_token_or_audit_event', function () {
+    configureArtifactLinks();
+
+    $team = viewerTeam();
+    $member = memberOfTeam($team, TeamRole::Member);
+    seedViewerArtifact($team, ARTIFACT_LINK_ID, [
+        'sharing' => 'team',
+        'owner_user_id' => (string) $member->id,
+    ]);
+
+    $initial = test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID)->assertOk();
+    $version = (string) ($initial->viewData('page')['version'] ?? '');
+    expect(AuditEvent::query()->where('event_type', AuditEventType::ArtifactLinkMinted)->count())->toBe(1);
+
+    $partial = test()->actingAs($member)
+        ->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => $version,
+            'X-Inertia-Partial-Component' => 'artifacts/show',
+            'X-Inertia-Partial-Data' => 'comments',
+        ])
+        ->get('/a/'.ARTIFACT_LINK_ID);
+
+    $partial->assertOk();
+    expect($partial->json('props'))->toHaveKey('comments')
+        ->and($partial->json('props'))->not->toHaveKey('frameUrl')
+        ->and(AuditEvent::query()->where('event_type', AuditEventType::ArtifactLinkMinted)->count())->toBe(1);
+});
+
+test('the_standalone_artifact_viewer_skips_the_shared_quota_prop', function () {
+    configureArtifactLinks();
+
+    $team = viewerTeam('quota-skip-team', 'Quota Skip Team');
+    $member = memberOfTeam($team, TeamRole::Member);
+    $member->switchTeam($team);
+    seedViewerArtifact($team, ARTIFACT_LINK_ID, ['sharing' => 'team']);
+
+    test()->actingAs($member)
+        ->get('/a/'.ARTIFACT_LINK_ID)
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('quota', null));
+});
+
 test('a_public_artifact_is_framed_on_its_isolated_origin_without_a_token', function () {
     // No signing secret: a public artifact needs none, and minting one anyway
     // would put a credential in the frame for an artifact that never needs it.
