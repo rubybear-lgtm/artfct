@@ -239,7 +239,10 @@ export default function ConnectedToolsList({
                                         <div className="min-w-0 flex-1">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <span className="font-medium break-words">
-                                                    {connection.name}
+                                                    {connection.name ===
+                                                    connection.clientName
+                                                        ? label
+                                                        : connection.name}
                                                 </span>
                                                 <Badge
                                                     variant={
@@ -250,7 +253,7 @@ export default function ConnectedToolsList({
                                                 </Badge>
                                             </div>
                                             <div className="mt-1 text-xs break-words text-muted-foreground">
-                                                {connection.clientName}
+                                                {label}
                                                 {connection.clientVersion
                                                     ? ` ${connection.clientVersion}`
                                                     : ''}
@@ -315,7 +318,7 @@ export default function ConnectedToolsList({
                                         </div>
                                         {status === 'active' &&
                                             connection.canRevoke && (
-                                                <div className="flex flex-wrap gap-2 sm:justify-end">
+                                                <div className="flex flex-wrap gap-2 max-sm:-ml-3 sm:justify-end">
                                                     {pendingReauthorizeId ===
                                                     connection.id ? (
                                                         <>
