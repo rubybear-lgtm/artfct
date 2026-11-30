@@ -117,7 +117,7 @@ class ConsoleController extends Controller
             'view' => $request->query('view') === 'list' ? 'list' : 'grid',
             'currentUserId' => (string) $user->id,
             'previewUrls' => $previewUrls,
-            'collections' => Collection::query()->where('team_id', $team->id)->orderBy('name')->get(['id', 'name']),
+            'collections' => fn () => Collection::query()->where('team_id', $team->id)->orderBy('name')->get(['id', 'name']),
             'canCollect' => $user->teamRole($team) !== TeamRole::Viewer,
             'indexingEnabled' => $indexingEnabled,
             'indexing' => collect($artifactIds)->mapWithKeys(fn (string $id): array => [
@@ -146,7 +146,7 @@ class ConsoleController extends Controller
             // need the secret. The token itself never reaches props.
             'canOpenArtifacts' => ArtifactAccessLink::default()->configured(),
             // Spec 12 DoD: dead-letter reasons are visible in the console.
-            'indexingFailures' => ArtifactIndexingFailure::query()
+            'indexingFailures' => fn () => ArtifactIndexingFailure::query()
                 ->where('team_id', $team->id)
                 ->latest('failed_at')
                 ->limit(20)
@@ -278,7 +278,7 @@ class ConsoleController extends Controller
                     404,
                 );
 
-                IndexArtifactJob::dispatch($team->id, $artifactId, $artifact['html'], $artifact['provenance'], $artifact['version'] ?? null)->onQueue('indexing');
+                IndexArtifactJob::dispatch($team->id, $artifactId, null, $artifact['provenance'], $artifact['version'] ?? null)->onQueue('indexing');
             } catch (Throwable $exception) {
                 Cache::forget($reindexCacheKey);
 

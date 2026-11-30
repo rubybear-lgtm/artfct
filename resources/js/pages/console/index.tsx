@@ -213,7 +213,22 @@ function visitConsoleIndex(
             { query: Object.fromEntries(params.entries()) },
         ),
         {},
-        { preserveState: true, preserveScroll: true, replace },
+        {
+            only: [
+                'artifacts',
+                'previewUrls',
+                'agents',
+                'filters',
+                'typeFilterCapped',
+                'nextCursor',
+                'cursor',
+                'indexing',
+                'view',
+            ],
+            preserveState: true,
+            preserveScroll: true,
+            replace,
+        },
     );
 }
 
@@ -658,12 +673,25 @@ export default function ConsoleIndex({
                         label={
                             view === 'grid' ? 'Show as list' : 'Show as grid'
                         }
-                        onClick={() =>
-                            visitWithFilters(localFilters, {
-                                nextView: view === 'grid' ? 'list' : 'grid',
-                                replace: false,
-                            })
-                        }
+                        onClick={() => {
+                            const nextView: 'grid' | 'list' =
+                                view === 'grid' ? 'list' : 'grid';
+                            const url = new URL(window.location.href);
+
+                            if (nextView === 'list') {
+                                url.searchParams.set('view', 'list');
+                            } else {
+                                url.searchParams.delete('view');
+                            }
+
+                            // Update Inertia's client prop & history state without a server round-trip.
+                            router.replaceProp('view', nextView);
+                            window.history.replaceState(
+                                window.history.state,
+                                '',
+                                url.toString(),
+                            );
+                        }}
                     >
                         {view === 'grid' ? (
                             <List className="size-5" />

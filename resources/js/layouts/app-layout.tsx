@@ -210,6 +210,7 @@ export default function AppLayout({
         <Link
             key={item.key}
             href={item.href}
+            prefetch
             title={collapsed ? item.label : undefined}
             aria-current={item.active ? (item.current ?? 'page') : undefined}
             data-testid={item.testId}

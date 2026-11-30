@@ -122,6 +122,30 @@ trait HasTeams
      */
     public function teamRole(Team $team): ?TeamRole
     {
+        $pivot = $team->getAttribute('pivot');
+
+        if (
+            $pivot !== null
+            && (int) $pivot->getAttribute('user_id') === (int) $this->getKey()
+            && (int) $pivot->getAttribute('team_id') === (int) $team->getKey()
+        ) {
+            $pivotRole = $pivot->getAttribute('role');
+
+            if ($pivotRole instanceof TeamRole) {
+                return $pivotRole;
+            }
+
+            if (is_string($pivotRole)) {
+                return TeamRole::tryFrom($pivotRole);
+            }
+        }
+
+        if ($this->relationLoaded('teamMemberships')) {
+            return $this->teamMemberships
+                ->firstWhere('team_id', $team->id)
+                ?->role;
+        }
+
         return $this->teamMemberships()
             ->where('team_id', $team->id)
             ->first()

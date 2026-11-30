@@ -69,7 +69,7 @@ final class IndexBackfillService
                     continue;
                 }
 
-                IndexArtifactJob::dispatch($team->id, $artifactId, $fetched['html'], $fetched['provenance'], $fetched['version'] ?? null)->onQueue('indexing');
+                IndexArtifactJob::dispatch($team->id, $artifactId, null, $fetched['provenance'], $fetched['version'] ?? null)->onQueue('indexing');
                 $queued++;
             }
 
@@ -108,7 +108,7 @@ final class IndexBackfillService
                 return false;
             }
 
-            IndexArtifactJob::dispatch($team->id, $artifactId, $artifact['html'], $artifact['provenance'], $artifact['version'] ?? null)->onQueue('indexing');
+            IndexArtifactJob::dispatch($team->id, $artifactId, null, $artifact['provenance'], $artifact['version'] ?? null)->onQueue('indexing');
         } catch (Throwable $exception) {
             Cache::forget($reindexCacheKey);
 

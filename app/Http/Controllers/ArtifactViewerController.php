@@ -259,10 +259,14 @@ final class ArtifactViewerController extends Controller
 
         $sharing = $artifact['sharing'] ?? null;
         if ($sharing === 'public') {
-            $frameUrl = ArtifactAccessLink::default()->publicArtifactUrl($team->slug, $artifactId, $selectedVersion);
-            $openUrl = $frameUrl;
+            $publicFrameUrl = ArtifactAccessLink::default()->publicArtifactUrl($team->slug, $artifactId, $selectedVersion);
+            $frameUrl = fn (): string => $publicFrameUrl;
+            $openUrl = $publicFrameUrl;
         } else {
-            $frameUrl = $this->mintSignedArtifactUrl($request, $user, $team, $artifactId, $selectedVersion);
+            // Minting is deferred to a prop closure so partial reloads (such as
+            // posting/resolving a comment or updating edit access) skip minting,
+            // avoid duplicate audit rows, and never reload the artifact iframe.
+            $frameUrl = fn (): string => $this->mintSignedArtifactUrl($request, $user, $team, $artifactId, $selectedVersion);
             $openUrl = route('artifacts.open', array_filter([
                 'artifactId' => $artifactId,
                 'version' => $selectedVersion,
@@ -299,7 +303,7 @@ final class ArtifactViewerController extends Controller
             'openUrl' => $openUrl,
             'downloadUrl' => route('artifacts.download', ['artifactId' => $artifactId]),
             'isSlideDeck' => $isSlideDeck,
-            'comments' => ArtifactComment::query()
+            'comments' => fn (): array => ArtifactComment::query()
                 ->where('team_id', $team->id)
                 ->where('artifact_id', $artifactId)
                 ->orderByDesc('created_at')
@@ -314,17 +318,20 @@ final class ArtifactViewerController extends Controller
 
         // The picker is only offered when there is more than one version to
         // choose between, so a single-version artifact costs no history call.
+        // Wrapped in a closure so partial reloads skip the extra Worker call.
         if ($versionCount > 1) {
-            $history = $artifacts->listVersions($team->slug, $artifactId);
+            $props['versions'] = function () use ($artifacts, $team, $artifactId): array {
+                $history = $artifacts->listVersions($team->slug, $artifactId);
 
-            $props['versions'] = collect($history['versions'] ?? [])
-                ->map(fn (array $version): array => [
-                    'number' => (int) ($version['version'] ?? 0),
-                    'created_at' => $version['created_at'] ?? null,
-                    'current' => (bool) ($version['current'] ?? false),
-                ])
-                ->values()
-                ->all();
+                return collect($history['versions'] ?? [])
+                    ->map(fn (array $version): array => [
+                        'number' => (int) ($version['version'] ?? 0),
+                        'created_at' => $version['created_at'] ?? null,
+                        'current' => (bool) ($version['current'] ?? false),
+                    ])
+                    ->values()
+                    ->all();
+            };
         }
 
         return Inertia::render('artifacts/show', $props);

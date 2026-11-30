@@ -40,8 +40,10 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 240),
-            'after_commit' => false,
+            // Must exceed the longest job $timeout (OperatorReindexJob::$timeout = 600s)
+            // so a long-running job is never released and executed twice concurrently.
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 660),
+            'after_commit' => true,
         ],
 
         'beanstalkd' => [

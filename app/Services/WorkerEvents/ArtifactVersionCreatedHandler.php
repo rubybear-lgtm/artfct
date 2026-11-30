@@ -70,7 +70,7 @@ final class ArtifactVersionCreatedHandler
             return;
         }
 
-        IndexArtifactJob::dispatch($team->id, $artifactId, $artifact['html'], $artifact['provenance'], $artifact['version'])
+        IndexArtifactJob::dispatch($team->id, $artifactId, null, $artifact['provenance'], $artifact['version'])
             ->onQueue('indexing');
     }
 

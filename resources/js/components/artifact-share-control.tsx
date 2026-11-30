@@ -84,8 +84,14 @@ export default function ArtifactShareControl({
     viewerUrl,
 }: Props) {
     const [open, setOpen] = useState(false);
-    const currentSharing: ArtifactSharing = sharing ?? 'team';
-    const currentEditAccess: ArtifactEditAccess = editAccess ?? 'view';
+    const [pendingSharing, setPendingSharing] =
+        useState<ArtifactSharing | null>(null);
+    const [pendingEditAccess, setPendingEditAccess] =
+        useState<ArtifactEditAccess | null>(null);
+    const busy = pendingSharing !== null || pendingEditAccess !== null;
+    const currentSharing: ArtifactSharing = pendingSharing ?? sharing ?? 'team';
+    const currentEditAccess: ArtifactEditAccess =
+        pendingEditAccess ?? editAccess ?? 'view';
 
     if (!canChangeSharing) {
         return (
@@ -103,10 +109,40 @@ export default function ArtifactShareControl({
             | { sharing: ArtifactSharing }
             | { edit_access: ArtifactEditAccess },
     ) => {
+        if (busy) {
+            return;
+        }
+
+        // Only reload frameUrl when crossing the public/non-public boundary
+        // (untokened vs signed URL); edit_access and private<->team updates
+        // keep the existing frame loaded without flashing.
+        const crossesPublic =
+            'sharing' in changes &&
+            (changes.sharing === 'public' || sharing === 'public');
+        const only = crossesPublic
+            ? ['artifact', 'frameUrl', 'openUrl']
+            : 'sharing' in changes
+              ? ['artifact', 'openUrl']
+              : ['artifact'];
+
+        if ('sharing' in changes) {
+            setPendingSharing(changes.sharing);
+        } else {
+            setPendingEditAccess(changes.edit_access);
+        }
+
         router.patch(
             ArtifactViewerController.updateSharing.url({ artifactId }),
             changes,
-            { preserveScroll: true, preserveState: true },
+            {
+                only,
+                preserveScroll: true,
+                preserveState: true,
+                onFinish: () => {
+                    setPendingSharing(null);
+                    setPendingEditAccess(null);
+                },
+            },
         );
     };
 
@@ -165,7 +201,7 @@ export default function ArtifactShareControl({
                                         checked={
                                             currentSharing === option.value
                                         }
-                                        disabled={disabled}
+                                        disabled={disabled || busy}
                                         onChange={() =>
                                             submit({
                                                 sharing: option.value,
@@ -205,6 +241,7 @@ export default function ArtifactShareControl({
                                     name="edit_access"
                                     value={option.value}
                                     checked={currentEditAccess === option.value}
+                                    disabled={busy}
                                     onChange={() =>
                                         submit({
                                             edit_access: option.value,

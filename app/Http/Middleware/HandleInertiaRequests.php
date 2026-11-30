@@ -66,7 +66,13 @@ class HandleInertiaRequests extends Middleware
             },
             // A cached read of the current team's quota so every page can show a
             // warning or over-quota banner; null when the Worker is unreachable.
+            // Skipped on the standalone artifact viewer (ViewerLayout renders no
+            // quota banner) so opening an artifact never waits on a quota read.
             'quota' => function () use ($request): ?array {
+                if ($request->routeIs('artifacts.show', 'artifacts.version')) {
+                    return null;
+                }
+
                 $team = $request->user()?->currentTeam;
 
                 if ($team === null) {
@@ -78,8 +84,9 @@ class HandleInertiaRequests extends Middleware
                     // and artifacts dimensions: the database store keeps
                     // entries written by a previous deploy for up to a minute,
                     // and the layout reads quota.storage.used without a
-                    // fallback.
-                    return Cache::remember("quota-banner:v2:{$team->id}", 60, function () use ($team): array {
+                    // fallback. Flexible caching serves stale immediately after
+                    // 60s and refreshes after the response is sent.
+                    return Cache::flexible("quota-banner:v2:{$team->id}", [60, 300], function () use ($team): array {
                         $status = app(QuotaService::class)->status($team);
 
                         return [

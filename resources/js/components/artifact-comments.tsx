@@ -66,7 +66,9 @@ export default function ArtifactComments({
             comments.store.url(artifactId),
             { body: text, parent_id: parentId },
             {
+                only: ['comments'],
                 preserveScroll: true,
+                preserveState: true,
                 onSuccess: done,
                 onError: () =>
                     toast.error(
@@ -87,7 +89,9 @@ export default function ArtifactComments({
             comments.resolve.url({ artifactId, commentId: comment.id }),
             { resolved: !comment.resolved },
             {
+                only: ['comments'],
                 preserveScroll: true,
+                preserveState: true,
                 onFinish: () => setPending(null),
             },
         );
