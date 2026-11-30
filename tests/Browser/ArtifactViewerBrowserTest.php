@@ -112,6 +112,19 @@ test('the_header_renders_the_title_owner_version_and_share_control_for_an_owner'
     );
 });
 
+test('the_loading_skeleton_is_removed_once_the_artifact_frame_has_loaded', function () {
+    configureViewerBrowserLinks();
+
+    [$team, $owner] = viewerBrowserOwner();
+    seedViewerBrowserArtifact($team, $owner);
+    test()->actingAs($owner);
+
+    visit(viewerBrowserArtifactUrl())
+        ->assertNoJavaScriptErrors()
+        ->assertVisible('@artifact-frame')
+        ->waitUntilMissing('@artifact-loading');
+});
+
 test('an_owner_can_change_sharing_and_edit_access_from_the_viewer', function () {
     configureViewerBrowserLinks();
     [$team, $owner] = viewerBrowserOwner('Viewer Sharing', 'viewer-sharing@example.com');
