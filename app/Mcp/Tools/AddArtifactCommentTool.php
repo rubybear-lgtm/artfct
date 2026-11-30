@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks you to comment on, leave feedback on or reply to a note on a page. Call list_artifact_comments first. Pass parent_id only to reply; a reply to a reply attaches to the root thread. Requires comments:write. Plain text only, up to 4000 characters.')]
+#[Description('Use when the person asks you to comment on, leave feedback on or reply to a note on a page. Call list_artifact_comments first. Pass parent_id only to reply; a reply to a reply attaches to the root thread. Requires comments:write. Plain text only, up to 4000 characters. API reference: https://artfct.dev/docs.')]
 #[Name('add_artifact_comment')]
 #[Title('Comment on artifact')]
 #[IsReadOnly(false)]
