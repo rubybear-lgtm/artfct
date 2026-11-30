@@ -175,6 +175,11 @@ export default function Billing({
     const [confirmingCancel, setConfirmingCancel] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [yearly, setYearly] = useState(false);
+    const teamMatchesProLimits =
+        limits.team.storage_bytes === limits.pro.storage_bytes &&
+        limits.team.artifacts_per_month === limits.pro.artifacts_per_month &&
+        limits.team.bundle_size_ceiling_bytes ===
+            limits.pro.bundle_size_ceiling_bytes;
     const reader = useReader();
     const periodEnd =
         formatLocalDate(team.renewsAt, reader, {}) ??
@@ -302,9 +307,9 @@ export default function Billing({
                         </CardTitle>
                         <CardDescription>
                             {team.onTrial
-                                ? `Full ${trialLabel} features while the trial lasts. ${peopleCountLabel(team.activeSeats)} on this workspace.`
+                                ? `Full ${trialLabel} features while the trial lasts. ${peopleCountLabel(team.activeSeats)} on this workspace. AI bots are free and not counted.`
                                 : paid
-                                  ? `${peopleCountLabel(team.activeSeats)} on this workspace.${team.renewsAt && !team.cancelAtPeriodEnd ? ` Renews ${formatLocalDate(team.renewsAt, reader, {})}.` : ''}`
+                                  ? `${peopleCountLabel(team.activeSeats)} on this workspace. AI bots are free and not counted.${team.renewsAt && !team.cancelAtPeriodEnd ? ` Renews ${formatLocalDate(team.renewsAt, reader, {})}.` : ''}`
                                   : team.canStartTrial
                                     ? 'Free plan. You have one 90-day trial, no card needed.'
                                     : 'Free plan. Upgrade to Pro or Team when you need more.'}
@@ -342,6 +347,14 @@ export default function Billing({
                                         >
                                             Yearly · {prices.yearlySavings}
                                         </Button>
+                                        <p
+                                            className="w-full text-sm text-muted-foreground"
+                                            data-testid="billing-period-price"
+                                        >
+                                            {yearly
+                                                ? `Billed yearly: Pro ${prices.proYearly}${team.isPersonal ? '' : `, Team ${prices.teamYearly}`}.`
+                                                : `Billed monthly: Pro ${prices.proMonthly}${team.isPersonal ? '' : `, Team ${prices.teamMonthly}`}.`}
+                                        </p>
                                     </div>
                                 )}
                                 <div className="flex min-w-0 flex-wrap gap-2">
@@ -660,7 +673,12 @@ export default function Billing({
                                         : prices.teamMonthly,
                                     highlights: [
                                         'Up to 10 people (AI bots free)',
-                                        'Everything in Pro',
+                                        'Everything in Pro, for your whole team',
+                                        ...(teamMatchesProLimits
+                                            ? [
+                                                  'Same storage and limits as Pro: Team adds people, not capacity',
+                                              ]
+                                            : []),
                                     ],
                                 },
                                 {

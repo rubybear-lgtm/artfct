@@ -7,6 +7,7 @@ use App\Enums\TeamRole;
 use App\Http\Controllers\Controller;
 use App\Models\McpConnection;
 use App\Models\Team;
+use App\Services\Billing\MemberCap;
 use App\Services\Billing\PlanGate;
 use App\Services\Billing\TeamEntitlements;
 use Illuminate\Http\Request;
@@ -34,7 +35,10 @@ class AdminOverviewController extends Controller
                 'isEnterprise' => PlanGate::isEnterprise($team),
             ],
             'members' => [
-                'total' => $team->memberships()->count(),
+                'total' => MemberCap::humanMemberCount($team),
+                'bots' => $team->memberships()
+                    ->whereHas('user', fn ($query) => $query->where('is_bot', true))
+                    ->count(),
                 'admins' => $team->memberships()->where('role', TeamRole::Admin->value)->count(),
             ],
             'pendingInvitations' => $team->invitations()->whereNull('accepted_at')->count(),

@@ -14,7 +14,7 @@ interface Props {
         plan: PlanName;
         isEnterprise: boolean;
     };
-    members: { total: number; admins: number };
+    members: { total: number; admins: number; bots: number };
     pendingInvitations: number;
     connections: { active: number; total?: number };
 }
@@ -97,10 +97,15 @@ export default function TeamAdmin({
 
             <dl className="mt-8 flex flex-wrap gap-x-12 gap-y-6 border-t border-border pt-6">
                 <div>
-                    <dt className="eyebrow">Members</dt>
+                    <dt className="eyebrow">People</dt>
                     <dd className="mt-1 font-serif text-3xl tabular-nums">
                         {members.total}
                     </dd>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                        {members.bots === 0
+                            ? 'AI bots are not counted'
+                            : `${members.bots} AI ${members.bots === 1 ? 'bot' : 'bots'} not counted`}
+                    </p>
                 </div>
                 <div>
                     <dt className="eyebrow">Pending invitations</dt>
