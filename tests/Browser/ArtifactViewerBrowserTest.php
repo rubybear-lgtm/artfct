@@ -122,7 +122,8 @@ test('the_loading_skeleton_is_removed_once_the_artifact_frame_has_loaded', funct
     visit(viewerBrowserArtifactUrl())
         ->assertNoJavaScriptErrors()
         ->assertVisible('@artifact-frame')
-        ->waitUntilMissing('@artifact-loading');
+        ->wait(2)
+        ->assertMissing('@artifact-loading');
 });
 
 test('an_owner_can_change_sharing_and_edit_access_from_the_viewer', function () {
