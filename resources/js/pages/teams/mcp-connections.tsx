@@ -32,9 +32,9 @@ import { Label } from '@/components/ui/label';
 import { PageHeader } from '@/components/ui/page-header';
 import { Table, TableCell, TableHead, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
-import type { SharedProps } from '@/types/shared';
 import { docs } from '@/routes';
 import teamRoutes from '@/routes/teams';
+import type { SharedProps } from '@/types/shared';
 
 interface Connection extends ConnectedTool {
     transport: string;

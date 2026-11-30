@@ -163,7 +163,7 @@ test('a long connection list defaults to active connections, filters and paginat
     visit(route('teams.mcp-connections.index', $team))
         ->assertSee('Page 1 of 2')
         ->assertDontSee('Retired agent')
-        ->select('Filter by status', 'inactive')
+        ->select('status', 'inactive')
         ->assertSee('Retired agent')
         ->assertSee('Reconnect from your AI tool to sign in again.')
         ->assertNoJavaScriptErrors();

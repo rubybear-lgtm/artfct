@@ -177,6 +177,7 @@ export default function ConnectedToolsList({
                         />
                     </div>
                     <select
+                        name="status"
                         aria-label="Filter by status"
                         value={statusFilter}
                         onChange={(event) => {
