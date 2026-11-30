@@ -237,9 +237,13 @@ final class AuthorizationServerController extends Controller
         return response()->json($payload)->header('Cache-Control', 'no-store');
     }
 
-    public function authorize(Request $request): Response|RedirectResponse
+    public function authorize(Request $request): Response|RedirectResponse|SymfonyResponse
     {
-        $parameters = $this->authorizationParameters($request);
+        try {
+            $parameters = $this->authorizationParameters($request);
+        } catch (ValidationException $exception) {
+            return $this->invalidAuthorizationRequest($request, $exception);
+        }
 
         if (! $request->user()) {
             return redirect()->guest(route('login'));
@@ -999,6 +1003,23 @@ final class AuthorizationServerController extends Controller
         return $resource === null || in_array($resource, [url('/mcp'), url('/mcp/chatgpt')], true);
     }
 
+    /**
+     * RUB-652: a broken connect link used to bounce back to the previous page
+     * with a hidden session error. Show an explanation instead. The page never
+     * redirects to the requested redirect URI, which is exactly what failed
+     * validation.
+     */
+    private function invalidAuthorizationRequest(Request $request, ValidationException $exception): SymfonyResponse
+    {
+        $errors = $exception->errors();
+        $field = array_key_first($errors);
+
+        return Inertia::render('oauth/invalid-request', [
+            'field' => $field,
+            'detail' => $errors[$field][0] ?? null,
+        ])->toResponse($request)->setStatusCode(400);
+    }
+
     /** @return array{client_id: string, redirect_uri: string, scope: string, state: string|null, code_challenge: string, code_challenge_method: string, resource: string|null, team: string|null} */
     private function authorizationParameters(Request $request): array
     {
@@ -1019,7 +1040,7 @@ final class AuthorizationServerController extends Controller
         ];
 
         if ($request->string('response_type')->toString() !== 'code') {
-            throw ValidationException::withMessages(['response_type' => 'Only the authorization code flow is supported.']);
+            throw ValidationException::withMessages(['response_type' => $request->string('response_type')->toString() === '' ? 'The link is missing the details an AI tool sends when it starts a connection.' : 'Only the authorization code flow is supported.']);
         }
 
         if ($parameters['client_id'] === '' || $parameters['code_challenge'] === '' || $parameters['code_challenge_method'] !== 'S256') {
@@ -1029,7 +1050,7 @@ final class AuthorizationServerController extends Controller
         $client = OAuthClient::query()->where('client_id', $parameters['client_id'])->first();
 
         if (! $client instanceof OAuthClient || ! in_array($parameters['redirect_uri'], $client->redirect_uris, true)) {
-            throw ValidationException::withMessages(['redirect_uri' => 'The redirect URI is not allowed.']);
+            throw ValidationException::withMessages(['redirect_uri' => $client instanceof OAuthClient ? 'The redirect URI is not allowed.' : 'This app is not registered with Artfct.']);
         }
 
         if (! $this->isAllowedRedirectUri($parameters['redirect_uri'])) {

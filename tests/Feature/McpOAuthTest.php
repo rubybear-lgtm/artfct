@@ -489,7 +489,11 @@ test('rejects a redirect URI that was not registered for the client', function (
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'client_id' => $client->client_id,
         'redirect_uri' => 'https://agent.acme.test/other',
-    ])))->assertRedirect();
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 });
 
 test('rejects a client impersonation that pairs client A with client B redirect metadata', function () {
@@ -503,7 +507,11 @@ test('rejects a client impersonation that pairs client A with client B redirect 
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'client_id' => $clientA->client_id,
         'redirect_uri' => $clientB->redirect_uris[0],
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 });
 
 test('dynamic registration cannot overwrite an existing client identifier or metadata', function () {
@@ -530,15 +538,27 @@ test('requires a safe redirect URI and S256 PKCE', function () {
     // passed whether the URI was accepted or refused.
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'redirect_uri' => 'https://evil.example/callback',
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'redirect_uri' => 'javascript:alert(1)',
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'code_challenge_method' => 'plain',
-    ])))->assertSessionHasErrors('code_challenge');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'code_challenge'));
 });
 
 test('rejects a redirect URI that is not registered for the client', function () {
@@ -546,7 +566,11 @@ test('rejects a redirect URI that is not registered for the client', function ()
     // requester named.
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'redirect_uri' => 'https://attacker.example/oauth/callback',
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 });
 
 test('the retired artfct-cli client id is no longer accepted', function () {
@@ -554,7 +578,11 @@ test('the retired artfct-cli client id is no longer accepted', function () {
     // registered clients exist now.
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'client_id' => 'artfct-cli',
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 });
 
 test('issues no authorization code for an unregistered redirect', function () {
@@ -592,7 +620,11 @@ test('rejects a redirect URI that PHP and browsers parse differently', function 
 
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'redirect_uri' => $redirectUri,
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 
     $user = User::factory()->create();
     $team = Team::factory()->create();
@@ -612,7 +644,11 @@ test('rejects a redirect URI carrying userinfo or a fragment', function (string 
 
     $this->get('/oauth/authorize?'.http_build_query(oauthParameters('challenge', [
         'redirect_uri' => $redirectUri,
-    ])))->assertSessionHasErrors('redirect_uri');
+    ])))
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'redirect_uri'));
 })->with([
     'userinfo only, which the old three-key guard let through' => ['http://127.0.0.1@evil.example/cb'],
     'fragment, which RFC 6749 section 3.1.2 forbids' => ['https://evil.example/cb#@127.0.0.1'],
@@ -1034,4 +1070,13 @@ test('the consent page hands the browser to the client callback with a location 
         expect($response->headers->get('X-Inertia-Location'))->toStartWith('http://localhost:6274/oauth/callback?')
             ->and($response->headers->get('X-Inertia-Location'))->toContain($decision === 'approve' ? 'code=' : 'error=access_denied');
     }
+});
+
+test('an authorize request with no parameters shows an invalid-request page instead of redirecting back', function () {
+    $this->from('/somewhere-else')
+        ->get('/oauth/authorize')
+        ->assertStatus(400)
+        ->assertInertia(fn ($page) => $page
+            ->component('oauth/invalid-request')
+            ->where('field', 'response_type'));
 });
