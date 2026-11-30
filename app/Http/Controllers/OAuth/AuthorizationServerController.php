@@ -28,7 +28,6 @@ use App\Support\ClientIp;
 use App\Support\TeamSignIn;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +37,6 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
-use Inertia\Response;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 final class AuthorizationServerController extends Controller
@@ -237,9 +235,13 @@ final class AuthorizationServerController extends Controller
         return response()->json($payload)->header('Cache-Control', 'no-store');
     }
 
-    public function authorize(Request $request): Response|RedirectResponse
+    public function authorize(Request $request): SymfonyResponse
     {
-        $parameters = $this->authorizationParameters($request);
+        try {
+            $parameters = $this->authorizationParameters($request);
+        } catch (ValidationException $exception) {
+            return $this->invalidAuthorizationRequest($request, $exception);
+        }
 
         if (! $request->user()) {
             return redirect()->guest(route('login'));
@@ -997,6 +999,23 @@ final class AuthorizationServerController extends Controller
     private function supportsResource(mixed $resource): bool
     {
         return $resource === null || in_array($resource, [url('/mcp'), url('/mcp/chatgpt')], true);
+    }
+
+    /**
+     * RUB-652: a broken connect link used to bounce back to the previous page
+     * with a hidden session error. Show an explanation instead. The page never
+     * redirects to the requested redirect URI, which is exactly what failed
+     * validation.
+     */
+    private function invalidAuthorizationRequest(Request $request, ValidationException $exception): SymfonyResponse
+    {
+        $errors = $exception->errors();
+        $field = array_key_first($errors);
+
+        return Inertia::render('oauth/invalid-request', [
+            'field' => $field,
+            'detail' => $errors[$field][0] ?? null,
+        ])->toResponse($request)->setStatusCode(400);
     }
 
     /** @return array{client_id: string, redirect_uri: string, scope: string, state: string|null, code_challenge: string, code_challenge_method: string, resource: string|null, team: string|null} */
