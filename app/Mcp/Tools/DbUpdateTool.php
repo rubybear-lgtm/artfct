@@ -20,7 +20,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('Update a database document')]
 #[IsReadOnly(false)]
 #[IsIdempotent(false)]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class DbUpdateTool extends DatabaseTool
 {
