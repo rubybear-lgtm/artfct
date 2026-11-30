@@ -28,6 +28,7 @@ use App\Support\ClientIp;
 use App\Support\TeamSignIn;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
+use Inertia\Response;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 final class AuthorizationServerController extends Controller
@@ -235,7 +237,7 @@ final class AuthorizationServerController extends Controller
         return response()->json($payload)->header('Cache-Control', 'no-store');
     }
 
-    public function authorize(Request $request): SymfonyResponse
+    public function authorize(Request $request): Response|RedirectResponse|SymfonyResponse
     {
         try {
             $parameters = $this->authorizationParameters($request);
