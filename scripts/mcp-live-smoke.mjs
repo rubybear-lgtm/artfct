@@ -72,6 +72,9 @@ const supportedTools = new Set([
     'set_avatar',
     'set_preference',
     'record_onboarding_step',
+    'read_plugin_settings',
+    'update_plugin_settings',
+    'search_artifact_mentions',
 ]);
 
 const client = {
@@ -140,6 +143,30 @@ assert(
 
 await assertConnection(tokenA, sessionA, expectedOrgA);
 await assertConnection(tokenB, sessionB, expectedOrgB);
+
+const uiResources = new Map([
+    ['browse_library', 'ui://artfct/library'],
+    ['get_artifact', 'ui://artfct/artifact-card'],
+    ['deploy_artifact', 'ui://artfct/artifact-card'],
+]);
+
+for (const [name, uri] of uiResources) {
+    const tool = tools.result?.tools?.find((entry) => entry.name === name);
+    assert(
+        tool?._meta?.ui?.resourceUri === uri,
+        `Hosted MCP tool ${name} did not advertise ${uri}`,
+    );
+}
+
+for (const uri of new Set(uiResources.values())) {
+    const read = await rpc(tokenA, sessionA, 'resources/read', { uri });
+    const resource = read.result?.contents?.find((entry) => entry.uri === uri);
+    assert(
+        resource?.mimeType === 'text/html;profile=mcp-app' &&
+            resource.text?.includes('createMcpApp'),
+        `Hosted MCP did not serve interactive HTML for ${uri}`,
+    );
+}
 
 const usage = await rpc(tokenA, sessionA, 'tools/call', {
     name: 'get_usage',

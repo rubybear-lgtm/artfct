@@ -1,6 +1,7 @@
 <?php
 
 use App\Mcp\Servers\ArtfctServer;
+use App\Mcp\Tools\OpenAiUiTool;
 use App\Support\AiToolSetup;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Mcp\Server\Attributes\Name;
@@ -268,8 +269,9 @@ test('setup guides for tools we have not verified end to end carry their steps w
         ->not->toContain('verified end to end');
 });
 
-test('the documented actions match the tools the server registers', function () {
+test('the documented actions match the tools the server registers for the model', function () {
     $registered = collect((new ReflectionClass(ArtfctServer::class))->getProperty('tools')->getDefaultValue())
+        ->reject(fn (string $tool): bool => is_subclass_of($tool, OpenAiUiTool::class))
         ->map(fn (string $tool): string => (new ReflectionClass($tool))->getAttributes(Name::class)[0]->getArguments()[0])
         ->sort()
         ->values()

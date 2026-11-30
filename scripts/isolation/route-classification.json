@@ -51,6 +51,7 @@
         "DELETE mcp/chatgpt": "token",
         "GET mcp/chatgpt": "token",
         "POST mcp/chatgpt": "mcp-oauth",
+        "GET mcp-fonts/{file}": "public",
         "GET media/landing/{file}": "public",
         "GET oauth/authorize": "guest",
         "POST oauth/authorize": "user",

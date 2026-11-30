@@ -8,6 +8,7 @@ use App\Http\Controllers\JwksController;
 use App\Http\Controllers\LandingMediaController;
 use App\Http\Controllers\LegalController;
 use App\Http\Controllers\LlmsTextController;
+use App\Http\Controllers\McpFontController;
 use App\Http\Controllers\McpServerCardController;
 use App\Http\Controllers\OpenAiAppsChallengeController;
 use App\Http\Controllers\PolisWebhookController;
@@ -43,6 +44,10 @@ Route::get('/', fn (BlogContent $blog) => Inertia::render('landing', [
 Route::get('/media/landing/{file}', LandingMediaController::class)
     ->withoutMiddleware('web')
     ->name('landing.media');
+
+Route::get('/mcp-fonts/{file}', McpFontController::class)
+    ->withoutMiddleware('web')
+    ->name('mcp.fonts');
 
 Route::get('/docs', DocsController::class)->name('docs');
 
