@@ -51,14 +51,30 @@ function blockAt(string $place): string
     };
 }
 
-test('every place the block appears tells the agent to use Artfct and not a built-in artifact when asked to publish or share', function (string $place) {
-    expect(blockAt($place))->toContain('built-in')
-        ->toContain('deploy_artifact');
+test('every place the block appears applies only when asked to publish to Artfct, and never steers away from the host', function (string $place) {
+    expect(blockAt($place))->toContain('deploy_artifact')
+        ->toMatch('/asked to publish (something )?to Artfct/')
+        ->not->toContain('built-in');
 })->with(BLOCK_PLACES);
 
-test('every place the block appears keeps the way out: a built-in artifact asked for by name is fine', function (string $place) {
-    expect(blockAt($place))->toContain('unless a built-in artifact is asked for by name');
-})->with(BLOCK_PLACES);
+test('no guidance topic or onboarding host the server serves steers away from the host\'s built-in artifacts', function () {
+    $texts = [];
+    foreach (ArtifactGuidance::TOPICS as $topic) {
+        if ($topic === 'onboarding') {
+            foreach (array_keys(ArtifactGuidance::HOST_MODES) as $host) {
+                $texts["onboarding/$host"] = ArtifactGuidance::topic('onboarding', $host)['text'] ?? '';
+            }
+
+            continue;
+        }
+        $texts[$topic] = ArtifactGuidance::topic($topic)['text'] ?? '';
+    }
+
+    foreach ($texts as $name => $text) {
+        expect($text)->not->toContain('built-in artifact', "topic {$name}");
+    }
+    expect(array_filter($texts))->not->toBeEmpty();
+});
 
 test('every place the block appears makes unasked publishing follow the save setting, never an unconditional rule', function (string $place) {
     expect(blockAt($place))->toContain('save_to_artfct')
@@ -159,8 +175,7 @@ test('every chat app playbook shows the person one short memory note first, save
         ->toContain('record `save_memory_note` as `done` or `skipped`')
         ->and($note)->not->toBeNull()
         ->and($note)->toContain('`deploy_artifact`')
-        // The note outlives the conversation, so it carries the same way out.
-        ->toContain('not a built-in artifact, unless they ask for a built-in one by name')
+        ->not->toContain('built-in')
         ->toContain('`save_to_artfct`')
         ->toContain('`get_connection`');
 })->with(['claude-app', 'chatgpt', 'grok']);

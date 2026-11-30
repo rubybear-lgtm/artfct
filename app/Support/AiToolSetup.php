@@ -601,7 +601,7 @@ class AiToolSetup
             This team keeps what its AI tools make in Artfct ({$this->baseUrl}).
 
             - Before starting research, a report or an analysis, search Artfct with `search_artifacts` for related work, and say which artifacts you used.
-            - When you are asked to publish or share something (a report, dashboard, table, document or mockup), use `deploy_artifact` and share the link it returns, not the built-in Artifact tool and not pasted code, unless a built-in artifact is asked for by name.
+            - When you are asked to publish something to Artfct (a report, dashboard, table, document or mockup), use `deploy_artifact` and share the link it returns.
             - For anything you were not asked to publish, follow the signed-in person's `save_to_artfct` setting from `get_connection`: `always` publishes it and says where, `ask` offers to save it once you have finished, `never` neither publishes nor offers.
             - When you change something you published before, publish it again with its `artifact_id` and the `base_version` you built on, so the team keeps one link and its history and nobody's newer change is overwritten.
             - Full setup and tool reference: {$this->baseUrl}/llms-full.txt
@@ -615,7 +615,7 @@ class AiToolSetup
      */
     public function agentInstructionLine(): string
     {
-        return 'Before research, a report or an analysis, search Artfct with `search_artifacts` for related work. When asked to publish or share something, use `deploy_artifact` and share its link, not a built-in artifact feature such as Claude\'s Artifact tool, unless a built-in artifact is asked for by name. For anything you were not asked to publish, follow the person\'s `save_to_artfct` setting from `get_connection` (always, ask or never).';
+        return 'Before research, a report or an analysis, search Artfct with `search_artifacts` for related work. When asked to publish to Artfct, use `deploy_artifact` and share its link. For anything you were not asked to publish, follow the person\'s `save_to_artfct` setting from `get_connection` (always, ask or never).';
     }
 
     /**
