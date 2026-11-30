@@ -202,9 +202,10 @@ class AuthenticateOrgToken
                     ],
                 ],
             ],
-            // A step-up authorization can replace the connection. Streamable
-            // HTTP clients reinitialize when their previous session returns 404.
-        ], $request->is('mcp/chatgpt') ? 404 : 400);
+            // A step-up authorization can replace the connection. The MCP
+            // streamable HTTP spec has clients reinitialize when their
+            // previous session returns 404, so every MCP endpoint answers 404.
+        ], 404);
     }
 
     /**
