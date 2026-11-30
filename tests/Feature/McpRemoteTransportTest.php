@@ -233,7 +233,7 @@ test('hosted MCP refuses a session presented with a different bearer credential'
         'method' => 'tools/call',
         'params' => ['name' => 'get_connection', 'arguments' => []],
     ]);
-    $secondResponse->assertStatus(400)
+    $secondResponse->assertStatus(404)
         ->assertJsonPath('error.code', -32001)
         ->assertJsonPath('error.data.artfct.errorCode', 'session_expired')
         ->assertJsonPath('error.data.artfct.retryable', false)
@@ -279,7 +279,7 @@ test('hosted MCP refuses a session from another connection in the same organizat
         'id' => 2,
         'method' => 'tools/list',
         'params' => [],
-    ])->assertStatus(400)
+    ])->assertStatus(404)
         ->assertJsonPath('error.code', -32001)
         ->assertJsonPath('error.data.artfct.errorCode', 'session_expired');
 });
@@ -316,7 +316,7 @@ test('remote MCP sessions stay valid for 14 days after initialize', function () 
     $listTools()->assertOk();
 
     $this->travel(2)->days();
-    $listTools()->assertStatus(400)
+    $listTools()->assertStatus(404)
         ->assertJsonPath('error.data.artfct.errorCode', 'session_expired');
 });
 
@@ -341,7 +341,7 @@ test('remote MCP refuses an expired session with stable reinitialization guidanc
         'id' => 2,
         'method' => 'tools/list',
         'params' => [],
-    ])->assertStatus(400)
+    ])->assertStatus(404)
         ->assertJsonPath('error.code', -32001)
         ->assertJsonPath('error.message', 'MCP session is invalid or expired. Initialize a new session and retry.')
         ->assertJsonPath('error.data.artfct.errorCode', 'session_expired')
