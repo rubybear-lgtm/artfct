@@ -7,6 +7,7 @@ use App\Models\FeatureRelease;
 use App\Models\McpConnection;
 use App\Models\Team;
 use App\Models\TeamInvitation;
+use App\Models\User;
 use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function (): void {
@@ -39,6 +40,20 @@ test('admin_overview_summarises_people_plan_tools_and_records', function () {
             ->where('pendingInvitations', 1)
             ->where('connections.active', 2)
             ->where('connections.total', 4));
+});
+
+test('admin_overview_counts_people_apart_from_ai_bots', function () {
+    $team = Team::factory()->create(['plan' => Plan::Team]);
+    $admin = memberOfTeam($team, TeamRole::Admin);
+    $bot = User::factory()->bot()->create();
+    $team->memberships()->create(['user_id' => $bot->id, 'role' => TeamRole::Member]);
+    $team->memberships()->create(['user_id' => User::factory()->bot()->create()->id, 'role' => TeamRole::Member]);
+
+    test()->actingAs($admin)->get(route('teams.admin.show', $team))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('members.total', 1)
+            ->where('members.bots', 2));
 });
 
 test('admin_overview_flags_a_pro_plan', function () {
