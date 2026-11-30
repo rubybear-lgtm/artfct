@@ -814,7 +814,7 @@ export default function ConsoleIndex({
                 </div>
             )}
 
-            {hasActiveFilters && (
+            {hasActiveFilters && artifacts.length > 0 && (
                 <div className="mb-6 flex items-center justify-between text-xs text-muted-foreground">
                     <span>Filtered results</span>
                     <button

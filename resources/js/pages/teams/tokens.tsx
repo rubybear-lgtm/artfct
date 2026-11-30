@@ -382,6 +382,11 @@ export default function Tokens({
                                     >
                                         Create token
                                     </Button>
+                                    {name === '' && (
+                                        <p className="w-full text-xs text-muted-foreground">
+                                            Name the token to create it.
+                                        </p>
+                                    )}
                                 </div>
 
                                 {kind === 'agent' && (
@@ -411,12 +416,12 @@ export default function Tokens({
                                                     />
                                                     <span>
                                                         <span className="font-medium">
-                                                            {scope}
-                                                        </span>
-                                                        <span className="block text-muted-foreground">
                                                             {scopeLabels[
                                                                 scope
                                                             ] ?? scope}
+                                                        </span>
+                                                        <span className="block font-mono text-xs text-muted-foreground">
+                                                            {scope}
                                                         </span>
                                                     </span>
                                                 </label>
