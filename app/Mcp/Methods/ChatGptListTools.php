@@ -2,12 +2,11 @@
 
 namespace App\Mcp\Methods;
 
-use Laravel\Mcp\Server\Methods\ListTools;
 use Laravel\Mcp\Server\ServerContext;
 use Laravel\Mcp\Server\Transport\JsonRpcRequest;
 use Laravel\Mcp\Server\Transport\JsonRpcResponse;
 
-final class ChatGptListTools extends ListTools
+final class ChatGptListTools extends ListToolsWithAnnotationTitles
 {
     public function handle(JsonRpcRequest $request, ServerContext $context): JsonRpcResponse
     {

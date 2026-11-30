@@ -134,6 +134,9 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.tools.2.name', 'get_connection')
         ->assertJsonPath('result.tools.0.title', 'Publish artifact')
         ->assertJsonPath('result.tools.1.title', 'Search artifacts')
+        ->assertJsonPath('result.tools.0.annotations.title', 'Publish artifact')
+        ->assertJsonPath('result.tools.1.annotations.title', 'Search artifacts')
+        ->assertJsonPath('result.tools.1.annotations.readOnlyHint', true)
         ->assertJsonPath('result.tools.17.name', 'set_avatar')
         ->assertJsonPath('result.tools.18.name', 'set_preference')
         ->assertJsonPath('result.tools.19.name', 'record_onboarding_step')
@@ -145,6 +148,10 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.tools.0._meta.artfct.contractVersion', '1.0.0')
         ->assertJsonPath('result.tools.0._meta.artfct.requiredScopes.0', 'artifacts:deploy')
         ->assertJsonMissingPath('result.nextCursor');
+
+    foreach ($response->json('result.tools') as $tool) {
+        expect($tool['annotations']['title'] ?? null)->toBe($tool['title'] ?? 'missing');
+    }
 
     expect(array_column($response->json('result.tools'), 'name'))
         ->toContain(

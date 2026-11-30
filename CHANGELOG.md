@@ -6,6 +6,8 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Fixed
 
+- [#242](https://github.com/rubybear-lgtm/artfct/pull/242): `tools/list` now sets `annotations.title` on every MCP tool, keeping the top-level `title`. Why: the Anthropic connector portal listed 31 non-blocking suggestions, nearly all for a missing `annotations.title`. Impact: tool names show in directory validators and clients that read annotations; no behaviour change. Verification: `tests/Feature/McpRemoteTransportTest.php`.
+
 - [#240](https://github.com/rubybear-lgtm/artfct/pull/240) (RUB-498): Answer an expired or replaced MCP session with HTTP 404 on `/mcp`, not 400, so streamable-HTTP clients start a new session instead of showing a `session_expired` error. Why: signing in again replaces the connection a session is bound to, and clients that follow the MCP spec reinitialize only on 404; `/mcp/chatgpt` already returned 404. Impact: the JSON-RPC body (`-32001`, `session_expired`, `nextAction: initialize`) is unchanged; only the HTTP status changes. Verification: pending, see the PR. Status: pending merge.
 
 - [#241](https://github.com/rubybear-lgtm/artfct/pull/241): Tables in artifact text read one row per line, with cells separated by `|`, in `read_artifact` and the MCP card preview. Why: the preview showed a table as one run-on line. Impact: layout tables read the same way, search snippets keep the separators, and pages already indexed change when their next version is published or they are reindexed. Verification: `IndexingTest`.
