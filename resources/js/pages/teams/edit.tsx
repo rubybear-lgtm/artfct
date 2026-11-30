@@ -211,13 +211,15 @@ export default function TeamEdit({
 
     return (
         <>
-            <Head title={team.name} />
+            <Head title={`Members · ${team.name}`} />
 
             <PageHeader
                 eyebrow={
-                    permissions.canUpdateTeam ? 'Admin · Members' : 'Workspace'
+                    permissions.canUpdateTeam
+                        ? `Admin · ${team.name}`
+                        : team.name
                 }
-                title={team.name}
+                title="Members"
                 description="Manage workspace members, pending invitations, and roles."
                 actions={
                     <>
@@ -238,420 +240,6 @@ export default function TeamEdit({
                             ))}
                         </ul>
                     </Alert>
-                )}
-
-                {permissions.canUpdateTeam && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Team name</CardTitle>
-                            <CardDescription>
-                                Shown across the app and in invitation emails.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <form
-                                onSubmit={(e) => {
-                                    e.preventDefault();
-                                    renameForm.patch(
-                                        TeamController.update.url({
-                                            team: team.slug,
-                                        }),
-                                    );
-                                }}
-                                className="flex flex-wrap items-end gap-3"
-                            >
-                                <div className="flex min-w-64 flex-1 flex-col gap-1.5">
-                                    <Label htmlFor="team-name">Name</Label>
-                                    <Input
-                                        id="team-name"
-                                        name="name"
-                                        value={renameForm.data.name}
-                                        onChange={(e) =>
-                                            renameForm.setData(
-                                                'name',
-                                                e.target.value,
-                                            )
-                                        }
-                                    />
-                                </div>
-                                <Button
-                                    type="submit"
-                                    disabled={renameForm.processing}
-                                >
-                                    Save name
-                                </Button>
-                            </form>
-                            {renameForm.errors.name && (
-                                <p
-                                    role="alert"
-                                    className="mt-2 text-sm text-destructive"
-                                >
-                                    {renameForm.errors.name}
-                                </p>
-                            )}
-                        </CardContent>
-                    </Card>
-                )}
-
-                {viewer.canUpgrade && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Turn this into a team</CardTitle>
-                            <CardDescription>
-                                Everything here moves with it, so your artifacts
-                                stay put. You get a new personal workspace, and
-                                you can invite people and start your plan next.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <form
-                                onSubmit={(e) => {
-                                    e.preventDefault();
-                                    upgradeForm.post(
-                                        TeamController.upgrade.url({
-                                            team: team.slug,
-                                        }),
-                                    );
-                                }}
-                                className="flex flex-col gap-4"
-                            >
-                                <div className="flex flex-wrap items-end gap-3">
-                                    <div className="flex min-w-64 flex-1 flex-col gap-1.5">
-                                        <Label htmlFor="upgrade-name">
-                                            Team name
-                                        </Label>
-                                        <Input
-                                            id="upgrade-name"
-                                            name="name"
-                                            value={upgradeForm.data.name}
-                                            onChange={(e) =>
-                                                upgradeForm.setData(
-                                                    'name',
-                                                    e.target.value,
-                                                )
-                                            }
-                                        />
-                                    </div>
-                                    <Button
-                                        type="submit"
-                                        disabled={upgradeForm.processing}
-                                    >
-                                        Create team
-                                    </Button>
-                                </div>
-                                <div className="flex flex-col gap-1.5">
-                                    <Label htmlFor="heard-about">
-                                        How did you hear about Artfct?
-                                        <span className="ml-1 font-normal text-muted-foreground">
-                                            (optional)
-                                        </span>
-                                    </Label>
-                                    <select
-                                        id="heard-about"
-                                        name="heard_about"
-                                        className="border-input h-9 rounded-md border bg-background px-3 text-sm"
-                                        value={upgradeForm.data.heard_about}
-                                        onChange={(e) =>
-                                            upgradeForm.setData(
-                                                'heard_about',
-                                                e.target.value,
-                                            )
-                                        }
-                                    >
-                                        <option value="">Skip</option>
-                                        {heardAboutOptions.map((option) => (
-                                            <option
-                                                key={option.value}
-                                                value={option.value}
-                                            >
-                                                {option.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                                {upgradeForm.data.heard_about === 'other' && (
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label htmlFor="heard-about-other">
-                                            Tell us more
-                                            <span className="ml-1 font-normal text-muted-foreground">
-                                                (optional)
-                                            </span>
-                                        </Label>
-                                        <Input
-                                            id="heard-about-other"
-                                            name="heard_about_other"
-                                            maxLength={120}
-                                            value={
-                                                upgradeForm.data
-                                                    .heard_about_other
-                                            }
-                                            onChange={(e) =>
-                                                upgradeForm.setData(
-                                                    'heard_about_other',
-                                                    e.target.value,
-                                                )
-                                            }
-                                        />
-                                    </div>
-                                )}
-                            </form>
-                            {upgradeForm.errors.name && (
-                                <p
-                                    role="alert"
-                                    className="mt-2 text-sm text-destructive"
-                                >
-                                    {upgradeForm.errors.name}
-                                </p>
-                            )}
-                            {upgradeForm.errors.heard_about && (
-                                <p
-                                    role="alert"
-                                    className="mt-2 text-sm text-destructive"
-                                >
-                                    {upgradeForm.errors.heard_about}
-                                </p>
-                            )}
-                        </CardContent>
-                    </Card>
-                )}
-
-                {permissions.canUpdateTeam && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Public links</CardTitle>
-                            <CardDescription>
-                                When this is off, nobody on the team can share
-                                an artifact with people outside it, and
-                                artifacts that are public now become visible to
-                                the team only.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <label className="flex items-center gap-3">
-                                <input
-                                    type="checkbox"
-                                    role="switch"
-                                    aria-checked={team.publicSharingAllowed}
-                                    checked={team.publicSharingAllowed}
-                                    disabled={sharingForm.processing}
-                                    onChange={(e) => {
-                                        // The switch reads from the server prop,
-                                        // not local form state: a push the
-                                        // Worker rejects must not leave it
-                                        // showing a state the Worker refused.
-                                        sharingForm.setData('name', team.name);
-                                        sharingForm.setData(
-                                            'public_sharing_allowed',
-                                            e.target.checked,
-                                        );
-                                        sharingForm.patch(
-                                            TeamController.update.url({
-                                                team: team.slug,
-                                            }),
-                                            { preserveScroll: true },
-                                        );
-                                    }}
-                                />
-                                <span className="text-sm font-medium">
-                                    Allow public links
-                                </span>
-                            </label>
-                        </CardContent>
-                    </Card>
-                )}
-
-                {canAddBot && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Add a bot</CardTitle>
-                            <CardDescription>
-                                Give an AI assistant a name on this team. Bots
-                                are free (no seat), need no email, and connect
-                                with a Bearer token at{' '}
-                                <code className="text-xs">{mcpEndpoint}</code>.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <form
-                                className="flex flex-col gap-4"
-                                onSubmit={async (e) => {
-                                    e.preventDefault();
-                                    setBotBusy(true);
-                                    setBotError(null);
-
-                                    const headers: Record<string, string> = {
-                                        Accept: 'application/json',
-                                        'X-XSRF-TOKEN': csrfToken(),
-                                    };
-                                    let body: BodyInit;
-
-                                    if (botAvatarFile) {
-                                        const formData = new FormData();
-                                        formData.append('name', botName);
-                                        botScopes.forEach((scope) =>
-                                            formData.append('scopes[]', scope),
-                                        );
-                                        formData.append(
-                                            'avatar',
-                                            botAvatarFile,
-                                        );
-                                        body = formData;
-                                    } else {
-                                        headers['Content-Type'] =
-                                            'application/json';
-                                        body = JSON.stringify({
-                                            name: botName,
-                                            scopes: botScopes,
-                                        });
-                                    }
-
-                                    try {
-                                        const response = await fetch(
-                                            teamRoutes.bots.store.url({
-                                                team: team.slug,
-                                            }),
-                                            {
-                                                method: 'POST',
-                                                headers,
-                                                body,
-                                            },
-                                        );
-
-                                        if (!response.ok) {
-                                            const payload = await response
-                                                .json()
-                                                .catch(() => null);
-                                            setBotError(
-                                                errorMessageFromBody(
-                                                    payload,
-                                                    `Could not add the bot (HTTP ${response.status}).`,
-                                                ),
-                                            );
-
-                                            return;
-                                        }
-
-                                        const payload = await response.json();
-                                        setCreatedBotToken({
-                                            name: payload.name,
-                                            token: payload.token,
-                                            mcpEndpoint:
-                                                payload.mcp_endpoint ??
-                                                mcpEndpoint,
-                                            authorizationHeader:
-                                                payload.authorization_header ??
-                                                `Bearer ${payload.token}`,
-                                        });
-                                        setBotName('');
-                                        setBotAvatarFile(null);
-                                        setBotScopes(botDefaultScopes);
-                                        router.reload({
-                                            only: ['members'],
-                                        });
-                                    } catch {
-                                        setBotError(
-                                            'Could not reach the server. Check your connection and try again.',
-                                        );
-                                    } finally {
-                                        setBotBusy(false);
-                                    }
-                                }}
-                            >
-                                <div className="flex flex-wrap items-end gap-3">
-                                    <div className="flex min-w-56 flex-1 flex-col gap-1.5">
-                                        <Label htmlFor="bot-name">Name</Label>
-                                        <Input
-                                            id="bot-name"
-                                            placeholder="Hoku"
-                                            value={botName}
-                                            onChange={(e) =>
-                                                setBotName(e.target.value)
-                                            }
-                                            required
-                                        />
-                                    </div>
-                                    <div className="flex min-w-48 flex-col gap-1.5">
-                                        <Label htmlFor="bot-avatar">
-                                            Avatar (optional)
-                                        </Label>
-                                        <Input
-                                            id="bot-avatar"
-                                            type="file"
-                                            accept="image/png,image/jpeg,image/webp"
-                                            onChange={(e) =>
-                                                setBotAvatarFile(
-                                                    e.target.files?.[0] ?? null,
-                                                )
-                                            }
-                                        />
-                                    </div>
-                                    <Button
-                                        type="submit"
-                                        disabled={
-                                            botBusy ||
-                                            botName === '' ||
-                                            botScopes.length === 0
-                                        }
-                                    >
-                                        <Bot className="size-4" /> Add bot
-                                    </Button>
-                                </div>
-                                <fieldset className="flex flex-col gap-2">
-                                    <legend className="text-sm font-medium">
-                                        Permissions
-                                    </legend>
-                                    <div className="grid gap-2 sm:grid-cols-2">
-                                        {botScopeOptions.map((scope) => (
-                                            <label
-                                                key={scope}
-                                                className="flex items-start gap-2 text-sm"
-                                            >
-                                                <input
-                                                    type="checkbox"
-                                                    className="mt-1"
-                                                    checked={botScopes.includes(
-                                                        scope,
-                                                    )}
-                                                    onChange={(e) =>
-                                                        setBotScopes(
-                                                            (current) =>
-                                                                e.target.checked
-                                                                    ? [
-                                                                          ...current,
-                                                                          scope,
-                                                                      ]
-                                                                    : current.filter(
-                                                                          (
-                                                                              item,
-                                                                          ) =>
-                                                                              item !==
-                                                                              scope,
-                                                                      ),
-                                                        )
-                                                    }
-                                                />
-                                                <span>
-                                                    <span className="font-medium">
-                                                        {scope}
-                                                    </span>
-                                                    <span className="block text-muted-foreground">
-                                                        {botScopeLabels[
-                                                            scope
-                                                        ] ?? scope}
-                                                    </span>
-                                                </span>
-                                            </label>
-                                        ))}
-                                    </div>
-                                </fieldset>
-                            </form>
-                            {botError && (
-                                <Alert className="mt-3" variant="destructive">
-                                    {botError}
-                                </Alert>
-                            )}
-                        </CardContent>
-                    </Card>
                 )}
 
                 <Card>
@@ -1145,6 +733,420 @@ export default function TeamEdit({
                                         </tbody>
                                     </table>
                                 </div>
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
+
+                {permissions.canUpdateTeam && (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Team name</CardTitle>
+                            <CardDescription>
+                                Shown across the app and in invitation emails.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <form
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    renameForm.patch(
+                                        TeamController.update.url({
+                                            team: team.slug,
+                                        }),
+                                    );
+                                }}
+                                className="flex flex-wrap items-end gap-3"
+                            >
+                                <div className="flex min-w-64 flex-1 flex-col gap-1.5">
+                                    <Label htmlFor="team-name">Name</Label>
+                                    <Input
+                                        id="team-name"
+                                        name="name"
+                                        value={renameForm.data.name}
+                                        onChange={(e) =>
+                                            renameForm.setData(
+                                                'name',
+                                                e.target.value,
+                                            )
+                                        }
+                                    />
+                                </div>
+                                <Button
+                                    type="submit"
+                                    disabled={renameForm.processing}
+                                >
+                                    Save name
+                                </Button>
+                            </form>
+                            {renameForm.errors.name && (
+                                <p
+                                    role="alert"
+                                    className="mt-2 text-sm text-destructive"
+                                >
+                                    {renameForm.errors.name}
+                                </p>
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
+
+                {viewer.canUpgrade && (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Turn this into a team</CardTitle>
+                            <CardDescription>
+                                Everything here moves with it, so your artifacts
+                                stay put. You get a new personal workspace, and
+                                you can invite people and start your plan next.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <form
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    upgradeForm.post(
+                                        TeamController.upgrade.url({
+                                            team: team.slug,
+                                        }),
+                                    );
+                                }}
+                                className="flex flex-col gap-4"
+                            >
+                                <div className="flex flex-wrap items-end gap-3">
+                                    <div className="flex min-w-64 flex-1 flex-col gap-1.5">
+                                        <Label htmlFor="upgrade-name">
+                                            Team name
+                                        </Label>
+                                        <Input
+                                            id="upgrade-name"
+                                            name="name"
+                                            value={upgradeForm.data.name}
+                                            onChange={(e) =>
+                                                upgradeForm.setData(
+                                                    'name',
+                                                    e.target.value,
+                                                )
+                                            }
+                                        />
+                                    </div>
+                                    <Button
+                                        type="submit"
+                                        disabled={upgradeForm.processing}
+                                    >
+                                        Create team
+                                    </Button>
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                    <Label htmlFor="heard-about">
+                                        How did you hear about Artfct?
+                                        <span className="ml-1 font-normal text-muted-foreground">
+                                            (optional)
+                                        </span>
+                                    </Label>
+                                    <select
+                                        id="heard-about"
+                                        name="heard_about"
+                                        className="border-input h-9 rounded-md border bg-background px-3 text-sm"
+                                        value={upgradeForm.data.heard_about}
+                                        onChange={(e) =>
+                                            upgradeForm.setData(
+                                                'heard_about',
+                                                e.target.value,
+                                            )
+                                        }
+                                    >
+                                        <option value="">Skip</option>
+                                        {heardAboutOptions.map((option) => (
+                                            <option
+                                                key={option.value}
+                                                value={option.value}
+                                            >
+                                                {option.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                {upgradeForm.data.heard_about === 'other' && (
+                                    <div className="flex flex-col gap-1.5">
+                                        <Label htmlFor="heard-about-other">
+                                            Tell us more
+                                            <span className="ml-1 font-normal text-muted-foreground">
+                                                (optional)
+                                            </span>
+                                        </Label>
+                                        <Input
+                                            id="heard-about-other"
+                                            name="heard_about_other"
+                                            maxLength={120}
+                                            value={
+                                                upgradeForm.data
+                                                    .heard_about_other
+                                            }
+                                            onChange={(e) =>
+                                                upgradeForm.setData(
+                                                    'heard_about_other',
+                                                    e.target.value,
+                                                )
+                                            }
+                                        />
+                                    </div>
+                                )}
+                            </form>
+                            {upgradeForm.errors.name && (
+                                <p
+                                    role="alert"
+                                    className="mt-2 text-sm text-destructive"
+                                >
+                                    {upgradeForm.errors.name}
+                                </p>
+                            )}
+                            {upgradeForm.errors.heard_about && (
+                                <p
+                                    role="alert"
+                                    className="mt-2 text-sm text-destructive"
+                                >
+                                    {upgradeForm.errors.heard_about}
+                                </p>
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
+
+                {permissions.canUpdateTeam && (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Public links</CardTitle>
+                            <CardDescription>
+                                When this is off, nobody on the team can share
+                                an artifact with people outside it, and
+                                artifacts that are public now become visible to
+                                the team only.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <label className="flex items-center gap-3">
+                                <input
+                                    type="checkbox"
+                                    role="switch"
+                                    aria-checked={team.publicSharingAllowed}
+                                    checked={team.publicSharingAllowed}
+                                    disabled={sharingForm.processing}
+                                    onChange={(e) => {
+                                        // The switch reads from the server prop,
+                                        // not local form state: a push the
+                                        // Worker rejects must not leave it
+                                        // showing a state the Worker refused.
+                                        sharingForm.setData('name', team.name);
+                                        sharingForm.setData(
+                                            'public_sharing_allowed',
+                                            e.target.checked,
+                                        );
+                                        sharingForm.patch(
+                                            TeamController.update.url({
+                                                team: team.slug,
+                                            }),
+                                            { preserveScroll: true },
+                                        );
+                                    }}
+                                />
+                                <span className="text-sm font-medium">
+                                    Allow public links
+                                </span>
+                            </label>
+                        </CardContent>
+                    </Card>
+                )}
+
+                {canAddBot && (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Add a bot</CardTitle>
+                            <CardDescription>
+                                Give an AI assistant a name on this team. Bots
+                                are free (no seat), need no email, and connect
+                                with a Bearer token at{' '}
+                                <code className="text-xs">{mcpEndpoint}</code>.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <form
+                                className="flex flex-col gap-4"
+                                onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    setBotBusy(true);
+                                    setBotError(null);
+
+                                    const headers: Record<string, string> = {
+                                        Accept: 'application/json',
+                                        'X-XSRF-TOKEN': csrfToken(),
+                                    };
+                                    let body: BodyInit;
+
+                                    if (botAvatarFile) {
+                                        const formData = new FormData();
+                                        formData.append('name', botName);
+                                        botScopes.forEach((scope) =>
+                                            formData.append('scopes[]', scope),
+                                        );
+                                        formData.append(
+                                            'avatar',
+                                            botAvatarFile,
+                                        );
+                                        body = formData;
+                                    } else {
+                                        headers['Content-Type'] =
+                                            'application/json';
+                                        body = JSON.stringify({
+                                            name: botName,
+                                            scopes: botScopes,
+                                        });
+                                    }
+
+                                    try {
+                                        const response = await fetch(
+                                            teamRoutes.bots.store.url({
+                                                team: team.slug,
+                                            }),
+                                            {
+                                                method: 'POST',
+                                                headers,
+                                                body,
+                                            },
+                                        );
+
+                                        if (!response.ok) {
+                                            const payload = await response
+                                                .json()
+                                                .catch(() => null);
+                                            setBotError(
+                                                errorMessageFromBody(
+                                                    payload,
+                                                    `Could not add the bot (HTTP ${response.status}).`,
+                                                ),
+                                            );
+
+                                            return;
+                                        }
+
+                                        const payload = await response.json();
+                                        setCreatedBotToken({
+                                            name: payload.name,
+                                            token: payload.token,
+                                            mcpEndpoint:
+                                                payload.mcp_endpoint ??
+                                                mcpEndpoint,
+                                            authorizationHeader:
+                                                payload.authorization_header ??
+                                                `Bearer ${payload.token}`,
+                                        });
+                                        setBotName('');
+                                        setBotAvatarFile(null);
+                                        setBotScopes(botDefaultScopes);
+                                        router.reload({
+                                            only: ['members'],
+                                        });
+                                    } catch {
+                                        setBotError(
+                                            'Could not reach the server. Check your connection and try again.',
+                                        );
+                                    } finally {
+                                        setBotBusy(false);
+                                    }
+                                }}
+                            >
+                                <div className="flex flex-wrap items-end gap-3">
+                                    <div className="flex min-w-56 flex-1 flex-col gap-1.5">
+                                        <Label htmlFor="bot-name">Name</Label>
+                                        <Input
+                                            id="bot-name"
+                                            placeholder="Hoku"
+                                            value={botName}
+                                            onChange={(e) =>
+                                                setBotName(e.target.value)
+                                            }
+                                            required
+                                        />
+                                    </div>
+                                    <div className="flex min-w-48 flex-col gap-1.5">
+                                        <Label htmlFor="bot-avatar">
+                                            Avatar (optional)
+                                        </Label>
+                                        <Input
+                                            id="bot-avatar"
+                                            type="file"
+                                            accept="image/png,image/jpeg,image/webp"
+                                            onChange={(e) =>
+                                                setBotAvatarFile(
+                                                    e.target.files?.[0] ?? null,
+                                                )
+                                            }
+                                        />
+                                    </div>
+                                    <Button
+                                        type="submit"
+                                        disabled={
+                                            botBusy ||
+                                            botName === '' ||
+                                            botScopes.length === 0
+                                        }
+                                    >
+                                        <Bot className="size-4" /> Add bot
+                                    </Button>
+                                </div>
+                                <fieldset className="flex flex-col gap-2">
+                                    <legend className="text-sm font-medium">
+                                        Permissions
+                                    </legend>
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                        {botScopeOptions.map((scope) => (
+                                            <label
+                                                key={scope}
+                                                className="flex items-start gap-2 text-sm"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    className="mt-1"
+                                                    checked={botScopes.includes(
+                                                        scope,
+                                                    )}
+                                                    onChange={(e) =>
+                                                        setBotScopes(
+                                                            (current) =>
+                                                                e.target.checked
+                                                                    ? [
+                                                                          ...current,
+                                                                          scope,
+                                                                      ]
+                                                                    : current.filter(
+                                                                          (
+                                                                              item,
+                                                                          ) =>
+                                                                              item !==
+                                                                              scope,
+                                                                      ),
+                                                        )
+                                                    }
+                                                />
+                                                <span>
+                                                    <span className="font-medium">
+                                                        {scope}
+                                                    </span>
+                                                    <span className="block text-muted-foreground">
+                                                        {botScopeLabels[
+                                                            scope
+                                                        ] ?? scope}
+                                                    </span>
+                                                </span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </fieldset>
+                            </form>
+                            {botError && (
+                                <Alert className="mt-3" variant="destructive">
+                                    {botError}
+                                </Alert>
                             )}
                         </CardContent>
                     </Card>

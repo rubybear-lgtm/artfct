@@ -87,6 +87,7 @@ export default function TeamAdmin({
         <>
             <Head title={`Admin · ${team.name}`} />
             <header className="max-w-2xl">
+                <p className="eyebrow mb-2 break-words">Admin · {team.name}</p>
                 <h1 className="font-serif text-3xl tracking-tight text-foreground">
                     Admin
                 </h1>

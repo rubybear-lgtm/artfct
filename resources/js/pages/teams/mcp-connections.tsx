@@ -208,11 +208,13 @@ export default function McpConnections({
             />
 
             <div className="flex flex-col gap-6">
-                <Alert>
-                    <ShieldCheck className="size-4" />
-                    Revoke a connection when an AI tool is lost, retired, or no
-                    longer needs access. The connection metadata remains
-                    available for audit purposes.
+                <Alert className="flex items-start gap-3">
+                    <ShieldCheck className="mt-0.5 size-4 shrink-0" />
+                    <p>
+                        Revoke a connection when an AI tool is lost, retired, or
+                        no longer needs access. The connection metadata remains
+                        available for audit purposes.
+                    </p>
                 </Alert>
 
                 <Card

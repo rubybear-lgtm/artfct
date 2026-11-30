@@ -723,6 +723,7 @@ export default function ArtifactShow({
                         aria-label={
                             panelOpen ? 'Close details' : 'Open details'
                         }
+                        title={panelOpen ? 'Close details' : 'Open details'}
                         data-testid="artifact-panel-toggle"
                         className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:size-11"
                     >

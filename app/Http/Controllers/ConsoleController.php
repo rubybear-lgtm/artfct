@@ -179,6 +179,9 @@ class ConsoleController extends Controller
             $filters['ids'] = implode(',', array_slice($ids, 0, self::MAX_TYPE_FILTER_IDS));
         }
 
+        // RUB-656: newest first, matching the Home "Recent" shelf. The Worker's historical default is oldest first.
+        $filters['sort'] = 'created_desc';
+
         return [...$this->artifacts->listArtifacts($team->slug, $filters, $cursor, $limit), 'type_filter_capped' => $capped];
     }
 

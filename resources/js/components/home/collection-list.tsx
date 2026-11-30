@@ -6,6 +6,10 @@ import { Badge } from '@/components/ui/badge';
 import teamRoutes from '@/routes/teams';
 
 function artifactCountLabel(count: number): string {
+    if (count === 0) {
+        return 'No artifacts yet';
+    }
+
     return `${count} artifact${count === 1 ? '' : 's'}`;
 }
 
