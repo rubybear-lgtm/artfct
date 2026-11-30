@@ -172,6 +172,21 @@ export default function ArtifactShow({
      */
     const frameRef = useRef<HTMLIFrameElement>(null);
 
+    /*
+     * The frame is blank until the artifact's first byte arrives, which can
+     * take a few seconds (RUB-650). A skeleton covers it until the frame
+     * fires load. A server-rendered frame may finish loading before React
+     * hydrates and misses the event, so a timeout removes the skeleton
+     * regardless instead of leaving it up over a loaded page.
+     */
+    const [frameLoaded, setFrameLoaded] = useState(false);
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => setFrameLoaded(true), 15000);
+
+        return () => window.clearTimeout(timer);
+    }, []);
+
     useEffect(() => {
         const hash = window.location.hash;
 
@@ -773,8 +788,25 @@ export default function ArtifactShow({
                         </p>
                     </div>
                 ) : (
-                    <div className="flex min-h-0 min-w-0 flex-1 bg-background dark:bg-muted/40 dark:p-2">
+                    <div className="relative flex min-h-0 min-w-0 flex-1 bg-background dark:bg-muted/40 dark:p-2">
+                        {!frameLoaded && (
+                            <div
+                                role="status"
+                                aria-live="polite"
+                                data-testid="artifact-loading"
+                                className="pointer-events-none absolute inset-0 z-[1] flex flex-col gap-4 bg-background p-6 sm:p-10 dark:m-2 dark:rounded-lg"
+                            >
+                                <span className="sr-only">
+                                    Loading artifact
+                                </span>
+                                <div className="h-6 w-1/3 rounded bg-muted motion-safe:animate-pulse" />
+                                <div className="h-4 w-2/3 rounded bg-muted motion-safe:animate-pulse" />
+                                <div className="h-4 w-1/2 rounded bg-muted motion-safe:animate-pulse" />
+                                <div className="mt-4 h-40 w-full rounded bg-muted motion-safe:animate-pulse" />
+                            </div>
+                        )}
                         <iframe
+                            onLoad={() => setFrameLoaded(true)}
                             ref={frameRef}
                             src={frameUrl}
                             title={name}
