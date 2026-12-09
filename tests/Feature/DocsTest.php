@@ -257,6 +257,7 @@ test('setup guides for tools we have not verified end to end carry their steps w
         ->and(json_decode(collect($guides['connect-omp']['steps'])->pluck('code')->filter()->values()->all()[0], true))->toBe(['mcpServers' => ['artfct' => ['type' => 'http', 'url' => 'https://artfct.dev/mcp']]])
         ->and($guides['connect-omp']['steps'][0]['text'])->toContain('~/.omp/agent/mcp.json')
         ->and(collect($guides['connect-copilot']['steps'])->pluck('code')->filter()->values()->all())->toBe(['copilot plugin install artfct-dev/artfct-plugin'])
+        ->and(collect($guides['connect-cursor']['steps'])->pluck('code')->filter()->values()->all())->toBe(['git clone https://github.com/artfct-dev/artfct-plugin ~/.cursor/plugins/local/artfct'])
         ->and(collect($guides['connect-cursor']['fallback']['steps'])->pluck('code')->filter()->all())->toContain('cursor-agent mcp login artfct')
         ->and(json_decode($guides['connect-vscode']['fallback']['steps'][0]['code'], true))->toBe(['servers' => ['artfct' => ['type' => 'http', 'url' => 'https://artfct.dev/mcp']]])
         ->and(json_decode($guides['connect-windsurf']['steps'][0]['code'], true))->toBe(['mcpServers' => ['artfct' => ['serverUrl' => 'https://artfct.dev/mcp']]]);

@@ -25,7 +25,14 @@ use RuntimeException;
 final class BlogRenderer
 {
     /** Figure names are a closed set, and the site mounts a component per name. */
-    public const array FIGURES = ['break', 'loop'];
+    public const array FIGURES = [
+        'break',
+        'loop',
+        'plugin-handoff',
+        'plugin-mcp-librarian',
+        'pstack-pyramid',
+        'pstack-pipeline',
+    ];
 
     /** @var array<string, string> */
     private const array SITE_CLASSES = [

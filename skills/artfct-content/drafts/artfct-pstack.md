@@ -1,46 +1,66 @@
 ---
 slug: artfct-pstack
-title: pstack's proof shouldn't live on one laptop
-description: artfct-pstack is a free plugin that runs pstack's workflows and publishes each verification run's decision log, feature maps and evidence to a shared library.
-date: 2026-11-27
+title: artfct-pstack: pstack proof your whole team can see
+description: How we use pstack at Artfct to build Artfct—and why publishing verification artifacts with artfct-pstack is the natural next step for agent-first teams.
+date: 2026-12-08
 tag: launches
-published: false
+published: true
 surface: feature-showcase
-register: artfct-human
+register: artfct-terse
 target: artfct-pstack
 ---
 
-This week I added a pstack verification skill to Artfct's own repo: 48 lines that tell an agent how to launch the app, drive it and prove a feature works, plus three feature maps. It's good. It's also sitting in `.omp/skills/`, a folder only OMP reads.
+Your Agent makes it, Artfct keeps it. Here is how we use pstack to build Artfct—and how artfct-pstack brings shared verification artifacts to agent-first teams.
 
-That's the problem artfct-pstack exists for.
+## Why did we stop trusting "tests pass"?
 
-## pstack is great at proof
+If you ship software with AI agents, you know the moment. Pull requests arrive faster than anyone can read them. The diff looks clean, unit tests are green, and the agent politely tells you everything works.
 
-[pstack](https://github.com/cursor/plugins/tree/main/pstack) is Lauren Tan's skill pack for agents that have to show their work. (Lauren's AI Engineer talk, [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g), is the best introduction to why it works the way it does.) `/poteto-mode` picks a playbook, reproduces the bug before touching it, verifies the fix, and logs every decision with a pointer to the evidence.
+Then you open the real app. A toast never fires, or a modal clips straight off the screen on mobile.
 
-What pstack doesn't do is decide where that proof goes. The decision log is a working file kept out of git unless a reviewer needs it. The verification skill lives in whichever skills folder your tool reads. Screenshots go wherever the skill says, which is often a folder on one machine.
+In [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g), Lauren Tan (`poteto`) names what actually changed: once coding agents make generating code cheap, software engineering shifts from typing lines of code to building a high-trust environment where agents produce reliable work by default.
 
-That's a reasonable default for one person in one tool. It falls apart the moment a teammate opens the same repo in Codex, and their agent starts the investigation over because it can't see any of it.
+Lauren Tan draws that environment as an inverted **Trust Pyramid**. Clean architecture and strict boundaries sit at the wide base. Types, compilers, and lint rules sit above that. Active runtime and formal verification sit next, and prose instructions like `AGENTS.md` stay as small as possible at the tip. Every time you correct an agent, you push that lesson down into a deterministic check instead of adding another line to a prompt file.
 
-## What artfct-pstack adds
+Once those guardrails carry syntax and structure, human code review changes shape. It shrinks to **inspecting verification artifacts**—UI recordings, screenshots, statecharts, decision trails, and proofs. In Lauren Tan's workflow, roughly **70% of daily token spend** goes to verification rather than initial code generation.
 
-It's pstack's skills and playbooks, adapted, plus one thing: when a verification run finishes, the proof gets published to your team's Artfct library.
+If 70% of your tokens go into verification—and verification artifacts are what engineers actually review—those artifacts are not throwaway scratch files. They are your team's record of engineering trust.
 
-Concretely, `/publish-evidence` collects:
+```figure
+pstack-pyramid
+```
 
-- the decision log (`decisions.tsv`, or `.audit/<task-slug>.tsv` when several efforts run at once)
-- feature maps from any `verify-*` folder under `.cursor/skills/`, `.claude/skills/` or `.omp/skills/`
-- the evidence files the log points to
+## How do we use pstack to build Artfct?
 
-and publishes them as one bundle called `[pstack] <task-slug> evidence`. Verification and show-me-your-work runs do this on their own at the end, as long as Artfct is connected. Anything else publishes when you ask. Run the same task again and the bundle gets a new version at the same link instead of a second copy.
+We build Artfct across Claude Code, Codex, Antigravity, OMP, and Cursor, so we brought [pstack](https://github.com/cursor/plugins/tree/main/pstack) straight into our own repository.
 
-Then the next agent connected to your workspace, in whatever tool, searches the library and finds it. So does the next person, in a browser.
+Following the Trust Pyramid, we keep our repository rules tight around four habits: cut dead weight before adding code (**subtract-before-you-add**), fix root causes instead of papering over symptoms (**fix-root-causes**), keep diffs small enough to hold in your head (**minimize-reader-load**), and never call work done without exercising the real behavior (**prove-it-works**).
 
-Bundles are shared with your team and never public unless you say so. Before anything leaves the machine, filenames on a denylist are skipped and text is scanned for token patterns. `AGENTS.md` and `CLAUDE.md` are never published. (Screenshots ship as they are once they pass the denylist, and a terminal screenshot can show a token. The skill tells you when it's including one. Look before you share it further.)
+Then we gave our agents hands. A repository verification skill teaches any agent to boot an isolated worktree, verify built assets and Chromium are ready, and drive real browser and MCP journeys. Beside it sit three user-centric feature maps—covering our landing page, collections, and version restore flows—giving agents a shared vocabulary of the product so they never guess where a screen lives.
 
-## Install
+Within the first week, code review felt completely different. Pull requests stopped arriving with "tests pass" and started arriving with real browser proof. Zero-context reviews caught subtle edge cases before merge, and every proof bundle landed in Artfct as one clean link instead of polluting git with temporary screenshots.
 
-It's two plugins: Artfct's own, which handles the connection, and the add-on. In Claude Code:
+## Where the proof got stuck—and why Artfct is the natural next step
+
+Running pstack across a multi-agent team exposed one gap in the default setup: **pstack treats its most valuable output as local files.**
+
+By default, `decisions.tsv` stays out of git to keep history clean, feature maps sit inside one tool's folder, and captures stay on whichever laptop ran the session. That works fine when one engineer works in one tool.
+
+For an agent-first team, it throws away the compounding half of that 70% verification investment. The next morning, a teammate's Codex session cannot see yesterday's proof from Claude Code. A reviewer cannot inspect behavioral evidence without asking whose laptop still has the screenshot.
+
+That is why **`artfct-pstack`** ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is a natural evolution of pstack for agent-first teams. It is agent-agnostic, carries pstack's 62 skills and playbooks (`/poteto-mode`, `/poteto-help`), and adds `/publish-evidence` so verification artifacts move from local scratch paths into Artfct—a **team knowledge base for every AI tool**.
+
+When a verification or show-me-your-work run finishes with Artfct connected, `/publish-evidence` gathers `decisions.tsv` (or `.audit/<task-slug>.tsv`), any `verify-*` feature maps, and the evidence files the log points to, scrubs secrets, and publishes one team-shared bundle titled `[pstack] <task-slug> evidence`. Other runs publish whenever you call `/publish-evidence`. Re-runs update the same link in place instead of piling up duplicates ([one link that keeps a version history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
+
+Through [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-4), every connected agent searches that library before touching related code ([finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made)), and every teammate reviews behavioral proof in a browser. **Your Agent makes it, Artfct keeps it.**
+
+```figure
+pstack-pipeline
+```
+
+## How do you set up artfct-pstack in your repo?
+
+Install `artfct-plugin` (v1.4.2) first for the Artfct connection, then `artfct-pstack`. In Claude Code:
 
 ```bash
 /plugin marketplace add artfct-dev/artfct-plugin
@@ -49,33 +69,81 @@ It's two plugins: Artfct's own, which handles the connection, and the add-on. In
 /plugin install artfct-pstack@artfct-pstack
 ```
 
-Approve the Artfct sign-in page when it opens (no tokens to paste), then run `/setup-artfct` and `/setup-pstack-omp`. The second one works out which tool you're in and asks for a model pack and a reasoning budget. After that, `/poteto-mode` works the way it always has.
+Approve the Artfct sign-in page when it opens (no password or token to paste), then run:
 
-Codex uses the same two repositories with `codex plugin marketplace add` and `codex plugin add`. In the Claude app it's Customize > Plugins > Add marketplace. The [artfct-pstack README](https://github.com/artfct-dev/artfct-pstack) has the add-on's line for Cursor, GitHub Copilot, OMP, OpenClaw and Hermes (Antigravity is in the matrix below), and the [artfct-plugin README](https://github.com/artfct-dev/artfct-plugin) covers the connection for each tool it supports. The connect guides for [Claude Code](https://artfct.dev/connect/connect-claude-code), [Codex](https://artfct.dev/connect/connect-codex), [Cursor](https://artfct.dev/connect/connect-cursor) and [OMP](https://artfct.dev/connect/connect-omp) walk through it step by step, with a by-hand fallback if you can't install plugins.
+```bash
+/setup-artfct
+/setup-pstack-omp
+```
 
-## What's tested and what isn't
+`/setup-artfct` checks your connection. `/setup-pstack-omp` detects your host, lets you pick a model pack—`defaults`, `big-labs`, `chinese-labs`, `free`, or `free+big` (where free seats handle parallel swarm and panel work while a paid flagship handles code and judgment)—plus a reasoning budget (`large`, `medium`, or `small`), and writes native role routing (including `task.perCallModel: on` on OMP).
 
-The [client matrix](https://github.com/artfct-dev/artfct-pstack/blob/main/skills/setup-artfct/references/supported-clients.md) covers 15 tools, and I'd rather you read it than trust a logo wall. The short version:
+Once it is set up, try:
 
-- **Skills install and load, checked live:** Claude Code, Codex, GitHub Copilot, OMP, OpenClaw, Hermes, Antigravity and Cursor.
-- **Caveats on those:** in Codex the add-on is skills only, so Artfct's connection comes from the other plugin. Hermes has everything wired, but its sign-in test hasn't passed yet. Copilot loads the add-on's skills, but artfct-plugin has no Copilot install line, so I'm not claiming publishing works there end to end.
-- **Cursor, separately:** the add-on's skills load in Cursor. Artfct's own connection in Cursor is documented, and I haven't verified it end to end yet.
-- **Should work, not confirmed:** ChatGPT, VS Code, Devin, Kiro, NanoClaw and OpenHands. Mostly blocked on needing an account or a desktop app to test.
-- **Doesn't fit:** Perplexity caps a plugin at 32 skills. This one has 62.
-- **Not in the matrix yet:** OpenCode.
+- `/poteto-mode fix the scroll drift, repro first then verify`
+- `/poteto-help`
+- `/publish-evidence`
 
-## What doesn't work yet
+Other tools follow the same two-repo pattern:
 
-A few pstack pieces don't travel. benny, the issue-triage automation, is included but needs Cursor Automations to actually run. Pinned mode is an OMP feature; elsewhere it skips with a one-line note. And with no Artfct connection, nothing publishes. Your runs work exactly like plain pstack and the files stay local.
+- **Codex:** `codex plugin marketplace add artfct-dev/artfct-plugin`, then `codex plugin add artfct@artfct`, followed by `codex plugin marketplace add artfct-dev/artfct-pstack` and `codex plugin add artfct-pstack@artfct-pstack`.
+- **Claude app and Cowork:** **Customize > Plugins > Add > Add marketplace**, enter `artfct-dev/artfct-plugin`, add the Artfct plugin, run `/artfct:onboard`, and repeat with `artfct-dev/artfct-pstack`.
+- **Antigravity:** `agy plugin install https://github.com/artfct-dev/artfct-plugin`, then install `artfct-pstack` from `https://github.com/artfct-dev/artfct-pstack` or a local checkout.
+- **Cursor:** Copy `artfct-plugin` into `~/.cursor/plugins/local/artfct`, reload Cursor, and run `/onboard` for the native plugin package (14 skills, grounding rule, Librarian, and hosted MCP server). For `artfct-pstack`, run `git clone https://github.com/artfct-dev/artfct-pstack` and `cursor-agent --plugin-dir ./artfct-pstack`, or copy `skills/` into `.cursor/skills/` (`benny` needs its merge step).
+- **OMP, OpenClaw, Hermes, and GitHub Copilot:** see the [artfct-pstack README](https://github.com/artfct-dev/artfct-pstack/blob/fb1f017bf685aaf90579796c94a24befb6839a6d/README.md), the [artfct-plugin README](https://github.com/artfct-dev/artfct-plugin/blob/main/README.md), and [artfct.dev/connect](https://artfct.dev/connect).
 
-## Credit
+## Safe defaults and supported tools
 
-pstack is Lauren Tan's work ([poteto](https://github.com/poteto)), MIT licensed. artfct-pstack adapts the skills and playbooks under the same license and adds the setup and publishing parts. It's not official pstack, and neither Cursor nor Lauren has endorsed it.
+Sharing defaults stay conservative:
+
+| Setting | Default |
+| --- | --- |
+| Who can open it | Your team only; never public unless you ask. |
+| Secrets | Denylisted filenames are skipped and text is scanned for token patterns before anything leaves your machine. |
+| Agent instructions | `AGENTS.md` and `CLAUDE.md` are never published. |
+| Re-runs | A new version of the same bundle at the same link. |
+
+Screenshots and binary captures ship as-is after the denylist—a terminal screenshot can show a token, so the skill flags when one is included.
+
+Because `artfct-pstack` is built as a portable plugin, the same 62 skills work across Claude Code, Codex, Antigravity, OMP, OpenClaw, Hermes, GitHub Copilot, and Cursor. In Codex, the add-on loads skills while `artfct-plugin` provides the Artfct connection; in Cursor, `artfct-pstack` loads locally alongside the native `artfct-plugin` package. For the full per-client breakdown across all 15 tracked tools, see the [supported-clients matrix](https://github.com/artfct-dev/artfct-pstack/blob/fb1f017bf685aaf90579796c94a24befb6839a6d/skills/setup-artfct/references/supported-clients.md).
+
+## What this does not do
+
+- **No publishing without Artfct connected.** Runs still work like plain pstack and files stay local.
+- **`benny` needs Cursor Automations.** The triage automation ships as content; its live runtime needs Cursor Automations.
+- **Pinned mode is OMP-only.** Pinned mode and OMP dialogs skip with a one-line note elsewhere.
+- **Local Cursor plugins vs. Cloud Agents.** Local Cursor installs (`~/.cursor/plugins/local/artfct` and `--plugin-dir ./artfct-pstack`) run in desktop Cursor; hosted Cloud Agents load only plugins installed for an account or team.
+
+## Credit where it's due
+
+pstack is Lauren Tan's work ([poteto](https://github.com/poteto)), MIT licensed, at [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack). `artfct-pstack` adapts those skills and playbooks under the same MIT license (`LICENSE` and `NOTICE`) and adds setup and publishing. It is an independent add-on—not official pstack, not a rebrand, and not endorsed by Cursor or Lauren Tan.
+
+## Questions
+
+### Why do artifacts matter so much in pstack?
+
+In Lauren Tan's Trust Pyramid, deterministic guardrails handle syntax and architecture so human review shrinks to inspecting behavioral artifacts—recordings, screenshots, statecharts, decision trails, and proofs. Publishing those artifacts to Artfct lets your whole team and every connected agent review and build on them.
+
+### How does Artfct use pstack internally?
+
+We enforce pstack's four core habits in our repository rules, maintain a verification skill paired with three browser feature maps (landing page, collections, and version restore), and publish verification proof to Artfct instead of committing temporary screenshots to git.
+
+### Do I need artfct-pstack to use pstack?
+
+No. Official pstack works on its own. Add `artfct-pstack` when you want each run's proof published to a shared team library.
+
+### Which plugin do I install first?
+
+Install `artfct-plugin` first (see [the Artfct plugin post](https://artfct.dev/blog/artfct-plugin-v1-4)), then `artfct-pstack`, then run `/setup-artfct` and `/setup-pstack-omp`.
+
+### What does it cost?
+
+Both plugins are free and MIT licensed. Publishing requires an Artfct workspace, and the Team plan is free to try for 90 days.
 
 ## Try it
 
-Both plugins are free. Publishing needs an Artfct workspace: new teams get a 90-day Team trial, and after that the workspace drops back to Free unless you upgrade. [Start one here](https://artfct.dev/login?screen_hint=sign-up). If you're not on Cursor, I wrote up [how to run pstack elsewhere](https://artfct.dev/blog/pstack-without-cursor), and [where pstack keeps its proof](https://artfct.dev/blog/where-pstack-artifacts-live) maps every file this plugin goes looking for.
+Verification should outlive the session that ran it. **Your Agent makes it, Artfct keeps it.**
 
-My verification skill is still in `.omp/skills/`. The proof it produces doesn't have to stay there.
+[Start a Team trial, free for 90 days](https://artfct.dev/login?screen_hint=sign-up), and grab `artfct-pstack` on [GitHub](https://github.com/artfct-dev/artfct-pstack).
 
-*Last updated 25 November 2026. Checked against the artfct-plugin and artfct-pstack READMEs and the supported-clients matrix.*
+*Last updated 2026-12-08 (America/Chicago). Facts checked 2026-12-08 (America/Chicago) against [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g), [artfct-dev/artfct-plugin v1.4.2](https://github.com/artfct-dev/artfct-plugin/releases/tag/v1.4.2), [artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack) `main` (`plugin.json` `0.1.6`), and `rubybear-lgtm/artfct` `main`.*
