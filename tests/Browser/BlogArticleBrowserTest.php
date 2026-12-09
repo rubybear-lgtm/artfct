@@ -52,6 +52,16 @@ dataset('blog articles', [
         'What is an AI artifact, and what is not?',
         'It is the output, not the conversation that produced it',
     ],
+    'artfct-plugin-v1-5' => [
+        'artfct-plugin-v1-5',
+        'The Artfct plugin: when your AI tools share work',
+        'Your Agent makes it, Artfct keeps it.',
+    ],
+    'artfct-pstack' => [
+        'artfct-pstack',
+        'artfct-pstack: pstack proof your whole team can see',
+        'Your Agent makes it, Artfct keeps it.',
+    ],
 ]);
 
 test('each blog article renders without javascript errors', function (string $slug, string $title, string $body) {
@@ -62,10 +72,20 @@ test('each blog article renders without javascript errors', function (string $sl
         ->assertNoJavaScriptErrors();
 })->with('blog articles');
 
-test('the one post whose file carries figures renders both, and only it', function () {
+test('posts whose files carry figures render them cleanly', function () {
     visit(route('blog.show', ['slug' => 'stop-ai-tools-contradicting-each-other']))
         ->assertPresent('figure[aria-labelledby="fig1-cap"]')
         ->assertPresent('figure[aria-labelledby="fig2-cap"]')
+        ->assertNoJavaScriptErrors();
+
+    visit(route('blog.show', ['slug' => 'artfct-plugin-v1-5']))
+        ->assertPresent('figure[aria-labelledby="fig-handoff-cap"]')
+        ->assertPresent('figure[aria-labelledby="fig-mcp-cap"]')
+        ->assertNoJavaScriptErrors();
+
+    visit(route('blog.show', ['slug' => 'artfct-pstack']))
+        ->assertPresent('figure[aria-labelledby="fig-pyramid-cap"]')
+        ->assertPresent('figure[aria-labelledby="fig-pipe-cap"]')
         ->assertNoJavaScriptErrors();
 
     visit(route('blog.show', ['slug' => 'what-is-an-ai-artifact']))

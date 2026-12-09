@@ -2,6 +2,12 @@ import { Link } from '@inertiajs/react';
 import type { ComponentType } from 'react';
 
 import { BreakFigure, LoopFigure } from '@/components/contradicting-figures';
+import {
+    PluginHandoffFigure,
+    PluginMcpLibrarianFigure,
+    PstackPipelineFigure,
+    PstackPyramidFigure,
+} from '@/components/launch-figures';
 import { SitePage } from '@/components/site-chrome';
 import { formatCalendarDay } from '@/lib/local-date';
 import { blog } from '@/routes';
@@ -10,6 +16,10 @@ import { blog } from '@/routes';
 const FIGURES: Record<string, ComponentType> = {
     break: BreakFigure,
     loop: LoopFigure,
+    'plugin-handoff': PluginHandoffFigure,
+    'plugin-mcp-librarian': PluginMcpLibrarianFigure,
+    'pstack-pyramid': PstackPyramidFigure,
+    'pstack-pipeline': PstackPipelineFigure,
 };
 
 type Block = { type: 'html'; html: string } | { type: 'figure'; name: string };

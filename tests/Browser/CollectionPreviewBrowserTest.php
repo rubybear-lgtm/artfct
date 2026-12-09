@@ -58,7 +58,7 @@ test('collection previews scale and stay inside their cards at all four widths',
         // Frames mount only near the viewport. With the sidebar the content
         // column is narrower, so the long fixture name wraps and pushes the
         // preview below the fold; bring it into view first.
-        ->assertScript("document.querySelector('[data-testid=collection-toggle-{$collection->id}]').scrollIntoView() || true")
+        ->assertScript("document.querySelector('[data-testid=collection-toggle-{$collection->id}]').scrollIntoView({ behavior: 'instant', block: 'center' }) || true")
         // Frames also need hydration plus an IntersectionObserver tick, which
         // can outlast a fixed wait in a parallel CI run.
         ->assertScript(pollUntilScript('document.querySelectorAll("iframe").length > 0'), true)
@@ -70,7 +70,7 @@ test('collection previews scale and stay inside their cards at all four widths',
 
     $page->click("@collection-toggle-{$collection->id}")
         ->assertScript(pollUntilScript("document.getElementById('collection-panel-{$collection->id}') !== null"), true);
-    $page->script("document.getElementById('collection-panel-{$collection->id}').scrollIntoView()");
+    $page->script("document.getElementById('collection-panel-{$collection->id}').scrollIntoView({ behavior: 'instant', block: 'center' })");
     $page->assertScript(pollUntilScript("document.querySelector('[data-testid=collection-artifact-{$collection->id}-preview-document-0] iframe') !== null"), true)
         ->assertScript("document.querySelector('[data-testid=collection-artifact-{$collection->id}-preview-document-0] iframe').getAttribute('aria-hidden') === null")
         ->assertScript('document.documentElement.scrollWidth <= window.innerWidth')

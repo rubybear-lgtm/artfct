@@ -604,6 +604,85 @@ html {
     animation: figure-src 6s ease-in-out infinite;
 }
 
+@keyframes launch-row-glow {
+    0%,
+    4% {
+        border-left-color: transparent;
+        background-color: color-mix(
+            in srgb,
+            var(--surface-muted) 40%,
+            transparent
+        );
+    }
+    8%,
+    24% {
+        border-left-color: var(--accent);
+        background-color: var(--accent-tint);
+    }
+    28%,
+    100% {
+        border-left-color: transparent;
+        background-color: color-mix(
+            in srgb,
+            var(--surface-muted) 40%,
+            transparent
+        );
+    }
+}
+
+@keyframes launch-chip-seq {
+    0%,
+    5% {
+        background-color: var(--surface);
+        border-color: var(--color-border);
+        color: var(--ink);
+    }
+    10%,
+    26% {
+        background-color: var(--accent-tint);
+        border-color: var(--accent);
+        color: var(--accent);
+    }
+    32%,
+    100% {
+        background-color: var(--surface);
+        border-color: var(--color-border);
+        color: var(--ink);
+    }
+}
+
+.launch-row-glow-1 {
+    animation: launch-row-glow 8s 0s ease-in-out infinite;
+}
+
+.launch-row-glow-2 {
+    animation: launch-row-glow 8s 2s ease-in-out infinite;
+}
+
+.launch-row-glow-3 {
+    animation: launch-row-glow 8s 4s ease-in-out infinite;
+}
+
+.launch-row-glow-4 {
+    animation: launch-row-glow 8s 6s ease-in-out infinite;
+}
+
+.launch-chip-1 {
+    animation: launch-chip-seq 6s 0s ease-in-out infinite;
+}
+
+.launch-chip-2 {
+    animation: launch-chip-seq 6s 1.5s ease-in-out infinite;
+}
+
+.launch-chip-3 {
+    animation: launch-chip-seq 6s 3s ease-in-out infinite;
+}
+
+.launch-chip-4 {
+    animation: launch-chip-seq 6s 4.5s ease-in-out infinite;
+}
+
 /* Honour the viewer's motion preference: the resting state of every animated
    element is its finished state, so nothing is lost by stopping them. */
 @media (prefers-reduced-motion: reduce) {
