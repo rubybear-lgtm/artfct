@@ -52,7 +52,7 @@ That is why **`artfct-pstack`** ([artfct-dev/artfct-pstack](https://github.com/a
 
 When a verification or show-me-your-work run finishes with Artfct connected, `/publish-evidence` gathers `decisions.tsv` (or `.audit/<task-slug>.tsv`), any `verify-*` feature maps, and the evidence files the log points to, scrubs secrets, and publishes one team-shared bundle titled `[pstack] <task-slug> evidence`. Other runs publish whenever you call `/publish-evidence`. Re-runs update the same link in place instead of piling up duplicates ([one link that keeps a version history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
 
-Through [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-4), every connected agent searches that library before touching related code ([finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made)), and every teammate reviews behavioral proof in a browser. **Your Agent makes it, Artfct keeps it.**
+Through [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5), every connected agent searches that library before touching related code ([finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made)), and every teammate reviews behavioral proof in a browser. **Your Agent makes it, Artfct keeps it.**
 
 ```figure
 pstack-pipeline
@@ -60,7 +60,7 @@ pstack-pipeline
 
 ## How do you set up artfct-pstack in your repo?
 
-Install `artfct-plugin` (v1.4.2) first for the Artfct connection, then `artfct-pstack`. In Claude Code:
+Install `artfct-plugin` (v1.5.0) first for the Artfct connection, then `artfct-pstack`. In Claude Code:
 
 ```bash
 /plugin marketplace add artfct-dev/artfct-plugin
@@ -134,7 +134,7 @@ No. Official pstack works on its own. Add `artfct-pstack` when you want each run
 
 ### Which plugin do I install first?
 
-Install `artfct-plugin` first (see [the Artfct plugin post](https://artfct.dev/blog/artfct-plugin-v1-4)), then `artfct-pstack`, then run `/setup-artfct` and `/setup-pstack-omp`.
+Install `artfct-plugin` first (see [the Artfct plugin post](https://artfct.dev/blog/artfct-plugin-v1-5)), then `artfct-pstack`, then run `/setup-artfct` and `/setup-pstack-omp`.
 
 ### What does it cost?
 
@@ -146,4 +146,4 @@ Verification should outlive the session that ran it. **Your Agent makes it, Artf
 
 [Start a Team trial, free for 90 days](https://artfct.dev/login?screen_hint=sign-up), and grab `artfct-pstack` on [GitHub](https://github.com/artfct-dev/artfct-pstack).
 
-*Last updated 2026-12-08 (America/Chicago). Facts checked 2026-12-08 (America/Chicago) against [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g), [artfct-dev/artfct-plugin v1.4.2](https://github.com/artfct-dev/artfct-plugin/releases/tag/v1.4.2), [artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack) `main` (`plugin.json` `0.1.6`), and `rubybear-lgtm/artfct` `main`.*
+*Last updated 2026-12-08 (America/Chicago). Facts checked 2026-12-08 (America/Chicago) against [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g), [artfct-dev/artfct-plugin](https://github.com/artfct-dev/artfct-plugin) v1.5.0, [artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack) `v0.1.6`, and `rubybear-lgtm/artfct` `main`.*

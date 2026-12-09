@@ -1,7 +1,7 @@
 ---
-slug: artfct-plugin-v1-4
+slug: artfct-plugin-v1-5
 title: The Artfct plugin: when your AI tools share work
-description: Artfct plugin v1.4.2 connects Claude, ChatGPT, Gemini, Codex, Cursor, and Antigravity to one team library with MCP Apps, the Librarian, and background agents.
+description: Artfct plugin v1.5.0 connects Claude, ChatGPT, Gemini, Codex, Cursor, and Antigravity to one team library with MCP Apps, the Librarian, and background agents.
 date: 2026-12-08
 tag: launches
 published: true
@@ -10,7 +10,7 @@ register: artfct-terse
 target: Artfct plugin
 ---
 
-Your Agent makes it, Artfct keeps it. Today we are announcing Artfct plugin v1.4.2—one free install connecting your AI tools to a team knowledge base for every AI tool.
+Your Agent makes it, Artfct keeps it. Today we are announcing Artfct plugin v1.5.0—one free install connecting your AI tools to a team knowledge base for every AI tool.
 
 ## Why does great AI work still vanish by Friday?
 
@@ -22,7 +22,7 @@ Teams adopting AI quickly run into the same three questions:
 
 Most teams patch over that sprawl by acting as a human clipboard—copying paragraphs from Claude into Codex, or digging through tabs to find a brief an agent wrote Tuesday.
 
-The answer is a shared foundation of finished work that follows your team across every AI front door. With **Artfct plugin v1.4.2** ([artfct-dev/artfct-plugin](https://github.com/artfct-dev/artfct-plugin)), one install connects your tools to `https://artfct.dev/mcp` and brings:
+The answer is a shared foundation of finished work that follows your team across every AI front door. With **Artfct plugin v1.5.0** ([artfct-dev/artfct-plugin](https://github.com/artfct-dev/artfct-plugin)), one install connects your tools to `https://artfct.dev/mcp` and brings:
 
 - **14 built-in skills** for publishing, searching, collaborating, templates, and team formats.
 - **Background agent publishing** across Claude (including the Claude app and Cowork), ChatGPT, and Gemini.
@@ -86,7 +86,7 @@ Once your tool is connected, start with a real question instead of a setup check
 
 ## How do you install the Artfct plugin?
 
-Start at [artfct.dev/connect](https://artfct.dev/connect) for step-by-step setup tailored to your tool, or install straight from `artfct-dev/artfct-plugin` using the commands below (from the [v1.4.2 README](https://github.com/artfct-dev/artfct-plugin/blob/main/README.md)):
+Start at [artfct.dev/connect](https://artfct.dev/connect) for step-by-step setup tailored to your tool, or install straight from `artfct-dev/artfct-plugin` using the commands below (from the [v1.5.0 README](https://github.com/artfct-dev/artfct-plugin/blob/main/README.md)):
 
 | Client | How |
 | --- | --- |
@@ -136,4 +136,4 @@ Your agents are already doing great work across every tool on your team—give t
 
 Install from [artfct-dev/artfct-plugin](https://github.com/artfct-dev/artfct-plugin), [start a Team trial free for 90 days](https://artfct.dev/login?screen_hint=sign-up), or begin at [artfct.dev/connect](https://artfct.dev/connect).
 
-*Last updated 2026-12-08 (America/Chicago). Facts checked 2026-12-08 (America/Chicago) against [artfct-dev/artfct-plugin v1.4.2](https://github.com/artfct-dev/artfct-plugin/releases/tag/v1.4.2), its [README](https://github.com/artfct-dev/artfct-plugin/blob/main/README.md), and Artfct server MCP Apps resources (`ui://artfct/artifact-card`, `ui://artfct/library`).*
+*Last updated 2026-12-08 (America/Chicago). Facts checked 2026-12-08 (America/Chicago) against [artfct-dev/artfct-plugin](https://github.com/artfct-dev/artfct-plugin) v1.5.0, its [README](https://github.com/artfct-dev/artfct-plugin/blob/main/README.md), and Artfct server MCP Apps resources (`ui://artfct/artifact-card`, `ui://artfct/library`).*

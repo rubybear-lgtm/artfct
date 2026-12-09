@@ -228,7 +228,7 @@ export function PluginHandoffFigure() {
                             animationPlayState: isPaused ? 'paused' : 'running',
                         }}
                     >
-                        plugin v1.4.2 release
+                        plugin v1.5.0 release
                         <span className="figure-caret ml-0.5 inline-block h-2.5 w-0.5 bg-primary align-middle" />
                     </div>
                     <div className="rounded border border-border bg-paper p-2 text-[11.5px] leading-snug text-muted-foreground">
@@ -277,7 +277,7 @@ const MCP_ROWS = [
         meta: 'v3 · Mockup · Latest',
         ver: 'v3 · Latest',
         desc: 'Three horizontal OAuth layouts (Summary and access, Three columns, Handshake) with interactive mockups.',
-        brief: 'Reconciled 3 versions and 2 comments. Team chose the Summary and access layout for v1.4.2.',
+        brief: 'Reconciled 3 versions and 2 comments. Team chose the Summary and access layout for v1.5.0.',
         cite: 'Source: Consent screen directions (v3)',
     },
     {
