@@ -29,6 +29,6 @@ test('the landing page renders the redesigned page component', function () {
 test('the crawler fallback carries the new landing headline', function () {
     $this->get(route('home'))
         ->assertOk()
-        ->assertSee('Every agent sees what the others made.', false)
+        ->assertSee('Your team works together. Why don’t your AI tools?', false)
         ->assertDontSee('Artfct remembers them', false);
 });

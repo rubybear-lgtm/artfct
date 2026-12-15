@@ -780,18 +780,17 @@ export default function Landing({
                     <div className="herosplit">
                         <header className="hero pad">
                             <div className="eyebrow">
-                                The team knowledge base for every AI tool
+                                Your agent makes it, Artfct keeps it
                             </div>
                             <h1 className="two">
-                                Every agent sees{' '}
-                                <span>what the others made.</span>
+                                Your team works together.{' '}
+                                <span>Why don’t your AI tools?</span>
                             </h1>
                             <p className="lede">
-                                Artfct indexes every AI artifact your agents
-                                publish: reports, specs, tables and mockups.
-                                Claude, Cursor, Codex and ChatGPT can search
-                                across your team’s work, read the right part and
-                                cite where it came from.
+                                A shared library for what your team’s AI tools
+                                make: specs, reports, tables and mockups on one
+                                versioned link. Teammates open it; connected
+                                tools find and cite it.
                             </p>
                             <div className="cta">
                                 <Button asChild className="btn btn-primary">
@@ -917,15 +916,14 @@ export default function Landing({
 
                     <section className="statement pad rule">
                         <h2 className="two">
-                            Your team uses many AI tools.{' '}
-                            <span>
-                                What each one makes stays locked inside it.
-                            </span>
+                            Same spec. <span>Different versions.</span>
                         </h2>
                         <p className="def">
-                            <b>Artifact:</b> any report, table, document or
-                            mockup your AI makes. Artfct brings them together
-                            and puts them in reach of every tool.
+                            <b>Artifact:</b> any spec, report, table, deck or
+                            mockup your AI makes. Product cuts a feature this
+                            morning while Engineering’s AI still plans to build
+                            it—Artfct keeps every version on one shared link for
+                            your team and its connected tools.
                         </p>
                     </section>
 
@@ -934,14 +932,13 @@ export default function Landing({
                     <section className="control band rule" id="control">
                         <div>
                             <h2 className="two">
-                                Change AI tools.{' '}
-                                <span>Keep everything they made.</span>
+                                Change your AI. <span>Keep your work.</span>
                             </h2>
                             <p className="lede">
-                                Your team’s knowledge base belongs to your
-                                company, not to any one vendor. Use whichever AI
-                                tools you like; where the work is kept and who
-                                can see it is up to you.
+                                Your team’s shared library belongs to your
+                                company, not to any one AI vendor. Share once to
+                                one permanent link—and when the team replaces a
+                                decision, the old one points to the new one.
                             </p>
                         </div>
                         <div className="r">
@@ -953,8 +950,9 @@ export default function Landing({
                                     <div>
                                         <b>Sharing is your choice</b>
                                         <span>
-                                            Nothing goes into the knowledge base
-                                            unless someone shares it.
+                                            You choose what goes into your
+                                            team’s library, and every revision
+                                            keeps its link.
                                         </span>
                                     </div>
                                 </li>
@@ -964,10 +962,11 @@ export default function Landing({
                                         <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11a3 3 0 100-6M21 20c0-2.5-1.5-4.6-3.6-5.5" />
                                     </svg>
                                     <div>
-                                        <b>Admins manage access</b>
+                                        <b>Live decision tracking</b>
                                         <span>
-                                            Team admins decide who is on the
-                                            team.
+                                            An owner, a status, and what
+                                            replaced it—so superseded calls
+                                            point to what’s current.
                                         </span>
                                     </div>
                                 </li>
@@ -976,10 +975,12 @@ export default function Landing({
                                         <path d="M4 12h16M4 6h16M4 18h10" />
                                     </svg>
                                     <div>
-                                        <b>Answers show their sources</b>
+                                        <b>Cited context for connected tools</b>
                                         <span>
-                                            Anyone can open the work an answer
-                                            came from.
+                                            Teammates open the link directly;
+                                            connected AI tools find, read and
+                                            cite the latest version. Nothing to
+                                            paste.
                                         </span>
                                     </div>
                                 </li>
@@ -991,13 +992,14 @@ export default function Landing({
                         <div className="head">
                             <div>
                                 <h2 className="two">
-                                    Made for whoever makes things with AI.{' '}
+                                    Made for the whole team.{' '}
                                     <span>Not just engineers.</span>
                                 </h2>
                             </div>
                             <p className="lede">
-                                Whatever your team’s AI makes, every agent on
-                                the team works from the latest version.
+                                Product, analytics, design, marketing,
+                                operations and engineering—one shared link,
+                                every version, nothing to paste.
                             </p>
                         </div>
                         <div className="usecases">
@@ -1018,12 +1020,11 @@ export default function Landing({
 
                     <section className="close pad rule">
                         <h2 className="two">
-                            Start sharing{' '}
-                            <span>what your team’s AI makes.</span>
+                            Your agent makes it, <span>Artfct keeps it.</span>
                         </h2>
                         <p className="lede">
-                            Sign up, connect your AI tools once, and share
-                            what’s worth keeping.
+                            Connect your team’s AI tools once, share what’s
+                            worth keeping, and stop pasting between tabs.
                         </p>
                         <div className="cta">
                             <Button asChild className="btn btn-primary">
