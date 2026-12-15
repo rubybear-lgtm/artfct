@@ -1,6 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import AnalyticsBootstrap from '@/components/analytics-bootstrap';
 import { useAppTheme } from '@/lib/useAppTheme';
 import { health } from '@/routes/ops';
 import { index as featuresIndex } from '@/routes/ops/features';
@@ -9,6 +10,8 @@ import { index as tenantsIndex } from '@/routes/ops/tenants';
 /**
  * Standalone shell for artfct staff. It never reads `currentTeam`: the
  * operator console sits outside the team URL space.
+ *
+ * Boots analytics here because this layout replaces MetaLayout (RUB-671).
  */
 export default function OpsLayout({ children }: { children: ReactNode }) {
     useAppTheme();
@@ -46,6 +49,7 @@ export default function OpsLayout({ children }: { children: ReactNode }) {
 
     return (
         <div className="min-h-screen bg-background text-foreground">
+            <AnalyticsBootstrap />
             <header className="border-b border-border bg-background">
                 <div className="mx-auto flex h-16 max-w-5xl min-w-0 items-center gap-3 px-4 md:px-5">
                     <Link

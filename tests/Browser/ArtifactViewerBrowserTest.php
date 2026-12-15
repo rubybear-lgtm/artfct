@@ -452,6 +452,72 @@ test('a public artifact renders the thin header with no share or download and a 
         ->assertScript('document.documentElement.scrollWidth <= window.innerWidth');
 });
 
+test('RUB-671 a signed-out public artifact view boots PostHog and sends a capture request', function () {
+    configureViewerBrowserLinks();
+
+    config([
+        'analytics.enabled' => true,
+        'analytics.api_key' => 'phc_test_public_viewer_pageview',
+        'analytics.host' => 'https://us.i.posthog.com',
+        'analytics.environment' => 'testing',
+    ]);
+
+    /** @var FakePublicArtifactSource $public */
+    $public = app(PublicArtifactSource::class);
+    $public->seed(VIEWER_BROWSER_ARTIFACT_ID, 'viewer-public-org', [
+        'title' => 'PostHog public viewer',
+        'description' => 'Proves browser capture on /a/*.',
+        'version' => 1,
+        'version_count' => 1,
+        'edit_access' => 'view',
+    ]);
+
+    $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec';
+
+    $page = visit($url)
+        ->assertNoJavaScriptErrors()
+        ->assertSee('PostHog public viewer')
+        ->assertVisible('@artifact-frame')
+        ->wait(2);
+
+    $state = $page->script(<<<'JS'
+(() => {
+  const page = document.querySelector('script[data-page="app"]');
+  let analytics = null;
+  try {
+    analytics = page ? JSON.parse(page.textContent).props.analytics : null;
+  } catch (e) {
+    analytics = { parseError: String(e) };
+  }
+  const resources = performance.getEntriesByType('resource')
+    .map((entry) => entry.name)
+    .filter((name) => /posthog\.com/i.test(name));
+  const ph = window.posthog;
+  return {
+    analytics,
+    hasWindowPosthog: typeof ph !== 'undefined' && ph !== null,
+    loaded: Boolean(ph && ph.__loaded),
+    persistence: ph?.config?.persistence ?? null,
+    capturePageview: ph?.config?.capture_pageview ?? null,
+    pathname: window.location.pathname,
+    search: window.location.search,
+    posthogRequests: resources,
+  };
+})()
+JS);
+
+    expect($state['analytics']['enabled'])->toBeTrue()
+        ->and($state['analytics']['apiKey'])->toBe('phc_test_public_viewer_pageview')
+        ->and($state['analytics']['environment'])->toBe('testing')
+        ->and($state['hasWindowPosthog'])->toBeTrue()
+        ->and($state['loaded'])->toBeTrue()
+        ->and($state['persistence'])->toBe('memory')
+        ->and($state['capturePageview'])->toBeTrue()
+        ->and($state['pathname'])->toBe('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
+        ->and($state['search'])->toContain('utm_source=linkedin')
+        ->and($state['posthogRequests'])->not->toBeEmpty();
+});
+
 test('a_pinned_version_shows_a_newer_version_banner_after_a_publish', function () {
     configureViewerBrowserLinks();
 

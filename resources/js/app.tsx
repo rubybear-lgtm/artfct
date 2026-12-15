@@ -1,8 +1,7 @@
 import { createInertiaApp, Head, usePage } from '@inertiajs/react';
-import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
-import { initAnalytics } from '@/lib/analytics';
+import AnalyticsBootstrap from '@/components/analytics-bootstrap';
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
 
@@ -11,24 +10,8 @@ interface PageMeta {
     description?: string;
 }
 
-interface AnalyticsShared {
-    enabled: boolean;
-    apiKey: string | null;
-    host: string | null;
-    environment: string | null;
-}
-
-type AnalyticsPageProps = {
+type MetaPageProps = {
     meta?: PageMeta;
-    analytics?: AnalyticsShared;
-    auth?: { user?: { id: number | string } | null };
-    currentTeam?: {
-        id?: number;
-        slug: string;
-        name?: string;
-        plan?: string;
-        isPersonal?: boolean;
-    } | null;
     [key: string]: unknown;
 };
 
@@ -74,16 +57,17 @@ function DefaultMeta({ meta }: { meta?: PageMeta }) {
     );
 }
 
+/**
+ * Default layout for pages that do not set their own. Page-level layouts
+ * replace this entirely (Inertia), so AnalyticsBootstrap also mounts from
+ * AppLayout / AuthLayout / OpsLayout / ViewerLayout.
+ */
 function MetaLayout({ children }: { children: ReactNode }) {
-    const { meta, analytics, auth, currentTeam } =
-        usePage<AnalyticsPageProps>().props;
-
-    useEffect(() => {
-        initAnalytics(analytics, auth?.user, currentTeam ?? null);
-    }, [analytics, auth?.user, currentTeam]);
+    const { meta } = usePage<MetaPageProps>().props;
 
     return (
         <>
+            <AnalyticsBootstrap />
             <DefaultMeta meta={meta} />
             {children}
         </>

@@ -79,7 +79,8 @@ test('D3 browser init defaults keep cookieless memory persistence and replay off
         ->and($source)->toContain('disable_session_recording: true')
         ->and($source)->toContain('person_profiles: \'identified_only\'')
         ->and($source)->toContain('autocapture:')
-        ->and($source)->toContain("dom_event_allowlist: ['click']");
+        ->and($source)->toContain("dom_event_allowlist: ['click']")
+        ->and($source)->toContain('opt_out_useragent_filter: config.environment === \'testing\'');
 });
 
 test('D1 identify and team group update after first init (Inertia team switch)', function () {
@@ -98,4 +99,26 @@ test('D1 identify and team group update after first init (Inertia team switch)',
     expect($initBlockEnd)->not->toBeFalse()
         ->and($identifyPos)->toBeGreaterThan($initBlockEnd)
         ->and($groupPos)->toBeGreaterThan($initBlockEnd);
+});
+
+test('RUB-671 shell layouts that replace MetaLayout still mount AnalyticsBootstrap', function () {
+    $bootstrap = File::get(base_path('resources/js/components/analytics-bootstrap.tsx'));
+    $app = File::get(base_path('resources/js/app.tsx'));
+    $viewer = File::get(base_path('resources/js/layouts/viewer-layout.tsx'));
+    $appLayout = File::get(base_path('resources/js/layouts/app-layout.tsx'));
+    $authLayout = File::get(base_path('resources/js/layouts/auth-layout.tsx'));
+    $opsLayout = File::get(base_path('resources/js/layouts/ops-layout.tsx'));
+    $show = File::get(base_path('resources/js/pages/artifacts/show.tsx'));
+
+    expect($bootstrap)->toContain('initAnalytics(')
+        ->and($bootstrap)->toContain('RUB-671')
+        ->and($app)->toContain('AnalyticsBootstrap')
+        ->and($viewer)->toContain('AnalyticsBootstrap')
+        ->and($appLayout)->toContain('AnalyticsBootstrap')
+        ->and($authLayout)->toContain('AnalyticsBootstrap')
+        ->and($opsLayout)->toContain('AnalyticsBootstrap')
+        // Public /a/* uses ViewerLayout, which must not leave MetaLayout as the
+        // only place that boots PostHog.
+        ->and($show)->toContain('ViewerLayout')
+        ->and($show)->toContain('ArtifactShow.layout');
 });

@@ -28,6 +28,9 @@ let initialized = false;
  * Cookieless/memory persistence for anonymous visitors (no consent banner).
  * Session replay off; autocapture conservative.
  *
+ * Call from every shell layout via `AnalyticsBootstrap` — page `.layout`
+ * replaces the default MetaLayout, so init must not live only there.
+ *
  * Init runs once; identify/group update on later Inertia navigations so team
  * switches keep the PostHog group in sync.
  */
@@ -54,11 +57,18 @@ export function initAnalytics(
             },
             disable_session_recording: true,
             person_profiles: 'identified_only',
+            // Pest / Playwright headless Chrome looks like a bot; keep production
+            // filtering, but allow capture in the testing environment (RUB-671).
+            opt_out_useragent_filter: config.environment === 'testing',
         });
 
         posthog.register({
             environment: config.environment || 'local',
         });
+
+        // Expose for browser verification and the PostHog toolbar; the npm
+        // entry does not always assign window.posthog the way the snippet does.
+        (window as Window & { posthog?: typeof posthog }).posthog = posthog;
 
         initialized = true;
     }
@@ -85,5 +95,6 @@ export function analyticsInitOptionsSnapshot(): Record<string, unknown> {
         disable_session_recording: true,
         person_profiles: 'identified_only',
         autocapture: 'conservative',
+        opt_out_useragent_filter: 'testing-only',
     };
 }
