@@ -182,6 +182,13 @@ test('remote MCP negotiates supported protocol versions and falls back for unsup
         'jsonrpc' => '2.0',
         'id' => 2,
         'method' => 'initialize',
+        'params' => ['protocolVersion' => '2024-11-05'],
+    ])->assertOk()->assertJsonPath('result.protocolVersion', '2025-11-25');
+
+    $this->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 3,
+        'method' => 'initialize',
         'params' => ['protocolVersion' => '2099-01-01'],
     ])->assertOk()->assertJsonPath('result.protocolVersion', '2025-11-25');
 });
