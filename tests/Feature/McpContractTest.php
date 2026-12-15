@@ -251,7 +251,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             ->and($tool['title'])->not->toBeEmpty()->not->toEndWith('Tool')
             ->and($tool['inputSchema']['type'])->toBe('object')
             ->and($tool['inputSchema'])->toHaveKey('properties')
-            ->and($annotations)->toBe($contract['annotations'])
+            ->and($annotations)->toEqual(['title' => $tool['title'], ...$contract['annotations']])
             ->and($metadata)->toMatchArray([
                 'contractVersion' => '1.0.0',
                 'toolVersion' => $contract['toolVersion'] ?? '1.0.0',

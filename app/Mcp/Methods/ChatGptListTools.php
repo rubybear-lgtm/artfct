@@ -3,8 +3,8 @@
 namespace App\Mcp\Methods;
 
 use Laravel\Mcp\Server\ServerContext;
-use Laravel\Mcp\Server\Transport\JsonRpcRequest;
-use Laravel\Mcp\Server\Transport\JsonRpcResponse;
+use Laravel\Mcp\Transport\JsonRpcRequest;
+use Laravel\Mcp\Transport\JsonRpcResponse;
 
 final class ChatGptListTools extends ListToolsWithAnnotationTitles
 {
