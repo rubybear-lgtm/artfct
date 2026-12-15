@@ -6,7 +6,7 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Fixed
 
-- (RUB-671): Public artifact pages (`/a/*`) now boot browser PostHog and send `$pageview` with UTM query params. Page-level layouts (including `ViewerLayout` on `artifacts/show`) replace Inertia's default `MetaLayout`, so analytics init lived only on marketing pages and never ran on the viewer. `AnalyticsBootstrap` now mounts from every shell layout; host-page CSP/sandbox for the artifact iframe is unchanged. Verification: feature tests for layout wiring and first-touch UTMs on `/a/*`, plus a Pest browser check that PostHog loads and issues a capture request. Status: pending merge.
+- [#254](https://github.com/rubybear-lgtm/artfct/pull/254) (RUB-671): Public artifact pages (`/a/*`) now boot browser PostHog and send `$pageview` with UTM query params. Page-level layouts (including `ViewerLayout` on `artifacts/show`) replace Inertia's default `MetaLayout`, so analytics init lived only on marketing pages and never ran on the viewer. `AnalyticsBootstrap` now mounts from every shell layout; host-page CSP/sandbox for the artifact iframe is unchanged. Verification: feature tests for layout wiring and first-touch UTMs on `/a/*`, plus a Pest browser check that PostHog loads and issues a capture request. Status: pending merge.
 
 ### Added
 
