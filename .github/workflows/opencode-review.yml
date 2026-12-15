@@ -87,7 +87,7 @@ jobs:
           cd "$(mktemp -d)"
           paths="$RUNNER_TEMP/review-paths"
           diff="$RUNNER_TEMP/review-diff.txt"
-          default_model='huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017'
+          default_model='huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1214'
           printf '## Artfct Specialist Review\n\nHead \140%s\140\n' "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
 
           if [[ $(wc -l < "$paths") -ge 300 || $(wc -c < "$diff") -gt 200000 ]]; then
