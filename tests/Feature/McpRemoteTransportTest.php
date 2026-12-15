@@ -193,6 +193,20 @@ test('remote MCP negotiates supported protocol versions and falls back for unsup
     ])->assertOk()->assertJsonPath('result.protocolVersion', '2025-11-25');
 });
 
+test('failed initialize responses do not emit an MCP-Session-Id header', function () {
+    $team = Team::factory()->create();
+    $token = remoteMcpToken($team);
+
+    $response = $this->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '1.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => ['protocolVersion' => '2025-11-25'],
+    ])->assertOk()->assertJsonPath('error.code', -32600);
+
+    expect($response->headers->has('MCP-Session-Id'))->toBeFalse();
+});
+
 test('stateless Streamable HTTP advertises POST-only session behavior', function () {
     $team = Team::factory()->create();
     remoteMcpToken($team);

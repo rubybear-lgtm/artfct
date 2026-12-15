@@ -151,12 +151,17 @@ class AuthenticateOrgToken
             return;
         }
 
+        $decoded = json_decode((string) $response->getContent(), true);
+
+        if (! is_array($decoded) || ! array_key_exists('result', $decoded) || array_key_exists('error', $decoded)) {
+            return;
+        }
+
         $existing = $response->headers->get('MCP-Session-Id');
         $sessionId = is_string($existing) && trim($existing) !== '' ? trim($existing) : (string) Str::uuid();
         $response->headers->set('MCP-Session-Id', $sessionId);
 
-        $decoded = json_decode((string) $response->getContent(), true);
-        $protocolVersion = is_array($decoded) && is_string($decoded['result']['protocolVersion'] ?? null)
+        $protocolVersion = is_string($decoded['result']['protocolVersion'] ?? null)
             ? $decoded['result']['protocolVersion']
             : (is_string($request->input('params.protocolVersion')) ? $request->input('params.protocolVersion') : null);
 
