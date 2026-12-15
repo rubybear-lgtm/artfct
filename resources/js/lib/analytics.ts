@@ -22,58 +22,134 @@ type AnalyticsTeam = {
 
 let initialized = false;
 
-const URL_PROPERTY_KEYS = [
-    '$current_url',
-    '$session_entry_url',
-    '$session_entry_current_url',
-    '$initial_current_url',
-    '$referrer',
-    '$session_entry_referrer',
-    '$initial_referrer',
-];
+const URL_PROPERTY_KEYS: Record<string, true> = {
+    $current_url: true,
+    $session_entry_url: true,
+    $session_entry_current_url: true,
+    $initial_current_url: true,
+    $referrer: true,
+    $session_entry_referrer: true,
+    $initial_referrer: true,
+    $external_click_url: true,
+};
 
-function sanitizeUrlProperty(value: unknown): unknown {
-    if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) {
+const URL_NAMED_KEY = /(?:^|[_-])(?:href|url|src)$/i;
+
+function sanitizeUrlString(value: string): string {
+    if (/^https?:\/\//i.test(value)) {
+        try {
+            const url = new URL(value);
+            url.search = '';
+            url.hash = '';
+
+            return url.toString();
+        } catch {
+            return value;
+        }
+    }
+
+    if (
+        value.startsWith('/') ||
+        value.startsWith('./') ||
+        value.startsWith('../')
+    ) {
+        return value.replace(/[?#].*$/, '');
+    }
+
+    return value;
+}
+
+function sanitizeElementsChain(value: string): string {
+    return value.replace(
+        /href="((?:\\.|[^"\\])*)"/g,
+        (_match, href: string) => `href="${sanitizeUrlString(href)}"`,
+    );
+}
+
+function sanitizeStringValue(value: string, key: string | null): string {
+    if (key !== null && key.toLowerCase() === '$elements_chain') {
+        return sanitizeElementsChain(value);
+    }
+
+    if (
+        (key !== null &&
+            (key in URL_PROPERTY_KEYS || URL_NAMED_KEY.test(key))) ||
+        /^https?:\/\//i.test(value)
+    ) {
+        return sanitizeUrlString(value);
+    }
+
+    return value;
+}
+
+function sanitizeJsonString(value: string): string {
+    if (
+        !(
+            (value.startsWith('{') && value.endsWith('}')) ||
+            (value.startsWith('[') && value.endsWith(']'))
+        )
+    ) {
         return value;
     }
 
     try {
-        const url = new URL(value);
-        url.search = '';
-        url.hash = '';
+        const parsed: unknown = JSON.parse(value);
+        const before = JSON.stringify(parsed) ?? value;
+        const after =
+            JSON.stringify(sanitizeAnalyticsValue(parsed, null)) ?? value;
 
-        return url.toString();
+        return after === before ? value : after;
     } catch {
         return value;
     }
 }
 
-function scrubUrlProperties(
-    properties: Record<string, unknown> | undefined,
-): void {
-    if (!properties) {
-        return;
+function sanitizeAnalyticsValue(value: unknown, key: string | null): unknown {
+    if (typeof value === 'string') {
+        const sanitized = sanitizeStringValue(value, key);
+
+        return sanitized === value ? sanitizeJsonString(value) : sanitized;
     }
 
-    for (const key of URL_PROPERTY_KEYS) {
-        if (key in properties) {
-            properties[key] = sanitizeUrlProperty(properties[key]);
+    if (Array.isArray(value)) {
+        return value.map((item) => sanitizeAnalyticsValue(item, key));
+    }
+
+    if (value !== null && typeof value === 'object') {
+        const record = value as Record<string, unknown>;
+
+        for (const childKey of Object.keys(record)) {
+            record[childKey] = sanitizeAnalyticsValue(
+                record[childKey],
+                childKey,
+            );
         }
+
+        return record;
     }
 
-    for (const key of ['$set', '$set_once']) {
-        const nested = properties[key];
-
-        if (nested !== null && typeof nested === 'object') {
-            scrubUrlProperties(nested as Record<string, unknown>);
-        }
-    }
+    return value;
 }
 
 function sanitizeAnalyticsEvent(event: CaptureResult): CaptureResult {
-    scrubUrlProperties(event.properties);
-    scrubUrlProperties(event.$set);
-    scrubUrlProperties(event.$set_once);
+    event.properties = sanitizeAnalyticsValue(
+        event.properties,
+        null,
+    ) as CaptureResult['properties'];
+
+    if (event.$set) {
+        event.$set = sanitizeAnalyticsValue(
+            event.$set,
+            null,
+        ) as CaptureResult['$set'];
+    }
+
+    if (event.$set_once) {
+        event.$set_once = sanitizeAnalyticsValue(
+            event.$set_once,
+            null,
+        ) as CaptureResult['$set_once'];
+    }
 
     return event;
 }
@@ -104,6 +180,7 @@ export function initAnalytics(
             persistence: 'memory',
             capture_pageview: true,
             capture_pageleave: true,
+            advanced_disable_flags: true,
             autocapture: {
                 dom_event_allowlist: ['click'],
                 url_allowlist: [window.location.origin],
@@ -147,6 +224,7 @@ export function analyticsInitOptionsSnapshot(): Record<string, unknown> {
     return {
         persistence: 'memory',
         capture_pageview: true,
+        advanced_disable_flags: true,
         disable_session_recording: true,
         person_profiles: 'identified_only',
         autocapture: 'conservative',

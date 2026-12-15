@@ -474,13 +474,105 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
 
     $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec&login_hint=invitee%40example.com&token=secret-token';
 
-    $page = visit($url)
+    $visit = visit($url)
         ->assertNoJavaScriptErrors()
+        ->assertSee('PostHog public viewer')
+        ->assertVisible('@artifact-frame');
+
+    $visit->page()->context()->addInitScript(<<<'JS'
+(() => {
+  window.__posthogEvents = [];
+  window.__posthogRequests = [];
+
+  const bodyToText = (body) => {
+    if (typeof body === 'string') return body;
+    if (body instanceof URLSearchParams) return body.toString();
+    if (body == null) return null;
+    try {
+      return JSON.stringify(body);
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const record = (url, body) => {
+    window.__posthogRequests.push({
+      url: String(url),
+      body: bodyToText(body),
+    });
+  };
+
+  const originalFetch = window.fetch;
+  window.fetch = function (input, init) {
+    try {
+      const url = typeof input === 'string' ? input : input?.url ?? String(input);
+      record(url, init?.body);
+    } catch (e) {}
+    return originalFetch.apply(this, arguments);
+  };
+
+  const originalOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__posthogUrl = url;
+    return originalOpen.apply(this, arguments);
+  };
+
+  const originalSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (body) {
+    record(this.__posthogUrl, body);
+    return originalSend.apply(this, arguments);
+  };
+
+  if (navigator.sendBeacon) {
+    const originalBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function (url, data) {
+      record(url, data);
+      return originalBeacon(url, data);
+    };
+  }
+
+  let posthogInstance;
+  Object.defineProperty(window, 'posthog', {
+    configurable: true,
+    get() {
+      return posthogInstance;
+    },
+    set(value) {
+      posthogInstance = value;
+      value?.on?.('eventCaptured', (event) => {
+        window.__posthogEvents.push(event);
+      });
+    },
+  });
+})()
+JS);
+
+    $visit->page()->reload();
+    $visit->assertNoJavaScriptErrors()
         ->assertSee('PostHog public viewer')
         ->assertVisible('@artifact-frame')
         ->wait(2);
 
-    $state = $page->script(<<<'JS'
+    $visit->script(<<<'JS'
+(() => {
+  const link = document.createElement('a');
+  link.setAttribute(
+    'href',
+    'https://example.com/callback?login_hint=invitee%40example.com&token=secret-token',
+  );
+  link.textContent = 'PostHog probe link';
+  link.addEventListener('click', (event) => event.preventDefault());
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  return true;
+})()
+JS);
+
+    $visit->wait(1);
+
+    $state = $visit->script(<<<'JS'
 (() => {
   const page = document.querySelector('script[data-page="app"]');
   let analytics = null;
@@ -489,17 +581,7 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
   } catch (e) {
     analytics = { parseError: String(e) };
   }
-  const resources = performance.getEntriesByType('resource')
-    .map((entry) => entry.name)
-    .filter((name) => /posthog\.com/i.test(name));
   const ph = window.posthog;
-  let probe = null;
-  if (ph) {
-    const captured = [];
-    ph.on('eventCaptured', (event) => captured.push(event));
-    ph.capture('rub671_probe');
-    probe = captured.find((event) => event.event === 'rub671_probe') ?? null;
-  }
   return {
     analytics,
     hasWindowPosthog: typeof ph !== 'undefined' && ph !== null,
@@ -508,14 +590,23 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
     capturePageview: ph?.config?.capture_pageview ?? null,
     pathname: window.location.pathname,
     search: window.location.search,
-    posthogRequests: resources,
-    probe,
+    events: window.__posthogEvents,
+    requests: window.__posthogRequests,
   };
 })()
 JS);
 
-    $probe = $state['probe'];
-    $currentUrl = $probe['properties']['$current_url'] ?? null;
+    $events = collect($state['events']);
+    $pageview = $events->firstWhere('event', '$pageview');
+    $autocapture = $events->firstWhere('event', '$autocapture');
+    $posthogRequestUrls = collect($state['requests'])
+        ->pluck('url')
+        ->filter(fn (string $url): bool => str_contains($url, 'posthog.com'))
+        ->values()
+        ->all();
+    $externalClick = $autocapture['properties']['$external_click_url'] ?? null;
+    $elementsHref = $autocapture['properties']['$elements'][0]['attr__href'] ?? null;
+    $elementsChain = $autocapture['properties']['$elements_chain'] ?? null;
 
     expect($state['analytics']['enabled'])->toBeTrue()
         ->and($state['analytics']['apiKey'])->toBe('phc_test_public_viewer_pageview')
@@ -526,16 +617,23 @@ JS);
         ->and($state['capturePageview'])->toBeTrue()
         ->and($state['pathname'])->toBe('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
         ->and($state['search'])->toContain('utm_source=linkedin')
-        ->and($state['posthogRequests'])->not->toBeEmpty()
-        ->and($probe)->not->toBeNull()
-        ->and($currentUrl)->toEndWith('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
-        ->and($currentUrl)->not->toContain('?')
-        ->and($probe['properties']['utm_source'])->toBe('linkedin')
-        ->and($probe['properties']['utm_medium'])->toBe('social')
-        ->and($probe['properties']['utm_campaign'])->toBe('launch-video')
-        ->and($probe['properties']['utm_content'])->toBe('20261216-li-launch-spec')
-        ->and(json_encode($probe))->not->toContain('secret-token')
-        ->and(json_encode($probe))->not->toContain('invitee@example.com');
+        ->and($state['events'])->not->toBeEmpty()
+        ->and($pageview)->not->toBeNull()
+        ->and($pageview['properties']['$current_url'])->toEndWith('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
+        ->and($pageview['properties']['$current_url'])->not->toContain('?')
+        ->and($pageview['properties']['utm_source'])->toBe('linkedin')
+        ->and($pageview['properties']['utm_medium'])->toBe('social')
+        ->and($pageview['properties']['utm_campaign'])->toBe('launch-video')
+        ->and($pageview['properties']['utm_content'])->toBe('20261216-li-launch-spec')
+        ->and($autocapture)->not->toBeNull()
+        ->and($externalClick)->toBe('https://example.com/callback')
+        ->and($elementsHref)->toBe('https://example.com/callback')
+        ->and($elementsChain)->not->toContain('?')
+        ->and(json_encode($state['events']))->not->toContain('secret-token')
+        ->and(json_encode($state['events']))->not->toContain('invitee@example.com')
+        ->and($posthogRequestUrls)->not->toBeEmpty()
+        ->and(implode("\n", $posthogRequestUrls))->not->toContain('/flags')
+        ->and(implode("\n", $posthogRequestUrls))->not->toContain('/array/');
 });
 
 test('a_pinned_version_shows_a_newer_version_banner_after_a_publish', function () {
