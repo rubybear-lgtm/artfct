@@ -770,6 +770,8 @@ test('approves a PKCE request and redeems its code once', function () {
     expect(OAuthRefreshToken::query()->where('team_id', $team->id)->count())->toBe(2)
         ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->whereNotNull('revoked_at')->count())->toBe(1);
 
+    $this->travel(11)->seconds();
+
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
         'refresh_token' => $refreshToken,
