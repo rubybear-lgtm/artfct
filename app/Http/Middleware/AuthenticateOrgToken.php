@@ -129,7 +129,51 @@ class AuthenticateOrgToken
             }
         }
 
-        return $next($request);
+        $response = $next($request);
+
+        if ($request->is('mcp', 'mcp/chatgpt')
+            && $request->input('method') === 'initialize'
+            && $response->isSuccessful()) {
+            $this->registerMcpSession($request, $response, $claims);
+        }
+
+        return $response;
+    }
+
+    /**
+     * @param  array{jti: string, org_id: string}  $claims
+     */
+    private function registerMcpSession(Request $request, Response $response, array $claims): void
+    {
+        $connection = $request->attributes->get('mcp_connection');
+
+        if (! $connection instanceof McpConnection) {
+            return;
+        }
+
+        $decoded = json_decode((string) $response->getContent(), true);
+
+        if (! is_array($decoded) || ! array_key_exists('result', $decoded) || array_key_exists('error', $decoded)) {
+            return;
+        }
+
+        $existing = $response->headers->get('MCP-Session-Id');
+        $sessionId = is_string($existing) && trim($existing) !== '' ? trim($existing) : (string) Str::uuid();
+        $response->headers->set('MCP-Session-Id', $sessionId);
+
+        $protocolVersion = is_string($decoded['result']['protocolVersion'] ?? null)
+            ? $decoded['result']['protocolVersion']
+            : (is_string($request->input('params.protocolVersion')) ? $request->input('params.protocolVersion') : null);
+
+        Cache::put(
+            'mcp-session:'.$sessionId,
+            [
+                'connection_public_id' => $connection->public_id,
+                'org_id' => $claims['org_id'],
+                'protocol_version' => $protocolVersion,
+            ],
+            now()->addMinutes((int) config('auth.mcp_session_ttl_minutes', 20160)),
+        );
     }
 
     private function botPlanRequiredResponse(Request $request, PlanGateException $exception): Response

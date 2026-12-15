@@ -571,9 +571,13 @@ pull-request logs or repository files.
 ## Client compatibility
 
 The hosted endpoint negotiates protocol versions `2025-11-25` (default),
-`2025-06-18`, `2025-03-26`, and `2024-11-05`; `initialize` rejects any other
-value with JSON-RPC error `-32602` (`Unsupported protocol version`, with the
-supported list in `error.data.supported`). It only implements the stateless
+`2025-06-18`, and `2025-03-26` (dropping pre-Streamable-HTTP `2024-11-05` with
+`laravel/mcp` 1.4). Per the MCP specification, `initialize` responds with
+`2025-11-25` for any other requested version (including `2024-11-05`) rather
+than returning a `-32602` error; subsequent requests carrying an unsupported
+`MCP-Protocol-Version` header are rejected with HTTP 400 (`Unsupported protocol
+version`, with the supported list in `error.data.supported`). It only implements
+the stateless
 Streamable HTTP shape described above: `POST /mcp` for JSON-RPC, and `405` on
 `GET`/`DELETE` because there is no server-side event stream to resume. The
 server keeps a short-lived correlation record for each issued

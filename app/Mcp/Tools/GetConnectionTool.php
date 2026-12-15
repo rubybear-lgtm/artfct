@@ -97,7 +97,9 @@ final class GetConnectionTool extends Tool
                 'bot' => true,
             ] : null,
             'client' => $httpRequest->header('MCP-Client-Name') ?? $agentName,
-            'session_id' => $request->sessionId(),
+            'session_id' => is_string($httpRequest->header('MCP-Session-Id')) && trim($httpRequest->header('MCP-Session-Id')) !== ''
+                ? trim($httpRequest->header('MCP-Session-Id'))
+                : null,
             'search' => $this->searchReadiness($team->id),
             // The person's own choices, else their team's default, else the
             // built-in default, with where each came from (spec RUB-545).

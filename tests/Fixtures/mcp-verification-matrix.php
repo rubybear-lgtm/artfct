@@ -49,7 +49,7 @@ return [
     ],
     'protocol.version_negotiation' => [
         'surface' => 'protocol',
-        'evidence' => ['kind' => 'php', 'file' => 'tests/Feature/McpRemoteTransportTest.php', 'name' => 'remote MCP negotiates supported protocol versions and rejects unsupported ones'],
+        'evidence' => ['kind' => 'php', 'file' => 'tests/Feature/McpRemoteTransportTest.php', 'name' => 'remote MCP negotiates supported protocol versions and falls back for unsupported ones'],
     ],
     'protocol.tool_discovery' => [
         'surface' => 'protocol',

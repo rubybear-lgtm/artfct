@@ -1044,6 +1044,37 @@ test('browser-based MCP clients can reach discovery, registration, token and MCP
     expect($this->withHeaders(['Origin' => $origin])->get('/login')->headers->has('Access-Control-Allow-Origin'))->toBeFalse();
 });
 
+test('non-localhost web connectors are permitted by MCP origin validation on /mcp and /mcp/chatgpt', function () {
+    $team = Team::factory()->create();
+    $token = remoteMcpToken($team);
+
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$token,
+        'Origin' => 'https://claude.ai',
+    ])
+        ->postJson('/mcp', [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-11-25'],
+        ])
+        ->assertOk()
+        ->assertHeader('Access-Control-Allow-Origin', '*')
+        ->assertJsonPath('result.protocolVersion', '2025-11-25');
+
+    $this->flushHeaders()
+        ->withHeaders(['Origin' => 'https://chatgpt.com'])
+        ->postJson('/mcp/chatgpt', [
+            'jsonrpc' => '2.0',
+            'id' => 2,
+            'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-11-25'],
+        ])
+        ->assertOk()
+        ->assertHeader('Access-Control-Allow-Origin', '*')
+        ->assertJsonPath('result.protocolVersion', '2025-11-25');
+});
+
 test('the path-inserted authorization-server document is served for the MCP resource only', function () {
     $this->getJson('/.well-known/oauth-authorization-server/mcp')->assertOk()->assertJsonPath('code_challenge_methods_supported.0', 'S256');
     $this->getJson('/.well-known/oauth-authorization-server/other')->assertNotFound();

@@ -121,8 +121,8 @@
 
             @switch($page['component'] ?? '')
                 @case('landing')
-                    <h1>Every agent sees what the others made.</h1>
-                    <p>Artfct indexes every AI artifact your agents publish: reports, specs, tables and mockups. Claude, Cursor, Codex and ChatGPT can search across your team's work, read the right part and cite where it came from.</p>
+                    <h1>Your team works together. Why don’t your AI tools?</h1>
+                    <p>A shared library for what your team's AI tools make: specs, reports, tables and mockups on one versioned link. Teammates open it; connected tools find and cite it.</p>
                     <p>{{ $pageDescription }}</p>
                     @break
 

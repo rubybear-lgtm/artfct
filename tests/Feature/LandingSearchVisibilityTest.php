@@ -54,7 +54,7 @@ test('without server rendering the crawler fallback carries the one headline', f
 
     expect($html)->toContain('id="ssr-fallback"')
         ->and(substr_count($html, '<h1'))->toBe(1)
-        ->and($html)->toContain('<h1>Every agent sees what the others made.</h1>')
+        ->and($html)->toContain('<h1>Your team works together. Why don’t your AI tools?</h1>')
         ->and($html)->not->toContain('export everything any time');
 });
 

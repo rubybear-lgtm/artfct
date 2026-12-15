@@ -31,7 +31,6 @@ final class SearchArtifactMentionsTool extends OpenAiUiTool
         $query = trim($validated['query'] ?? '');
         $result = $library->handle(new Request(
             arguments: ['title_contains' => $query === '' ? null : $query, 'sort' => 'updated', 'limit' => 8],
-            sessionId: $request->sessionId(),
             meta: $request->meta(),
         ));
         $artifacts = $result->getStructuredContent()['artifacts'] ?? null;

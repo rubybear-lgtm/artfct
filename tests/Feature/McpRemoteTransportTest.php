@@ -167,25 +167,44 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         );
 });
 
-test('remote MCP negotiates supported protocol versions and rejects unsupported ones', function () {
+test('remote MCP negotiates supported protocol versions and falls back for unsupported ones', function () {
+    $team = Team::factory()->create();
+    $token = remoteMcpToken($team);
+
+    $this->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => ['protocolVersion' => '2025-03-26'],
+    ])->assertOk()->assertJsonPath('result.protocolVersion', '2025-03-26');
+
+    $this->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'initialize',
+        'params' => ['protocolVersion' => '2024-11-05'],
+    ])->assertOk()->assertJsonPath('result.protocolVersion', '2025-11-25');
+
+    $this->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 3,
+        'method' => 'initialize',
+        'params' => ['protocolVersion' => '2099-01-01'],
+    ])->assertOk()->assertJsonPath('result.protocolVersion', '2025-11-25');
+});
+
+test('failed initialize responses do not emit an MCP-Session-Id header', function () {
     $team = Team::factory()->create();
     $token = remoteMcpToken($team);
 
     $response = $this->withToken($token)->postJson('/mcp', [
-        'jsonrpc' => '2.0',
+        'jsonrpc' => '1.0',
         'id' => 1,
         'method' => 'initialize',
-        'params' => ['protocolVersion' => '2024-11-05'],
-    ])->assertOk()->assertJsonPath('result.protocolVersion', '2024-11-05');
+        'params' => ['protocolVersion' => '2025-11-25'],
+    ])->assertOk()->assertJsonPath('error.code', -32600);
 
-    $response = $this->withToken($token)->postJson('/mcp', [
-        'jsonrpc' => '2.0',
-        'id' => 2,
-        'method' => 'initialize',
-        'params' => ['protocolVersion' => '2099-01-01'],
-    ])->assertOk()
-        ->assertJsonPath('error.code', -32602)
-        ->assertJsonPath('error.message', 'Unsupported protocol version');
+    expect($response->headers->has('MCP-Session-Id'))->toBeFalse();
 });
 
 test('stateless Streamable HTTP advertises POST-only session behavior', function () {
