@@ -472,7 +472,7 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
         'edit_access' => 'view',
     ]);
 
-    $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec';
+    $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec&login_hint=invitee%40example.com&token=secret-token';
 
     $page = visit($url)
         ->assertNoJavaScriptErrors()
@@ -493,6 +493,13 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
     .map((entry) => entry.name)
     .filter((name) => /posthog\.com/i.test(name));
   const ph = window.posthog;
+  let probe = null;
+  if (ph) {
+    const captured = [];
+    ph.on('eventCaptured', (event) => captured.push(event));
+    ph.capture('rub671_probe');
+    probe = captured.find((event) => event.event === 'rub671_probe') ?? null;
+  }
   return {
     analytics,
     hasWindowPosthog: typeof ph !== 'undefined' && ph !== null,
@@ -502,9 +509,13 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
     pathname: window.location.pathname,
     search: window.location.search,
     posthogRequests: resources,
+    probe,
   };
 })()
 JS);
+
+    $probe = $state['probe'];
+    $currentUrl = $probe['properties']['$current_url'] ?? null;
 
     expect($state['analytics']['enabled'])->toBeTrue()
         ->and($state['analytics']['apiKey'])->toBe('phc_test_public_viewer_pageview')
@@ -515,7 +526,16 @@ JS);
         ->and($state['capturePageview'])->toBeTrue()
         ->and($state['pathname'])->toBe('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
         ->and($state['search'])->toContain('utm_source=linkedin')
-        ->and($state['posthogRequests'])->not->toBeEmpty();
+        ->and($state['posthogRequests'])->not->toBeEmpty()
+        ->and($probe)->not->toBeNull()
+        ->and($currentUrl)->toEndWith('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
+        ->and($currentUrl)->not->toContain('?')
+        ->and($probe['properties']['utm_source'])->toBe('linkedin')
+        ->and($probe['properties']['utm_medium'])->toBe('social')
+        ->and($probe['properties']['utm_campaign'])->toBe('launch-video')
+        ->and($probe['properties']['utm_content'])->toBe('20261216-li-launch-spec')
+        ->and(json_encode($probe))->not->toContain('secret-token')
+        ->and(json_encode($probe))->not->toContain('invitee@example.com');
 });
 
 test('a_pinned_version_shows_a_newer_version_banner_after_a_publish', function () {

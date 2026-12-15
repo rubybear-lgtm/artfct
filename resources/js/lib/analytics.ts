@@ -1,4 +1,5 @@
 import posthog from 'posthog-js';
+import type { CaptureResult } from 'posthog-js';
 
 type AnalyticsConfig = {
     enabled: boolean;
@@ -21,15 +22,68 @@ type AnalyticsTeam = {
 
 let initialized = false;
 
+const URL_PROPERTY_KEYS = [
+    '$current_url',
+    '$session_entry_url',
+    '$session_entry_current_url',
+    '$initial_current_url',
+    '$referrer',
+    '$session_entry_referrer',
+    '$initial_referrer',
+];
+
+function sanitizeUrlProperty(value: unknown): unknown {
+    if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) {
+        return value;
+    }
+
+    try {
+        const url = new URL(value);
+        url.search = '';
+        url.hash = '';
+
+        return url.toString();
+    } catch {
+        return value;
+    }
+}
+
+function scrubUrlProperties(
+    properties: Record<string, unknown> | undefined,
+): void {
+    if (!properties) {
+        return;
+    }
+
+    for (const key of URL_PROPERTY_KEYS) {
+        if (key in properties) {
+            properties[key] = sanitizeUrlProperty(properties[key]);
+        }
+    }
+
+    for (const key of ['$set', '$set_once']) {
+        const nested = properties[key];
+
+        if (nested !== null && typeof nested === 'object') {
+            scrubUrlProperties(nested as Record<string, unknown>);
+        }
+    }
+}
+
+function sanitizeAnalyticsEvent(event: CaptureResult): CaptureResult {
+    scrubUrlProperties(event.properties);
+    scrubUrlProperties(event.$set);
+    scrubUrlProperties(event.$set_once);
+
+    return event;
+}
+
 /**
  * Browser PostHog for the Laravel app and marketing pages only.
  * Never load this on Worker `/p/*` artifact hosts.
  *
  * Cookieless/memory persistence for anonymous visitors (no consent banner).
  * Session replay off; autocapture conservative.
- *
- * Call from every shell layout via `AnalyticsBootstrap` — page `.layout`
- * replaces the default MetaLayout, so init must not live only there.
  *
  * Init runs once; identify/group update on later Inertia navigations so team
  * switches keep the PostHog group in sync.
@@ -57,6 +111,7 @@ export function initAnalytics(
             },
             disable_session_recording: true,
             person_profiles: 'identified_only',
+            before_send: sanitizeAnalyticsEvent,
             // Pest / Playwright headless Chrome looks like a bot; keep production
             // filtering, but allow capture in the testing environment (RUB-671).
             opt_out_useragent_filter: config.environment === 'testing',

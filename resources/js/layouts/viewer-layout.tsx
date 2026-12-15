@@ -10,8 +10,6 @@ import { useAppTheme } from '@/lib/useAppTheme';
 /**
  * A full-viewport shell for viewing one artifact: no app nav, no footer, no
  * width cap. The page supplies its own thin header; the artifact fills the rest.
- *
- * Boots analytics here because this layout replaces MetaLayout (RUB-671).
  */
 export default function ViewerLayout({ children }: { children: ReactNode }) {
     const { flash } = usePage();

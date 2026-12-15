@@ -57,11 +57,6 @@ function DefaultMeta({ meta }: { meta?: PageMeta }) {
     );
 }
 
-/**
- * Default layout for pages that do not set their own. Page-level layouts
- * replace this entirely (Inertia), so AnalyticsBootstrap also mounts from
- * AppLayout / AuthLayout / OpsLayout / ViewerLayout.
- */
 function MetaLayout({ children }: { children: ReactNode }) {
     const { meta } = usePage<MetaPageProps>().props;
 
