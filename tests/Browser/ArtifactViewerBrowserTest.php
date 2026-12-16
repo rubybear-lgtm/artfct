@@ -472,7 +472,7 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
         'edit_access' => 'view',
     ]);
 
-    $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec&login_hint=invitee%40example.com&token=secret-token';
+    $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec&gclid=gclid-secret&mc_cid=mc-secret&login_hint=invitee%40example.com&token=secret-token';
 
     $visit = visit($url)
         ->assertNoJavaScriptErrors()
@@ -481,6 +481,13 @@ test('RUB-671 a signed-out public artifact view boots PostHog and sends a captur
 
     $visit->page()->context()->addInitScript(<<<'JS'
 (() => {
+  try {
+    Object.defineProperty(document, 'referrer', {
+      configurable: true,
+      get: () => 'https://www.google.com/search?q=search-secret',
+    });
+  } catch (e) {}
+
   window.__posthogEvents = [];
   window.__posthogRequests = [];
 
@@ -584,6 +591,20 @@ JS);
   button.click();
   button.remove();
 
+  const attrLink = document.createElement('a');
+  attrLink.id = 'attr-link';
+  attrLink.setAttribute('href', '/ok?token=attr-href-secret');
+  attrLink.setAttribute('src', '/asset?token=attr-src-secret');
+  attrLink.setAttribute('data-url', '/api?token=attr-data-secret');
+  attrLink.setAttribute('data-email', 'invitee@example.com');
+  attrLink.setAttribute('title', 'invitee@example.com');
+  attrLink.setAttribute('aria-label', 'secret-token');
+  attrLink.textContent = 'Attribute probe link';
+  attrLink.addEventListener('click', (event) => event.preventDefault());
+  document.body.appendChild(attrLink);
+  attrLink.click();
+  attrLink.remove();
+
   return true;
 })()
 JS);
@@ -625,15 +646,22 @@ JS);
     $queryEvent = $autocaptureById->get('query-link');
     $hashEvent = $autocaptureById->get('hash-link');
     $secretButtonEvent = $autocaptureById->get('secret-button');
-    $posthogRequestUrls = collect($state['requests'])
-        ->pluck('url')
-        ->filter(fn (string $url): bool => str_contains($url, 'posthog.com'))
-        ->values()
-        ->all();
+    $attrEvent = $autocaptureById->get('attr-link');
+    $posthogRequests = collect($state['requests'])
+        ->filter(fn (array $request): bool => str_contains((string) $request['url'], 'posthog.com'))
+        ->values();
+    $posthogRequestUrls = $posthogRequests->pluck('url')->all();
+    $posthogRequestBodies = $posthogRequests
+        ->pluck('body')
+        ->filter(fn ($body): bool => is_string($body))
+        ->implode("\n");
     $externalClick = $externalEvent['properties']['$external_click_url'] ?? null;
     $externalHref = $externalEvent['properties']['$elements'][0]['attr__href'] ?? null;
     $queryHref = $queryEvent['properties']['$elements'][0]['attr__href'] ?? null;
     $hashHref = $hashEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $attrHref = $attrEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $attrSrc = $attrEvent['properties']['$elements'][0]['attr__src'] ?? null;
+    $attrChain = $attrEvent['properties']['$elements_chain'] ?? null;
     $elementsChain = $externalEvent['properties']['$elements_chain'] ?? null;
 
     expect($state['analytics']['enabled'])->toBeTrue()
@@ -658,17 +686,37 @@ JS);
         ->and($queryEvent)->not->toBeNull()
         ->and($hashEvent)->not->toBeNull()
         ->and($secretButtonEvent)->not->toBeNull()
+        ->and($attrEvent)->not->toBeNull()
         ->and($externalClick)->toBe('https://example.com/callback')
         ->and($externalHref)->toBe('https://example.com/callback')
         ->and($queryHref)->toBe('')
         ->and($hashHref)->toBe('')
+        ->and($attrHref)->toBe('/ok')
+        ->and($attrSrc)->toBe('/asset')
+        ->and($attrChain)->not->toContain('?')
         ->and($elementsChain)->not->toContain('?')
+        ->and($pageview['properties']['$referrer'])->toBe('https://www.google.com/search')
+        ->and(array_key_exists('ph_keyword', $pageview['properties']))->toBeFalse()
         ->and(json_encode($state['events']))->not->toContain('secret-token')
         ->and(json_encode($state['events']))->not->toContain('invitee@example.com')
         ->and(json_encode($state['events']))->not->toContain('query-secret')
         ->and(json_encode($state['events']))->not->toContain('hash-secret')
+        ->and(json_encode($state['events']))->not->toContain('gclid-secret')
+        ->and(json_encode($state['events']))->not->toContain('mc-secret')
+        ->and(json_encode($state['events']))->not->toContain('search-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr-href-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr-src-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr-data-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr__title')
+        ->and(json_encode($state['events']))->not->toContain('attr__aria-label')
+        ->and(json_encode($state['events']))->not->toContain('attr__data-email')
         ->and(json_encode($state['events']))->not->toContain('$el_text')
         ->and($posthogRequestUrls)->not->toBeEmpty()
+        ->and($posthogRequestBodies)->toContain('$pageview')
+        ->and($posthogRequestBodies)->not->toContain('secret-token')
+        ->and($posthogRequestBodies)->not->toContain('invitee@example.com')
+        ->and($posthogRequestBodies)->not->toContain('gclid-secret')
+        ->and($posthogRequestBodies)->not->toContain('search-secret')
         ->and(implode("\n", $posthogRequestUrls))->not->toContain('/flags')
         ->and(implode("\n", $posthogRequestUrls))->not->toContain('/array/');
 });

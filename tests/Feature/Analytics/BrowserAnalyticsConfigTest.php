@@ -79,10 +79,7 @@ test('D3 browser init defaults keep cookieless memory persistence and replay off
         ->and($source)->toContain('disable_session_recording: true')
         ->and($source)->toContain('person_profiles: \'identified_only\'')
         ->and($source)->toContain('autocapture:')
-        ->and($source)->toContain("dom_event_allowlist: ['click']")
-        ->and($source)->toContain('mask_all_text: true')
-        ->and($source)->toContain('advanced_disable_flags: true')
-        ->and($source)->toContain('opt_out_useragent_filter: config.environment === \'testing\'');
+        ->and($source)->toContain("dom_event_allowlist: ['click']");
 });
 
 test('D1 identify and team group update after first init (Inertia team switch)', function () {

@@ -33,7 +33,57 @@ const URL_PROPERTY_KEYS: Record<string, true> = {
     $external_click_url: true,
 };
 
+const NON_UTM_CAMPAIGN_KEYS: Record<string, true> = {
+    _kx: true,
+    bfcid: true,
+    dclid: true,
+    epik: true,
+    fbclid: true,
+    gad_source: true,
+    gbraid: true,
+    gclid: true,
+    gclsrc: true,
+    igshid: true,
+    irclid: true,
+    li_fat_id: true,
+    mc_cid: true,
+    msclkid: true,
+    oppref: true,
+    qclid: true,
+    rdt_cid: true,
+    sccid: true,
+    ttclid: true,
+    twclid: true,
+    wbraid: true,
+};
+
+const ELEMENT_ATTRIBUTE_IGNORELIST = [
+    'alt',
+    'aria-description',
+    'aria-label',
+    'aria-roledescription',
+    'aria-valuetext',
+    'placeholder',
+    'srcset',
+    'style',
+    'title',
+    'value',
+];
+
 const URL_NAMED_KEY = /(?:^|[_-])(?:href|url|src)$/i;
+
+function isMaskedElementAttributeKey(key: string): boolean {
+    if (!key.startsWith('attr__')) {
+        return false;
+    }
+
+    const attributeName = key.slice('attr__'.length).toLowerCase();
+
+    return (
+        attributeName.startsWith('data-') ||
+        ELEMENT_ATTRIBUTE_IGNORELIST.includes(attributeName)
+    );
+}
 
 function sanitizeUrlString(value: string): string {
     if (/^https?:\/\//i.test(value)) {
@@ -53,8 +103,14 @@ function sanitizeUrlString(value: string): string {
 
 function sanitizeElementsChain(value: string): string {
     return value.replace(
-        /href="((?:\\.|[^"\\])*)"/g,
-        (_match, href: string) => `href="${sanitizeUrlString(href)}"`,
+        /([A-Za-z0-9_$-]+)="((?:\\.|[^"\\])*)"/g,
+        (_match, key: string, attrValue: string) => {
+            if (key === 'text' || isMaskedElementAttributeKey(key)) {
+                return '';
+            }
+
+            return `${key}="${sanitizeUrlString(attrValue)}"`;
+        },
     );
 }
 
@@ -123,16 +179,52 @@ function sanitizeAnalyticsValue(value: unknown, key: string | null): unknown {
     return value;
 }
 
-function stripElementText(properties: Record<string, unknown>): void {
-    delete properties.$el_text;
+function sanitizeCapturedElements(properties: Record<string, unknown>): void {
+    if (Array.isArray(properties.$elements)) {
+        for (const element of properties.$elements) {
+            if (element === null || typeof element !== 'object') {
+                continue;
+            }
 
-    if (!Array.isArray(properties.$elements)) {
-        return;
+            const record = element as Record<string, unknown>;
+            delete record.$el_text;
+
+            for (const key of Object.keys(record)) {
+                if (!key.startsWith('attr__')) {
+                    continue;
+                }
+
+                if (isMaskedElementAttributeKey(key)) {
+                    delete record[key];
+                    continue;
+                }
+
+                if (typeof record[key] === 'string') {
+                    record[key] = sanitizeUrlString(record[key]);
+                }
+            }
+        }
     }
 
-    for (const element of properties.$elements) {
-        if (element !== null && typeof element === 'object') {
-            delete (element as Record<string, unknown>).$el_text;
+    if (typeof properties.$elements_chain === 'string') {
+        properties.$elements_chain = sanitizeElementsChain(
+            properties.$elements_chain,
+        );
+    }
+}
+
+function stripCampaignProperties(properties: Record<string, unknown>): void {
+    for (const key of Object.keys(properties)) {
+        const normalizedKey = key
+            .replace(/^\$initial_/, '')
+            .replace(/^\$session_entry_/, '')
+            .toLowerCase();
+
+        if (
+            normalizedKey === 'ph_keyword' ||
+            NON_UTM_CAMPAIGN_KEYS[normalizedKey] === true
+        ) {
+            delete properties[key];
         }
     }
 }
@@ -144,7 +236,9 @@ function sanitizeAnalyticsEvent(event: CaptureResult): CaptureResult {
     ) as CaptureResult['properties'];
 
     if (event.properties) {
-        stripElementText(event.properties as Record<string, unknown>);
+        const properties = event.properties as Record<string, unknown>;
+        stripCampaignProperties(properties);
+        sanitizeCapturedElements(properties);
     }
 
     if (event.$set) {
@@ -152,6 +246,7 @@ function sanitizeAnalyticsEvent(event: CaptureResult): CaptureResult {
             event.$set,
             null,
         ) as CaptureResult['$set'];
+        stripCampaignProperties(event.$set as Record<string, unknown>);
     }
 
     if (event.$set_once) {
@@ -159,6 +254,7 @@ function sanitizeAnalyticsEvent(event: CaptureResult): CaptureResult {
             event.$set_once,
             null,
         ) as CaptureResult['$set_once'];
+        stripCampaignProperties(event.$set_once as Record<string, unknown>);
     }
 
     return event;
@@ -192,10 +288,12 @@ export function initAnalytics(
             capture_pageleave: true,
             advanced_disable_flags: true,
             mask_all_text: true,
+            disable_compression: config.environment === 'testing',
             autocapture: {
                 dom_event_allowlist: ['click'],
                 url_allowlist: [window.location.origin],
                 element_allowlist: ['button', 'a'],
+                element_attribute_ignorelist: ELEMENT_ATTRIBUTE_IGNORELIST,
             },
             disable_session_recording: true,
             person_profiles: 'identified_only',
