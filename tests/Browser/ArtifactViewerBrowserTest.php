@@ -555,16 +555,34 @@ JS);
 
     $visit->script(<<<'JS'
 (() => {
-  const link = document.createElement('a');
-  link.setAttribute(
-    'href',
-    'https://example.com/callback?login_hint=invitee%40example.com&token=secret-token',
-  );
-  link.textContent = 'PostHog probe link';
-  link.addEventListener('click', (event) => event.preventDefault());
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  const links = [
+    {
+      id: 'external-link',
+      href: 'https://example.com/callback?login_hint=invitee%40example.com&token=secret-token',
+      text: 'PostHog probe link',
+    },
+    { id: 'query-link', href: '?token=query-secret', text: 'Query probe link' },
+    { id: 'hash-link', href: '#hash-secret', text: 'Hash probe link' },
+  ];
+
+  for (const item of links) {
+    const link = document.createElement('a');
+    link.id = item.id;
+    link.setAttribute('href', item.href);
+    link.textContent = item.text;
+    link.addEventListener('click', (event) => event.preventDefault());
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  const button = document.createElement('button');
+  button.id = 'secret-button';
+  button.textContent = 'invitee@example.com secret-token';
+  button.addEventListener('click', (event) => event.preventDefault());
+  document.body.appendChild(button);
+  button.click();
+  button.remove();
 
   return true;
 })()
@@ -588,6 +606,7 @@ JS);
     loaded: Boolean(ph && ph.__loaded),
     persistence: ph?.config?.persistence ?? null,
     capturePageview: ph?.config?.capture_pageview ?? null,
+    maskAllText: ph?.config?.mask_all_text ?? null,
     pathname: window.location.pathname,
     search: window.location.search,
     events: window.__posthogEvents,
@@ -598,15 +617,24 @@ JS);
 
     $events = collect($state['events']);
     $pageview = $events->firstWhere('event', '$pageview');
-    $autocapture = $events->firstWhere('event', '$autocapture');
+    $autocaptureEvents = $events->where('event', '$autocapture')->values();
+    $autocaptureById = $autocaptureEvents->keyBy(
+        fn (array $event): string => (string) ($event['properties']['$elements'][0]['attr__id'] ?? ''),
+    );
+    $externalEvent = $autocaptureById->get('external-link');
+    $queryEvent = $autocaptureById->get('query-link');
+    $hashEvent = $autocaptureById->get('hash-link');
+    $secretButtonEvent = $autocaptureById->get('secret-button');
     $posthogRequestUrls = collect($state['requests'])
         ->pluck('url')
         ->filter(fn (string $url): bool => str_contains($url, 'posthog.com'))
         ->values()
         ->all();
-    $externalClick = $autocapture['properties']['$external_click_url'] ?? null;
-    $elementsHref = $autocapture['properties']['$elements'][0]['attr__href'] ?? null;
-    $elementsChain = $autocapture['properties']['$elements_chain'] ?? null;
+    $externalClick = $externalEvent['properties']['$external_click_url'] ?? null;
+    $externalHref = $externalEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $queryHref = $queryEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $hashHref = $hashEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $elementsChain = $externalEvent['properties']['$elements_chain'] ?? null;
 
     expect($state['analytics']['enabled'])->toBeTrue()
         ->and($state['analytics']['apiKey'])->toBe('phc_test_public_viewer_pageview')
@@ -615,6 +643,7 @@ JS);
         ->and($state['loaded'])->toBeTrue()
         ->and($state['persistence'])->toBe('memory')
         ->and($state['capturePageview'])->toBeTrue()
+        ->and($state['maskAllText'])->toBeTrue()
         ->and($state['pathname'])->toBe('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
         ->and($state['search'])->toContain('utm_source=linkedin')
         ->and($state['events'])->not->toBeEmpty()
@@ -625,12 +654,20 @@ JS);
         ->and($pageview['properties']['utm_medium'])->toBe('social')
         ->and($pageview['properties']['utm_campaign'])->toBe('launch-video')
         ->and($pageview['properties']['utm_content'])->toBe('20261216-li-launch-spec')
-        ->and($autocapture)->not->toBeNull()
+        ->and($externalEvent)->not->toBeNull()
+        ->and($queryEvent)->not->toBeNull()
+        ->and($hashEvent)->not->toBeNull()
+        ->and($secretButtonEvent)->not->toBeNull()
         ->and($externalClick)->toBe('https://example.com/callback')
-        ->and($elementsHref)->toBe('https://example.com/callback')
+        ->and($externalHref)->toBe('https://example.com/callback')
+        ->and($queryHref)->toBe('')
+        ->and($hashHref)->toBe('')
         ->and($elementsChain)->not->toContain('?')
         ->and(json_encode($state['events']))->not->toContain('secret-token')
         ->and(json_encode($state['events']))->not->toContain('invitee@example.com')
+        ->and(json_encode($state['events']))->not->toContain('query-secret')
+        ->and(json_encode($state['events']))->not->toContain('hash-secret')
+        ->and(json_encode($state['events']))->not->toContain('$el_text')
         ->and($posthogRequestUrls)->not->toBeEmpty()
         ->and(implode("\n", $posthogRequestUrls))->not->toContain('/flags')
         ->and(implode("\n", $posthogRequestUrls))->not->toContain('/array/');

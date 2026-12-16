@@ -44,19 +44,11 @@ function sanitizeUrlString(value: string): string {
 
             return url.toString();
         } catch {
-            return value;
+            return value.replace(/[?#].*$/, '');
         }
     }
 
-    if (
-        value.startsWith('/') ||
-        value.startsWith('./') ||
-        value.startsWith('../')
-    ) {
-        return value.replace(/[?#].*$/, '');
-    }
-
-    return value;
+    return value.replace(/[?#].*$/, '');
 }
 
 function sanitizeElementsChain(value: string): string {
@@ -131,11 +123,29 @@ function sanitizeAnalyticsValue(value: unknown, key: string | null): unknown {
     return value;
 }
 
+function stripElementText(properties: Record<string, unknown>): void {
+    delete properties.$el_text;
+
+    if (!Array.isArray(properties.$elements)) {
+        return;
+    }
+
+    for (const element of properties.$elements) {
+        if (element !== null && typeof element === 'object') {
+            delete (element as Record<string, unknown>).$el_text;
+        }
+    }
+}
+
 function sanitizeAnalyticsEvent(event: CaptureResult): CaptureResult {
     event.properties = sanitizeAnalyticsValue(
         event.properties,
         null,
     ) as CaptureResult['properties'];
+
+    if (event.properties) {
+        stripElementText(event.properties as Record<string, unknown>);
+    }
 
     if (event.$set) {
         event.$set = sanitizeAnalyticsValue(
@@ -181,6 +191,7 @@ export function initAnalytics(
             capture_pageview: true,
             capture_pageleave: true,
             advanced_disable_flags: true,
+            mask_all_text: true,
             autocapture: {
                 dom_event_allowlist: ['click'],
                 url_allowlist: [window.location.origin],
@@ -225,6 +236,7 @@ export function analyticsInitOptionsSnapshot(): Record<string, unknown> {
         persistence: 'memory',
         capture_pageview: true,
         advanced_disable_flags: true,
+        mask_all_text: true,
         disable_session_recording: true,
         person_profiles: 'identified_only',
         autocapture: 'conservative',
