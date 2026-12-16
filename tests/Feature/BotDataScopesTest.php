@@ -257,9 +257,14 @@ test('a bot cannot reach the db tools of a team the artifact-db feature is not r
     botDataFakeWorker([BOT_DATA_ARTIFACT_ID => ['org' => 'bot-data-unreleased', 'edit_access' => 'edit', 'owner' => 'someone-else']], $served);
     $token = botDataMintToken($unreleased);
 
-    $response = botDataCall($token, 'db_schema', ['id' => BOT_DATA_ARTIFACT_ID]);
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'tools/call',
+        'params' => ['name' => 'db_schema', 'arguments' => ['id' => BOT_DATA_ARTIFACT_ID]],
+    ])->assertBadRequest();
 
-    expect($response->json('error.code'))->not->toBeNull()
+    expect($response->json('error.code'))->toBe(-32602)
         ->and($served)->toBe([]);
     expect(botDataWorkerRequests())->toBe([]);
 });

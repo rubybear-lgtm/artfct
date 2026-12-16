@@ -104,7 +104,9 @@ final class PullTemplateTool extends FeatureFlaggedTool
                 agent: $agent,
                 agentVersion: $agentVersion,
                 agentSource: $agentSource,
-                sessionId: $request->sessionId(),
+                sessionId: is_string($httpRequest->header('MCP-Session-Id')) && trim($httpRequest->header('MCP-Session-Id')) !== ''
+                    ? trim($httpRequest->header('MCP-Session-Id'))
+                    : null,
                 clientName: $this->clientName($httpRequest),
             ));
         } catch (PullFailedException $exception) {

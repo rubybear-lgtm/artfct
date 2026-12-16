@@ -15,7 +15,7 @@
         "firebase/php-jwt": "^7.0",
         "inertiajs/inertia-laravel": "^3.0",
         "laravel/framework": "^13.7",
-        "laravel/mcp": "^0.7.0",
+        "laravel/mcp": "^1.2",
         "laravel/octane": "^2.5",
         "laravel/pennant": "^1.27",
         "laravel/tinker": "^3.0",

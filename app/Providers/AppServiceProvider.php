@@ -8,7 +8,6 @@ use App\Contracts\ArtifactDirectory;
 use App\Contracts\PublicArtifactSource;
 use App\Listeners\CreatePersonalTeam;
 use App\Mail\CloudflareEmailTransport;
-use App\Models\McpConnection;
 use App\Models\User;
 use App\Services\Analytics\FakeAnalytics;
 use App\Services\Analytics\PostHogAnalytics;
@@ -75,7 +74,6 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -87,7 +85,6 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
 use Inertia\Inertia;
-use Laravel\Mcp\Events\SessionInitialized;
 use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
@@ -304,26 +301,6 @@ class AppServiceProvider extends ServiceProvider
         ));
 
         Event::listen(Registered::class, CreatePersonalTeam::class);
-        Event::listen(SessionInitialized::class, function (SessionInitialized $event): void {
-            $claims = request()->attributes->get('org_jwt_claims');
-            $connection = request()->attributes->get('mcp_connection');
-
-            if (! is_array($claims)
-                || ! is_string($claims['org_id'] ?? null)
-                || ! $connection instanceof McpConnection) {
-                return;
-            }
-
-            Cache::put(
-                'mcp-session:'.$event->sessionId,
-                [
-                    'connection_public_id' => $connection->public_id,
-                    'org_id' => $claims['org_id'],
-                    'protocol_version' => $event->protocolVersion,
-                ],
-                now()->addMinutes((int) config('auth.mcp_session_ttl_minutes', 20160)),
-            );
-        });
 
         $this->app->make(WorkerEventHandlers::class)->register(
             'artifact.created',

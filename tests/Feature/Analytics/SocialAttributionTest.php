@@ -2,11 +2,13 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Contracts\AnalyticsContract;
+use App\Contracts\PublicArtifactSource;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Analytics\FakeAnalytics;
 use App\Services\Analytics\FirstTouchAttribution;
 use App\Services\Analytics\ProductAnalytics;
+use App\Services\Artifacts\FakePublicArtifactSource;
 use App\Services\AuthKit\AuthKitProfile;
 use App\Services\AuthKit\FakeAuthKitClient;
 
@@ -56,6 +58,31 @@ test('S1 first-touch UTMs persist in the session across AuthKit and are not over
     $user = User::query()->where('email', 'attr@example.com')->firstOrFail();
     expect($user->acquisition['initial_utm_source'] ?? null)->toBe('linkedin')
         ->and($user->acquisition['initial_utm_content'] ?? null)->toBe('20261110-li-grok-bot');
+});
+
+test('RUB-671 first-touch UTMs are captured on a public artifact page', function () {
+    /** @var FakePublicArtifactSource $public */
+    $public = app(PublicArtifactSource::class);
+    $public->seed('abc123def4567', 'public-org', [
+        'title' => 'Public report',
+        'description' => 'A public report.',
+        'version' => 1,
+        'version_count' => 1,
+        'updated_at' => now()->subDay()->toIso8601String(),
+        'edit_access' => 'view',
+    ]);
+
+    config(['services.artifact_access.origin_suffix' => '.artfct.dev']);
+
+    test()->get('/a/abc123def4567?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec')
+        ->assertOk();
+
+    $first = app(FirstTouchAttribution::class)->get();
+    expect($first['utm_source'])->toBe('linkedin')
+        ->and($first['utm_medium'])->toBe('social')
+        ->and($first['utm_campaign'])->toBe('launch-video')
+        ->and($first['utm_content'])->toBe('20261216-li-launch-spec')
+        ->and($first['landing_path'])->toBe('/a/abc123def4567');
 });
 
 test('S2 user_signed_up uses $set_once initials and login does not overwrite', function () {

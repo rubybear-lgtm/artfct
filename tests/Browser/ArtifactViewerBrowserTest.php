@@ -452,6 +452,275 @@ test('a public artifact renders the thin header with no share or download and a 
         ->assertScript('document.documentElement.scrollWidth <= window.innerWidth');
 });
 
+test('RUB-671 a signed-out public artifact view boots PostHog and sends a capture request', function () {
+    configureViewerBrowserLinks();
+
+    config([
+        'analytics.enabled' => true,
+        'analytics.api_key' => 'phc_test_public_viewer_pageview',
+        'analytics.host' => 'https://us.i.posthog.com',
+        'analytics.environment' => 'testing',
+    ]);
+
+    /** @var FakePublicArtifactSource $public */
+    $public = app(PublicArtifactSource::class);
+    $public->seed(VIEWER_BROWSER_ARTIFACT_ID, 'viewer-public-org', [
+        'title' => 'PostHog public viewer',
+        'description' => 'Proves browser capture on /a/*.',
+        'version' => 1,
+        'version_count' => 1,
+        'edit_access' => 'view',
+    ]);
+
+    $url = viewerBrowserArtifactUrl().'?utm_source=linkedin&utm_medium=social&utm_campaign=launch-video&utm_content=20261216-li-launch-spec&gclid=gclid-secret&mc_cid=mc-secret&login_hint=invitee%40example.com&token=secret-token';
+
+    $visit = visit($url)
+        ->assertNoJavaScriptErrors()
+        ->assertSee('PostHog public viewer')
+        ->assertVisible('@artifact-frame');
+
+    $visit->page()->context()->addInitScript(<<<'JS'
+(() => {
+  try {
+    Object.defineProperty(document, 'referrer', {
+      configurable: true,
+      get: () => 'https://www.google.com/search?q=search-secret',
+    });
+  } catch (e) {}
+
+  window.__posthogEvents = [];
+  window.__posthogRequests = [];
+
+  const bodyToText = (body) => {
+    if (typeof body === 'string') return body;
+    if (body instanceof URLSearchParams) return body.toString();
+    if (body == null) return null;
+    try {
+      return JSON.stringify(body);
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const record = (url, body) => {
+    window.__posthogRequests.push({
+      url: String(url),
+      body: bodyToText(body),
+    });
+  };
+
+  const originalFetch = window.fetch;
+  window.fetch = function (input, init) {
+    try {
+      const url = typeof input === 'string' ? input : input?.url ?? String(input);
+      record(url, init?.body);
+    } catch (e) {}
+    return originalFetch.apply(this, arguments);
+  };
+
+  const originalOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__posthogUrl = url;
+    return originalOpen.apply(this, arguments);
+  };
+
+  const originalSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (body) {
+    record(this.__posthogUrl, body);
+    return originalSend.apply(this, arguments);
+  };
+
+  if (navigator.sendBeacon) {
+    const originalBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function (url, data) {
+      record(url, data);
+      return originalBeacon(url, data);
+    };
+  }
+
+  let posthogInstance;
+  Object.defineProperty(window, 'posthog', {
+    configurable: true,
+    get() {
+      return posthogInstance;
+    },
+    set(value) {
+      posthogInstance = value;
+      value?.on?.('eventCaptured', (event) => {
+        window.__posthogEvents.push(event);
+      });
+    },
+  });
+})()
+JS);
+
+    $visit->page()->reload();
+    $visit->assertNoJavaScriptErrors()
+        ->assertSee('PostHog public viewer')
+        ->assertVisible('@artifact-frame')
+        ->wait(2);
+
+    $visit->script(<<<'JS'
+(() => {
+  const links = [
+    {
+      id: 'external-link',
+      href: 'https://example.com/callback?login_hint=invitee%40example.com&token=secret-token',
+      text: 'PostHog probe link',
+    },
+    { id: 'query-link', href: '?token=query-secret', text: 'Query probe link' },
+    { id: 'hash-link', href: '#hash-secret', text: 'Hash probe link' },
+  ];
+
+  for (const item of links) {
+    const link = document.createElement('a');
+    link.id = item.id;
+    link.setAttribute('href', item.href);
+    link.textContent = item.text;
+    link.addEventListener('click', (event) => event.preventDefault());
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  const button = document.createElement('button');
+  button.id = 'secret-button';
+  button.textContent = 'invitee@example.com secret-token';
+  button.addEventListener('click', (event) => event.preventDefault());
+  document.body.appendChild(button);
+  button.click();
+  button.remove();
+
+  const attrLink = document.createElement('a');
+  attrLink.id = 'attr-link';
+  attrLink.setAttribute('href', '/ok?token=attr-href-secret');
+  attrLink.setAttribute('src', '/asset?token=attr-src-secret');
+  attrLink.setAttribute('data-url', '/api?token=attr-data-secret');
+  attrLink.setAttribute('data-email', 'invitee@example.com');
+  attrLink.setAttribute('title', 'invitee@example.com');
+  attrLink.setAttribute('aria-label', 'secret-token');
+  attrLink.textContent = 'Attribute probe link';
+  attrLink.addEventListener('click', (event) => event.preventDefault());
+  document.body.appendChild(attrLink);
+  attrLink.click();
+  attrLink.remove();
+
+  return true;
+})()
+JS);
+
+    $visit->wait(1);
+
+    $state = $visit->script(<<<'JS'
+(() => {
+  const page = document.querySelector('script[data-page="app"]');
+  let analytics = null;
+  try {
+    analytics = page ? JSON.parse(page.textContent).props.analytics : null;
+  } catch (e) {
+    analytics = { parseError: String(e) };
+  }
+  const ph = window.posthog;
+  return {
+    analytics,
+    hasWindowPosthog: typeof ph !== 'undefined' && ph !== null,
+    loaded: Boolean(ph && ph.__loaded),
+    persistence: ph?.config?.persistence ?? null,
+    capturePageview: ph?.config?.capture_pageview ?? null,
+    maskAllText: ph?.config?.mask_all_text ?? null,
+    pathname: window.location.pathname,
+    search: window.location.search,
+    events: window.__posthogEvents,
+    requests: window.__posthogRequests,
+  };
+})()
+JS);
+
+    $events = collect($state['events']);
+    $pageview = $events->firstWhere('event', '$pageview');
+    $autocaptureEvents = $events->where('event', '$autocapture')->values();
+    $autocaptureById = $autocaptureEvents->keyBy(
+        fn (array $event): string => (string) ($event['properties']['$elements'][0]['attr__id'] ?? ''),
+    );
+    $externalEvent = $autocaptureById->get('external-link');
+    $queryEvent = $autocaptureById->get('query-link');
+    $hashEvent = $autocaptureById->get('hash-link');
+    $secretButtonEvent = $autocaptureById->get('secret-button');
+    $attrEvent = $autocaptureById->get('attr-link');
+    $posthogRequests = collect($state['requests'])
+        ->filter(fn (array $request): bool => str_contains((string) $request['url'], 'posthog.com'))
+        ->values();
+    $posthogRequestUrls = $posthogRequests->pluck('url')->all();
+    $posthogRequestBodies = $posthogRequests
+        ->pluck('body')
+        ->filter(fn ($body): bool => is_string($body))
+        ->implode("\n");
+    $externalClick = $externalEvent['properties']['$external_click_url'] ?? null;
+    $externalHref = $externalEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $queryHref = $queryEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $hashHref = $hashEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $attrHref = $attrEvent['properties']['$elements'][0]['attr__href'] ?? null;
+    $attrSrc = $attrEvent['properties']['$elements'][0]['attr__src'] ?? null;
+    $attrChain = $attrEvent['properties']['$elements_chain'] ?? null;
+    $elementsChain = $externalEvent['properties']['$elements_chain'] ?? null;
+
+    expect($state['analytics']['enabled'])->toBeTrue()
+        ->and($state['analytics']['apiKey'])->toBe('phc_test_public_viewer_pageview')
+        ->and($state['analytics']['environment'])->toBe('testing')
+        ->and($state['hasWindowPosthog'])->toBeTrue()
+        ->and($state['loaded'])->toBeTrue()
+        ->and($state['persistence'])->toBe('memory')
+        ->and($state['capturePageview'])->toBeTrue()
+        ->and($state['maskAllText'])->toBeTrue()
+        ->and($state['pathname'])->toBe('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
+        ->and($state['search'])->toContain('utm_source=linkedin')
+        ->and($state['events'])->not->toBeEmpty()
+        ->and($pageview)->not->toBeNull()
+        ->and($pageview['properties']['$current_url'])->toEndWith('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
+        ->and($pageview['properties']['$current_url'])->not->toContain('?')
+        ->and($pageview['properties']['utm_source'])->toBe('linkedin')
+        ->and($pageview['properties']['utm_medium'])->toBe('social')
+        ->and($pageview['properties']['utm_campaign'])->toBe('launch-video')
+        ->and($pageview['properties']['utm_content'])->toBe('20261216-li-launch-spec')
+        ->and($externalEvent)->not->toBeNull()
+        ->and($queryEvent)->not->toBeNull()
+        ->and($hashEvent)->not->toBeNull()
+        ->and($secretButtonEvent)->not->toBeNull()
+        ->and($attrEvent)->not->toBeNull()
+        ->and($externalClick)->toBe('https://example.com/callback')
+        ->and($externalHref)->toBe('https://example.com/callback')
+        ->and($queryHref)->toBe('')
+        ->and($hashHref)->toBe('')
+        ->and($attrHref)->toBe('/ok')
+        ->and($attrSrc)->toBe('/asset')
+        ->and($attrChain)->not->toContain('?')
+        ->and($elementsChain)->not->toContain('?')
+        ->and($pageview['properties']['$referrer'])->toBe('https://www.google.com/search')
+        ->and(array_key_exists('ph_keyword', $pageview['properties']))->toBeFalse()
+        ->and(json_encode($state['events']))->not->toContain('secret-token')
+        ->and(json_encode($state['events']))->not->toContain('invitee@example.com')
+        ->and(json_encode($state['events']))->not->toContain('query-secret')
+        ->and(json_encode($state['events']))->not->toContain('hash-secret')
+        ->and(json_encode($state['events']))->not->toContain('gclid-secret')
+        ->and(json_encode($state['events']))->not->toContain('mc-secret')
+        ->and(json_encode($state['events']))->not->toContain('search-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr-href-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr-src-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr-data-secret')
+        ->and(json_encode($state['events']))->not->toContain('attr__title')
+        ->and(json_encode($state['events']))->not->toContain('attr__aria-label')
+        ->and(json_encode($state['events']))->not->toContain('attr__data-email')
+        ->and(json_encode($state['events']))->not->toContain('$el_text')
+        ->and($posthogRequestUrls)->not->toBeEmpty()
+        ->and($posthogRequestBodies)->toContain('$pageview')
+        ->and($posthogRequestBodies)->not->toContain('secret-token')
+        ->and($posthogRequestBodies)->not->toContain('invitee@example.com')
+        ->and($posthogRequestBodies)->not->toContain('gclid-secret')
+        ->and($posthogRequestBodies)->not->toContain('search-secret')
+        ->and(implode("\n", $posthogRequestUrls))->not->toContain('/flags')
+        ->and(implode("\n", $posthogRequestUrls))->not->toContain('/array/');
+});
+
 test('a_pinned_version_shows_a_newer_version_banner_after_a_publish', function () {
     configureViewerBrowserLinks();
 

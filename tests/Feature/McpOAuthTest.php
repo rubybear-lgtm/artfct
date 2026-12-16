@@ -9,6 +9,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Services\Auth\OrgJwtService;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\Fluent\AssertableJson;
@@ -769,6 +770,8 @@ test('approves a PKCE request and redeems its code once', function () {
     expect(OAuthRefreshToken::query()->where('team_id', $team->id)->count())->toBe(2)
         ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->whereNotNull('revoked_at')->count())->toBe(1);
 
+    $this->travel(11)->seconds();
+
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
         'refresh_token' => $refreshToken,
@@ -1044,6 +1047,37 @@ test('browser-based MCP clients can reach discovery, registration, token and MCP
     expect($this->withHeaders(['Origin' => $origin])->get('/login')->headers->has('Access-Control-Allow-Origin'))->toBeFalse();
 });
 
+test('non-localhost web connectors are permitted by MCP origin validation on /mcp and /mcp/chatgpt', function () {
+    $team = Team::factory()->create();
+    $token = remoteMcpToken($team);
+
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$token,
+        'Origin' => 'https://claude.ai',
+    ])
+        ->postJson('/mcp', [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-11-25'],
+        ])
+        ->assertOk()
+        ->assertHeader('Access-Control-Allow-Origin', '*')
+        ->assertJsonPath('result.protocolVersion', '2025-11-25');
+
+    $this->flushHeaders()
+        ->withHeaders(['Origin' => 'https://chatgpt.com'])
+        ->postJson('/mcp/chatgpt', [
+            'jsonrpc' => '2.0',
+            'id' => 2,
+            'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-11-25'],
+        ])
+        ->assertOk()
+        ->assertHeader('Access-Control-Allow-Origin', '*')
+        ->assertJsonPath('result.protocolVersion', '2025-11-25');
+});
+
 test('the path-inserted authorization-server document is served for the MCP resource only', function () {
     $this->getJson('/.well-known/oauth-authorization-server/mcp')->assertOk()->assertJsonPath('code_challenge_methods_supported.0', 'S256');
     $this->getJson('/.well-known/oauth-authorization-server/other')->assertNotFound();
@@ -1071,7 +1105,6 @@ test('the consent page hands the browser to the client callback with a location 
             ->and($response->headers->get('X-Inertia-Location'))->toContain($decision === 'approve' ? 'code=' : 'error=access_denied');
     }
 });
-
 test('an authorize request with no parameters shows an invalid-request page instead of redirecting back', function () {
     $this->from('/somewhere-else')
         ->get('/oauth/authorize')
@@ -1079,4 +1112,229 @@ test('an authorize request with no parameters shows an invalid-request page inst
         ->assertInertia(fn ($page) => $page
             ->component('oauth/invalid-request')
             ->where('field', 'response_type'));
+});
+
+test('allows a concurrent refresh with the same client within the grace window without revoking the connection', function () {
+    $verifier = str_repeat('g', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $originalRefreshToken = $issued->json('refresh_token');
+
+    $first = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $this->travel(3)->seconds();
+
+    $second = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect($second->json('access_token'))->toBe($first->json('access_token'))
+        ->and($second->json('refresh_token'))->toBe($first->json('refresh_token'))
+        ->and($second->json('organization'))->toBe($team->slug)
+        ->and(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1)
+        ->and(OrgToken::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(2)
+        ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->count())->toBe(2);
+
+    Http::assertNothingSent();
+
+    $this->withToken($second->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'grace-test', 'version' => '1.0.0'],
+        ],
+    ])->assertOk();
+});
+
+test('revokes the connection and denylists worker tokens when a rotated refresh token is replayed after the grace window', function () {
+    $verifier = str_repeat('r', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $originalRefreshToken = $issued->json('refresh_token');
+
+    $refreshed = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $this->travel(11)->seconds();
+
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0)
+        ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0)
+        ->and(OrgToken::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+
+    Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer test-revocation-secret'));
+
+    $this->withToken($refreshed->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'replay-test', 'version' => '1.0.0'],
+        ],
+    ])->assertUnauthorized();
+});
+
+test('revokes the connection and denylists worker tokens when a rotated refresh token is replayed by a different client within the grace window', function () {
+    $verifier = str_repeat('m', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $originalRefreshToken = $issued->json('refresh_token');
+
+    $refreshed = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'other-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0)
+        ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0)
+        ->and(OrgToken::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+
+    Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer test-revocation-secret'));
+
+    $this->withToken($refreshed->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'mismatch-test', 'version' => '1.0.0'],
+        ],
+    ])->assertUnauthorized();
+});
+
+test('does not honor the refresh grace window after the connection is explicitly revoked', function () {
+    $verifier = str_repeat('e', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $originalRefreshToken = $issued->json('refresh_token');
+
+    $refreshed = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $this->postJson('/oauth/revoke', [
+        'token' => $refreshed->json('refresh_token'),
+        'token_type_hint' => 'refresh_token',
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $originalRefreshToken,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
 });

@@ -524,7 +524,8 @@ final class DeployArtifactTool extends Tool
     /** @return array<string, mixed> */
     private function provenance(Request $request, ?string $model): array
     {
-        $sessionId = $request->sessionId();
+        $rawSessionId = request()->header('MCP-Session-Id');
+        $sessionId = is_string($rawSessionId) && trim($rawSessionId) !== '' ? trim($rawSessionId) : null;
         [$agent, $agentVersion, $agentSource] = $this->publishingAgent();
 
         return [
