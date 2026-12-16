@@ -1,7 +1,3 @@
-/* The landing story: a hero stage that plays the whole animation, then four
-   pinned sections (Ask, Share, Find, Use) that each play once on arrival.
-   Windows scale from `--s`, which each window derives from its own size. */
-
 .landing .fs-in {
     width: 100%;
     max-width: none;
@@ -185,12 +181,6 @@
     background: var(--ox-fill);
     vertical-align: -0.15em;
     margin-left: 2px;
-    animation: fs-blink 1s steps(1) infinite;
-}
-@keyframes fs-blink {
-    50% {
-        opacity: 0;
-    }
 }
 .landing .fs-artifact {
     display: flex;
@@ -505,12 +495,6 @@
     border-radius: 50%;
     border: 2px solid var(--line);
     border-top-color: var(--ox);
-    animation: fs-rot 0.8s linear infinite;
-}
-@keyframes fs-rot {
-    to {
-        rotate: 360deg;
-    }
 }
 .landing .fs-inline-chip {
     display: inline-flex;
@@ -531,18 +515,6 @@
     font-size: calc(21 * var(--s));
     border-radius: calc(9 * var(--s));
     padding: calc(9 * var(--s)) calc(16 * var(--s));
-}
-@media (prefers-reduced-motion: reduce) {
-    .fs-spin,
-    .fs-caret {
-        animation: none;
-    }
-    .landing .story-index a i {
-        display: none;
-    }
-    .landing .fs-swap {
-        animation: none;
-    }
 }
 .landing .fs-sec {
     display: flex;
@@ -589,19 +561,6 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
-}
-.landing .fs-swap {
-    animation: fs-swap 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-@keyframes fs-swap {
-    from {
-        opacity: 0;
-        translate: 0 14px;
-    }
-    to {
-        opacity: 1;
-        translate: 0 0;
-    }
 }
 .landing .fs-in.left {
     grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
@@ -671,25 +630,8 @@
     }
 }
 
-.landing .fs-text .story-replay {
-    margin-top: 18px;
-}
-.landing .story-replay {
-    background: none;
-    border: 0;
-    min-height: 44px;
-    padding: 4px 6px;
-    font: 500 13px var(--sans);
-    color: var(--ink-3);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    cursor: pointer;
-}
 .landing .story-steps {
     border-top: 1px solid var(--line);
-}
-
-@media (max-width: 900px) {
 }
 
 /* No hairline borders: separation comes from space and soft fills. */
@@ -958,9 +900,6 @@
         padding-top: 0;
         gap: 18px;
     }
-    .landing.landing .fs-text .story-replay {
-        margin-top: 8px;
-    }
     .landing.landing .fs-frame {
         height: min(calc(100svh - 280px), 560px);
     }
@@ -1071,26 +1010,10 @@
     }
 }
 
-/* Theme media. Photographs cannot follow colour tokens, so each light image
-   has a dark partner and the page swaps them with the theme. */
-.landing .story-stage .dark-art {
-    display: none;
-    background-size: cover;
-    background-position: center;
-}
-
 :root[data-theme='dark'] .landing .fs-frame {
     background-image:
         linear-gradient(rgb(0 0 0 / 0.38), rgb(0 0 0 / 0.38)),
         var(--frame-dark, var(--frame-light));
-}
-
-:root[data-theme='dark'] .landing .story-stage img {
-    display: none;
-}
-
-:root[data-theme='dark'] .landing .story-stage .dark-art {
-    display: block;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1099,12 +1022,177 @@
             linear-gradient(rgb(0 0 0 / 0.38), rgb(0 0 0 / 0.38)),
             var(--frame-dark, var(--frame-light));
     }
-
-    :root:not([data-theme='light']) .landing .story-stage img {
+}
+.landing .pricing-scene {
+    height: 100%;
+    position: relative;
+}
+.landing .pricing-step {
+    min-width: 0;
+    position: relative;
+}
+.landing .story-win {
+    container-type: size;
+    font: 500 clamp(14px, min(3.3cqw, 4cqh), 21px)/1.35 var(--sans);
+    color: var(--ink);
+    pointer-events: none;
+}
+.landing .pricing-context {
+    height: 100%;
+    font-size: clamp(14px, min(3.3cqw, 4cqh), 21px);
+}
+.landing .pricing-header,
+.landing .pricing-rows > div,
+.landing .pricing-byline,
+.landing .pricing-float {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+}
+.landing .pricing-header {
+    height: 15%;
+    padding: 0 7%;
+    border-bottom: 1px solid var(--line);
+}
+.landing .pricing-logo {
+    width: 1.35em;
+    height: 1.35em;
+    background: center/contain no-repeat url('/favicon.svg');
+}
+.landing .pricing-header span:last-child,
+.landing .pricing-rows small {
+    margin-left: auto;
+    font-size: 0.85em;
+    color: var(--ink-2);
+}
+.landing .pricing-prompt {
+    position: absolute;
+    top: 19%;
+    right: 8%;
+    max-width: 84%;
+    border-radius: 1em 1em 0.2em 1em;
+    padding: 0.48em 0.94em;
+    background: var(--well);
+}
+.landing .pricing-float {
+    position: absolute;
+    left: 10%;
+    top: 39%;
+    width: 80%;
+    height: 21%;
+    padding: 0 4%;
+    background: var(--paper);
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--ox) 35%, transparent);
+    box-shadow: 0 12px 32px #23181916;
+    font-size: clamp(14px, min(3.45cqw, 4.2cqh), 24px);
+}
+.landing .pricing-float svg {
+    background: var(--ox-tint);
+    width: 1.98em;
+    height: 1.98em;
+    padding: 0.15em;
+    border-radius: 0.36em;
+}
+.landing .pricing-float small {
+    display: block;
+    margin-top: 0.25em;
+    color: var(--ink-2);
+    font-size: 0.79em;
+}
+.landing .pricing-float span,
+.landing .pricing-byline {
+    color: var(--ok);
+    font-weight: 650;
+    font-size: 0.85em;
+}
+.landing .pricing-float span {
+    margin-left: auto;
+    background: var(--ok-tint);
+    padding: 0.34em 0.5em;
+    border-radius: 0.43em;
+}
+.landing .pricing-rows {
+    position: absolute;
+    inset: 56% 11% 8%;
+}
+.landing .pricing-rows > div {
+    height: 50%;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.9em;
+}
+.landing .pricing-action {
+    position: absolute;
+    top: 68%;
+    right: 10%;
+    background: var(--ox-fill);
+    color: #fff;
+    padding: 0.65em 1em;
+    border-radius: 0.5em;
+}
+.landing .pricing-reply {
+    position: absolute;
+    inset: 60% 12% 0;
+}
+.landing .pricing-answer {
+    margin-top: 0.26em;
+    font: 400 clamp(18px, min(4.8cqw, 6.2cqh), 36px)/1.13 var(--serif);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+}
+.landing .pricing-cite {
+    position: absolute;
+    top: 60%;
+    color: var(--ox);
+    background: var(--ox-tint);
+    width: fit-content;
+    padding: 0.34em 0.58em;
+    border-radius: 0.34em;
+    font-size: 0.83em;
+    font-weight: 650;
+}
+.landing .pricing-path {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    color: var(--ox);
+}
+@container (max-width:485px) {
+    .landing .pricing-rows small {
         display: none;
     }
-
-    :root:not([data-theme='light']) .landing .story-stage .dark-art {
-        display: block;
+    .landing .pricing-float {
+        width: 86%;
+        left: 7%;
+        gap: 0.45em;
+        padding-inline: 3%;
+    }
+    .landing .pricing-float span {
+        font-size: 12px;
+    }
+    .landing .pricing-answer {
+        font-size: clamp(17px, 5.6cqw, 23px);
+    }
+    .landing .pricing-cite {
+        top: 66%;
+    }
+    .landing .pricing-reply {
+        inset-inline: 9%;
+    }
+    .landing .pricing-context {
+        font-size: 14px;
+    }
+}
+@container (max-width:320px) {
+    .landing .pricing-float svg {
+        display: none;
+    }
+}
+@media (max-width: 900px) {
+    .landing.landing .story-stage {
+        width: 100%;
+        aspect-ratio: auto;
+        height: clamp(448px, 116vw, 570px);
     }
 }

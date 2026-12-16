@@ -68,11 +68,14 @@ Deliberately not used: Inter, Space Grotesk, Geist, Roboto, and monospace for an
 
 ## 6. Motion
 
-Purposeful and small; it should clarify what the product does, not decorate.
-- The hero demo loops: a new artifact is offered ("Share with team?") and becomes "Shared"; a search is typed; matching rows highlight; an assistant answer streams in word by word; source chips appear and pulse their rows.
-- A drawn underline appears under the italic headline word; the demo card rises in on load; sections settle in on scroll (movement only, never hidden content).
-- Diagram dots travel from each AI tool into the shared box.
-- The first frame is always the finished state. With reduced motion on, everything is static and fully readable.
+The landing page uses live React scenes. Every scene receives elapsed seconds from `Scene`. Use `progress(t, start, duration)` for a clamped fraction and `beat` for a 130 BPM accent. The Web Animations clock runs only while the scene is visible and the tab is active. Render the completed state before playback and for reduced motion.
+
+- Start at half visibility. Pause outside the viewport. At the end, leave the result on screen until the visitor chooses replay. Keep playback controls outside illustrated windows.
+- Follow the pricing report through Claude, the Artfct library and Cursor in ten seconds. Hold the cited result. Keep the headline and signup action visible throughout.
+- Rotate six upright marks once around Artfct. Keep the setup links stationary when visitors interact with them.
+- Show a concrete change, the decision to share it and the receiving agent’s request. Use synthetic fixtures. A chat reference identifies the source and reading it takes a separate request.
+- Recompose the windows for narrow screens. Preserve light and dark themes, normal scrolling and direct step links.
+- Close with “Your agent makes it, Artfct keeps it.” Set only “keeps” in italic oxblood with a drawn underline. Reserve this line for the close.
 
 ## 7. Voice & Content Rules
 

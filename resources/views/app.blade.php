@@ -26,6 +26,11 @@
         <link rel="icon" href="/favicon.svg" type="image/svg+xml">
         <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
+        @if (($page['component'] ?? null) === 'landing')
+            <link rel="alternate" type="text/markdown" href="{{ route('home') }}">
+            <link rel="alternate" type="text/plain" title="Artfct for AI tools" href="{{ route('llms.index') }}">
+        @endif
+
         {{-- OG / social meta --}}
         <meta property="og:site_name" content="Artfct" />
         <meta property="og:image" content="{{ asset('og-image.png') }}" />
@@ -60,17 +65,28 @@
             $siteJson = json_encode([
                 '@context' => 'https://schema.org',
                 '@graph' => [
+                    ...(($page['component'] ?? null) === 'landing' ? [[
+                        '@type' => 'WebPage',
+                        '@id' => 'https://artfct.dev/#homepage',
+                        'url' => 'https://artfct.dev/',
+                        'name' => $pageTitle,
+                        'description' => $pageDescription,
+                        'mainEntity' => ['@id' => 'https://artfct.dev/#app'],
+                    ]] : []),
                     [
                         '@type' => 'WebApplication',
+                        '@id' => 'https://artfct.dev/#app',
+                        'publisher' => ['@id' => 'https://artfct.dev/#organization'],
                         'name' => 'Artfct',
                         'alternateName' => 'Artfct AI artifacts',
                         'url' => 'https://artfct.dev',
-                        'description' => $pageDescription,
+                        'description' => \App\Support\LandingAnswers::DESCRIPTION,
                         'applicationCategory' => 'BusinessApplication',
                         'operatingSystem' => 'Web',
                     ],
                     [
                         '@type' => 'Organization',
+                        '@id' => 'https://artfct.dev/#organization',
                         'name' => 'Artfct',
                         'url' => 'https://artfct.dev',
                         'logo' => asset('apple-touch-icon.png'),
@@ -97,7 +113,13 @@
             <script type="application/ld+json">{!! $blogPostingJson !!}</script>
         @endif
 
-        @fonts
+        @if (($page['component'] ?? null) === 'landing')
+            <link rel="preload" as="image" href="/images/landing/hero-burst.jpg" media="(prefers-color-scheme: light)" fetchpriority="high">
+            <link rel="preload" as="image" href="/images/backgrounds/dark/06-moor.jpg" media="(prefers-color-scheme: dark)" fetchpriority="high">
+            {{ (clone app(\Illuminate\Foundation\Vite::class))->usePreloadTagAttributes(fn ($key) => $key === 'fonts' ? false : [])->fonts() }}
+        @else
+            @fonts
+        @endif
 
         @viteReactRefresh
         @vite(['resources/css/app.css', 'resources/js/app.tsx', "resources/js/pages/{$page['component']}.tsx"])
@@ -113,6 +135,13 @@
             $serverRendered = app(\Inertia\Ssr\SsrState::class)->dispatch() !== null;
         @endphp
         @unless ($serverRendered)
+        @if (($page['component'] ?? null) === 'landing')
+            <noscript><style>
+                #ssr-fallback {position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;max-width:48rem;margin:3rem auto!important;padding:1.5rem!important}
+                #ssr-fallback :is(h1,h2,h3){font-family:Newsreader,serif;font-size:1.6em;margin-top:1em}
+                #ssr-fallback a{display:inline-block;text-decoration:underline;margin:1em 1em 0 0}
+            </style></noscript>
+        @endif
         <div id="ssr-fallback" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0">
             @php
                 $fallbackMeta = $page['props']['meta'] ?? [];
@@ -122,8 +151,23 @@
             @switch($page['component'] ?? '')
                 @case('landing')
                     <h1>Every agent sees what the others made.</h1>
-                    <p>Artfct indexes every AI artifact your agents publish: reports, specs, tables and mockups. Claude, Cursor, Codex and ChatGPT can search across your team's work, read the right part and cite where it came from.</p>
-                    <p>{{ $pageDescription }}</p>
+                    <p>Share a report, spec, table or mockup in Artfct. Your team’s AI tools can find it, read it and cite the source.</p>
+                    <h2 id="questions">Questions about Artfct</h2>
+                    @foreach ($page['props']['answers'] as $item)
+                        <h3>{{ $item['question'] }}</h3>
+                        <p>{{ $item['answer'] }}</p>
+                    @endforeach
+                    <h2 id="plans">Pricing</h2>
+                    <p>Artfct offers Free and Pro for individuals, Team for groups and Business for organizations.</p>
+                    <h2>Connect your agent</h2>
+                    <a href="{{ route('connect.index') }}">Setup guides</a>
+                    <a href="{{ route('docs') }}">Documentation</a>
+                    @foreach ($page['props']['connectGuides'] as $guide)
+                        <a href="{{ route('connect.show', $guide['id']) }}">{{ $guide['label'] }}</a>
+                    @endforeach
+                    @foreach ($page['props']['latestPosts'] as $post)
+                        <a href="{{ route('blog.show', $post['slug']) }}">{{ $post['title'] }}</a>
+                    @endforeach
                     @break
 
                 @case('docs')
@@ -156,7 +200,7 @@
                 var check = function () {
                     var app = document.getElementById('app');
                     if (app && app.children.length > 0) {
-                        fallback.style.display = 'none';
+                        fallback.remove();
                     } else {
                         requestAnimationFrame(check);
                     }

@@ -107,3 +107,35 @@ test('robots outside production asks every crawler to stay out', function () {
         ->assertOk()
         ->assertSeeText("User-agent: *\nDisallow: /\n", false);
 });
+
+test('answers and source links survive without client javascript', function () {
+    $html = $this->get('/')->assertOk()->getContent();
+    $markdown = $this->get('/', ['Accept' => 'text/markdown'])->assertOk()->getContent();
+    $guide = $this->get('/llms-full.txt')->assertOk()->getContent();
+    $fallback = str($html)->after('id="ssr-fallback"')->before('</div>')->toString();
+
+    foreach (['What is Artfct?', 'Claude and Cursor', 'artifact and version', 'MCP Apps', 'does not publish your chat history'] as $phrase) {
+        expect($fallback)->toContain($phrase)
+            ->and($markdown)->toContain($phrase)
+            ->and($guide)->toContain($phrase);
+    }
+
+    expect($fallback)->toContain(route('connect.show', 'connect-claude'), route('docs'))
+        ->and($html)->toContain('rel="alternate" type="text/markdown"')
+        ->and($this->get('/llms.txt')->getContent())->toContain('/#questions');
+
+    $nodes = collect(siteStructuredData($html)['@graph'])->keyBy('@type');
+    expect($nodes['WebPage']['mainEntity']['@id'])->toBe($nodes['WebApplication']['@id'])
+        ->and($nodes['WebApplication']['publisher']['@id'])->toBe($nodes['Organization']['@id']);
+});
+
+test('the production homepage permits indexing and advertises the canonical source', function () {
+    app()->detectEnvironment(fn (): string => 'production');
+
+    $this->get(route('home'))
+        ->assertOk()
+        ->assertHeaderMissing('X-Robots-Tag')
+        ->assertSee('<link rel="canonical" href="'.url('/').'"', false);
+
+    $this->get(route('sitemap'))->assertOk()->assertSee(url('/'), false);
+});

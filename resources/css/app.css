@@ -18,7 +18,8 @@
 }
 @import './landing.css';
 @import './landing-story.css';
-@import './agent-window.css';
+@import './landing-showcase.css';
+@import './landing-campaign.css';
 
 @source '../views';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';

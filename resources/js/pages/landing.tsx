@@ -1,21 +1,14 @@
 import { Link } from '@inertiajs/react';
-import type { CSSProperties, RefObject } from 'react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AiToolIcon } from '@/components/ai-tool-icon';
 import { CopyPrompt } from '@/components/connect/copy-prompt';
 import Copyright from '@/components/copyright';
-import {
-    AgentWindow,
-    AuthorMessages,
-    ReaderMessages,
-} from '@/components/home/agent-window';
-import type {
-    AgentSide,
-    AuthorContent,
-    ReaderContent,
-} from '@/components/home/agent-window';
-import { StorySteps, StoryStage, useStory } from '@/components/home/story';
+import { ToolOrbit, Problem, ClosingTitle } from '@/components/home/campaign';
+import { Scene, progress, beat } from '@/components/home/scene';
+import { ArtifactsDemo, PluginDemo } from '@/components/home/showcase';
+import { StorySteps, StoryStage } from '@/components/home/story';
 import { ThemeSwitch } from '@/components/home/theme-switch';
 import { useAccountNav } from '@/components/site-chrome';
 import { Button } from '@/components/ui/button';
@@ -24,494 +17,220 @@ import { blog, docs, home, login, privacy, support, terms } from '@/routes';
 import blogRoutes from '@/routes/blog';
 import connectRoutes from '@/routes/connect';
 
-type UseScene = {
-    frame: { light: string; dark: string };
-    author: AgentSide;
-    authorContent: AuthorContent;
-    reader: AgentSide;
-    readerContent: ReaderContent;
-};
-
-type UseCase = {
-    role: string;
-    title: string;
-    text: string;
-    scene: UseScene;
-};
-
-/* Each use case is two live agent sessions: someone changes an artifact in
-   their agent, and a teammate's agent is already working from the change. */
-const USE_CASES: UseCase[] = [
+const workflows = [
     {
         role: 'Product',
-        title: 'Agents work from the newest brief.',
-        text: 'A product manager moves the launch date in the brief. An engineer’s agent in the terminal is already planning around the new date. Nobody pastes it or shares it again.',
-        scene: {
-            frame: backgroundPair('light-05-dunes', 'dark-04-moon-dunes'),
-            author: {
-                skin: 'claude',
-                tool: 'claude',
-                role: 'Product manager',
-                title: 'Q3 launch',
-            },
-            authorContent: {
-                ask: 'Move the Q3 launch to May and let the team know.',
-                answer: 'Done. I changed the launch date in the Q3 product brief and shared it with the Product team.',
-                card: {
-                    title: 'Q3 product brief',
-                    label: 'Launch date',
-                    before: 'June',
-                    after: 'May',
-                    meta: 'Product team · edited just now',
-                },
-            },
-            reader: {
-                skin: 'terminal',
-                tool: 'chatgpt',
-                role: 'Engineer',
-                title: 'launch-plan — codex',
-                terminalName: 'OpenAI Codex',
-                directory: '~/launch-plan',
-            },
-            readerContent: {
-                ask: 'Plan the Q3 launch work for engineering.',
-                intro: 'Here is the plan.',
-                before: [
-                    { text: 'Confirm the scope', done: true },
-                    { text: 'Write the announcement', done: true },
-                ],
-                change: { prefix: 'Ship in', before: 'June', after: 'May' },
-                after: ['Brief support'],
-                read: 'Read the latest Q3 product brief',
-            },
-        },
+        frame: backgroundPair('light-05-dunes', 'dark-04-moon-dunes'),
+        author: 'Product manager',
+        writer: 'claude',
+        reader: 'Engineer',
+        tool: 'chatgpt',
+        title: 'Q3 product brief',
+        label: 'Launch date',
+        before: 'June',
+        after: 'May',
+        ask: 'Plan the launch from the latest brief.',
+        action: 'Schedule the release for',
+        suffix: '.',
     },
     {
         role: 'Analysis',
-        title: 'Every agent sees the latest table.',
-        text: 'An analyst updates the renewals table in ChatGPT. A marketer’s agent in Claude is already drafting around the change, with no export and no paste.',
-        scene: {
-            frame: backgroundPair('light-02-beach', 'dark-05-black-sand'),
-            author: {
-                skin: 'codex',
-                tool: 'chatgpt',
-                role: 'Analyst',
-                title: 'Renewals',
-            },
-            authorContent: {
-                ask: 'Update the renewals table and share it with the team.',
-                answer: 'Done. Annual is now the plan that renews most, and the table is shared with the Analytics team.',
-                card: {
-                    title: 'Renewals by plan',
-                    label: 'Top plan',
-                    before: 'Monthly',
-                    after: 'Annual',
-                    meta: 'Analytics team · edited just now',
-                },
-            },
-            reader: {
-                skin: 'claude',
-                tool: 'claude',
-                role: 'Marketer',
-                title: 'Renewals email',
-            },
-            readerContent: {
-                ask: 'Draft the renewals email for customers.',
-                intro: 'Here is the outline.',
-                before: [{ text: 'Thank customers for renewing', done: true }],
-                change: {
-                    prefix: 'Lead with the',
-                    before: 'Monthly',
-                    after: 'Annual',
-                    suffix: 'plan',
-                },
-                after: ['Link the help center'],
-                read: 'Read the latest Renewals by plan',
-            },
-        },
+        frame: backgroundPair('light-02-beach', 'dark-05-black-sand'),
+        author: 'Analyst',
+        writer: 'chatgpt',
+        reader: 'Marketer',
+        tool: 'claude',
+        title: 'Renewals by plan',
+        label: 'Top plan',
+        before: 'Monthly',
+        after: 'Annual',
+        ask: 'Draft a renewal email for our most popular plan.',
+        action: 'Lead with the',
+        suffix: ' plan.',
     },
     {
         role: 'Design',
-        title: 'Mockups stay current in every tool.',
-        text: 'A designer changes the headline on the launch mockup. The engineer’s agent in the terminal builds the page with the new headline.',
-        scene: {
-            frame: backgroundPair('light-06-lake', 'dark-10-fjord'),
-            author: {
-                skin: 'claude',
-                tool: 'claude',
-                role: 'Designer',
-                title: 'Launch page',
-            },
-            authorContent: {
-                ask: 'Change the headline on the launch page mockup to “Launch week is here”.',
-                answer: 'Done. The headline is updated in the Launch page mockup and shared with the Design team.',
-                card: {
-                    title: 'Launch page mockup',
-                    label: 'Headline',
-                    before: 'Coming soon',
-                    after: 'Launch week is here',
-                    meta: 'Design team · edited just now',
-                },
-            },
-            reader: {
-                skin: 'terminal',
-                tool: 'cursor',
-                role: 'Engineer',
-                title: 'launch-page — cursor-agent',
-                terminalName: 'Cursor Agent',
-                directory: '~/launch-page',
-            },
-            readerContent: {
-                ask: 'Build the launch page from the mockup.',
-                intro: 'Here is the build plan.',
-                before: [{ text: 'Add the hero section', done: true }],
-                change: {
-                    prefix: 'Set the headline to',
-                    before: 'Coming soon',
-                    after: 'Launch week is here',
-                },
-                after: ['Wire up the sign-up button'],
-                read: 'Read the latest Launch page mockup',
-            },
-        },
+        frame: backgroundPair('light-06-lake', 'dark-10-fjord'),
+        author: 'Designer',
+        writer: 'claude',
+        reader: 'Engineer',
+        tool: 'cursor',
+        title: 'Launch page mockup',
+        label: 'Headline',
+        before: 'Coming soon',
+        after: 'Launch week is here',
+        ask: 'Build the page from the latest mockup.',
+        action: 'Set the headline to',
+        suffix: '.',
     },
     {
         role: 'Marketing',
-        title: 'Campaign copy stays in sync.',
-        text: 'A marketer approves a new subject line in Claude. A teammate’s agent in Cursor drafts the email with it, not the old one.',
-        scene: {
-            frame: backgroundPair('light-10-ridges', 'dark-07-valley'),
-            author: {
-                skin: 'claude',
-                tool: 'claude',
-                role: 'Campaign lead',
-                title: 'Spring campaign',
-            },
-            authorContent: {
-                ask: 'Approve the new subject line for the spring email.',
-                answer: 'Done. The subject line is updated in the Spring campaign copy and shared with the Marketing team.',
-                card: {
-                    title: 'Spring campaign copy',
-                    label: 'Subject line',
-                    before: 'Spring is here',
-                    after: 'Fresh starts, one page at a time',
-                    meta: 'Marketing team · edited just now',
-                },
-            },
-            reader: {
-                skin: 'cursor',
-                tool: 'cursor',
-                role: 'Marketer',
-                title: 'Spring email',
-            },
-            readerContent: {
-                ask: 'Draft the spring launch email.',
-                intro: 'Here is the draft plan.',
-                before: [],
-                change: {
-                    prefix: 'Use the subject line',
-                    before: 'Spring is here',
-                    after: 'Fresh starts, one page at a time',
-                },
-                after: ['Add the sign-up link'],
-                read: 'Read the latest Spring campaign copy',
-            },
-        },
+        frame: backgroundPair('light-10-ridges', 'dark-07-valley'),
+        author: 'Campaign lead',
+        writer: 'claude',
+        reader: 'Marketer',
+        tool: 'cursor',
+        title: 'Spring campaign copy',
+        label: 'Subject line',
+        before: 'Spring is here',
+        after: 'Fresh starts, one page at a time',
+        ask: 'Draft the spring campaign email.',
+        action: 'Use the subject line',
+        suffix: '.',
     },
     {
         role: 'Operations',
-        title: 'Everyone’s checklist is the current one.',
-        text: 'An operations lead adds an approval step in ChatGPT. A teammate’s agent in Claude walks the new process, not the old one.',
-        scene: {
-            frame: backgroundPair('light-01-meadow', 'dark-02-pines'),
-            author: {
-                skin: 'codex',
-                tool: 'chatgpt',
-                role: 'Operations lead',
-                title: 'Vendor onboarding',
-            },
-            authorContent: {
-                ask: 'Add a manager approval step to the vendor onboarding steps.',
-                answer: 'Done. Vendor onboarding steps now include a manager approval, and the Operations team has the update.',
-                card: {
-                    title: 'Vendor onboarding steps',
-                    label: 'Step 3',
-                    before: 'Send contract',
-                    after: 'Manager approval',
-                    meta: 'Operations team · edited just now',
-                },
-            },
-            reader: {
-                skin: 'claude',
-                tool: 'claude',
-                role: 'Procurement lead',
-                title: 'New vendor',
-            },
-            readerContent: {
-                ask: 'Walk me through onboarding a new vendor.',
-                intro: 'Here are the steps.',
-                before: [
-                    { text: 'Collect the vendor details', done: true },
-                    { text: 'Check the paperwork', done: true },
-                ],
-                change: {
-                    prefix: 'Step 3:',
-                    before: 'Send contract',
-                    after: 'Manager approval',
-                },
-                after: ['Set up payment'],
-                read: 'Read the latest Vendor onboarding steps',
-            },
-        },
+        frame: backgroundPair('light-01-meadow', 'dark-02-pines'),
+        author: 'Operations lead',
+        writer: 'chatgpt',
+        reader: 'Procurement lead',
+        tool: 'claude',
+        title: 'Vendor onboarding steps',
+        label: 'Step 3',
+        before: 'Send contract',
+        after: 'Manager approval',
+        ask: 'What comes after checking the paperwork?',
+        action: 'Request',
+        suffix: '.',
     },
-];
+] as const;
 
-/** Re-measures the two ends of the connector, in the frame's own pixels,
- * whenever layout or webfonts move them. */
-function useConnector(
-    frame: RefObject<HTMLElement | null>,
-    ends: [
-        RefObject<HTMLElement | null>,
-        RefObject<HTMLElement | null>,
-        RefObject<HTMLElement | null>,
-        RefObject<HTMLElement | null>,
-    ],
-): { d: string; a: [number, number]; b: [number, number] } | null {
-    const [geometry, setGeometry] = useState<{
-        d: string;
-        a: [number, number];
-        b: [number, number];
-    } | null>(null);
-    const [fromWin, fromLine, toWin, toLine] = ends;
-
-    useLayoutEffect(() => {
-        const root = frame.current;
-
-        if (!root) {
-            return;
-        }
-
-        const measure = () => {
-            const a = fromWin.current;
-            const al = fromLine.current;
-            const b = toWin.current;
-            const bl = toLine.current;
-
-            if (!a || !al || !b || !bl) {
-                return;
-            }
-
-            const origin = root.getBoundingClientRect();
-            const aw = a.getBoundingClientRect();
-            const alr = al.getBoundingClientRect();
-            const bw = b.getBoundingClientRect();
-            const blr = bl.getBoundingClientRect();
-            const ax = aw.right - origin.left;
-            const ay = alr.top + alr.height / 2 - origin.top;
-            const bx = bw.left - origin.left;
-            const by = blr.top + blr.height / 2 - origin.top;
-            const mid = (ax + bx) / 2;
-
-            setGeometry({
-                d: `M ${ax.toFixed(1)} ${ay.toFixed(1)} C ${mid.toFixed(1)} ${ay.toFixed(1)}, ${mid.toFixed(1)} ${by.toFixed(1)}, ${bx.toFixed(1)} ${by.toFixed(1)}`,
-                a: [ax, ay],
-                b: [bx, by],
-            });
-        };
-
-        measure();
-
-        const observer =
-            typeof ResizeObserver === 'undefined'
-                ? null
-                : new ResizeObserver(measure);
-
-        observer?.observe(root);
-        [fromWin, fromLine, toWin, toLine].forEach((ref) => {
-            if (ref.current) {
-                observer?.observe(ref.current);
-            }
-        });
-        document.fonts?.ready.then(measure);
-        window.addEventListener('resize', measure);
-
-        return () => {
-            observer?.disconnect();
-            window.removeEventListener('resize', measure);
-        };
-    }, [frame, fromWin, fromLine, toWin, toLine]);
-
-    return geometry;
-}
-
-function UseSceneWindows({ scene }: { scene: UseScene }) {
-    const frame = useRef<HTMLDivElement>(null);
-    const winA = useRef<HTMLDivElement>(null);
-    const source = useRef<HTMLSpanElement>(null);
-    const winB = useRef<HTMLDivElement>(null);
-    const target = useRef<HTMLDivElement>(null);
-    const connector = useConnector(frame, [winA, source, winB, target]);
-    const fade = useId();
+function WorkflowScene({
+    current,
+    t,
+}: {
+    current: (typeof workflows)[number];
+    t: number;
+}) {
+    const edit = progress(t, beat, beat);
+    const shared = progress(t, 3 * beat, beat);
+    const retrieve = progress(t, 4 * beat, 2 * beat);
+    const apply = progress(t, 7 * beat, beat);
 
     return (
         <div
-            ref={frame}
-            className="aw-frame"
+            className="workflow-stage"
             style={
                 {
-                    '--frame-light': `url(${scene.frame.light})`,
-                    '--frame-dark': `url(${scene.frame.dark})`,
+                    '--light': `url(${current.frame.light})`,
+                    '--dark': `url(${current.frame.dark})`,
+                    '--transfer': retrieve,
                 } as CSSProperties
             }
-            aria-hidden="true"
         >
-            <AgentWindow side={scene.author} winRef={winA}>
-                <AuthorMessages
-                    side={scene.author}
-                    content={scene.authorContent}
-                    sourceRef={source}
-                />
-            </AgentWindow>
-            {connector && (
-                <svg className="up-flow" aria-hidden="true">
-                    <defs>
-                        <linearGradient
-                            id={fade}
-                            gradientUnits="userSpaceOnUse"
-                            x1={connector.a[0]}
-                            x2={connector.b[0]}
-                            y1="0"
-                            y2="0"
-                        >
-                            <stop
-                                offset="0"
-                                stopColor="#701a24"
-                                stopOpacity="0"
-                            />
-                            <stop
-                                offset="0.2"
-                                stopColor="#701a24"
-                                stopOpacity="0.85"
-                            />
-                            <stop
-                                offset="0.8"
-                                stopColor="#701a24"
-                                stopOpacity="0.85"
-                            />
-                            <stop
-                                offset="1"
-                                stopColor="#701a24"
-                                stopOpacity="0"
-                            />
-                        </linearGradient>
-                    </defs>
-                    <path className="up-wire" d={connector.d} />
-                    <path
-                        className="up-stream"
-                        d={connector.d}
-                        pathLength={1}
-                        stroke={`url(#${fade})`}
-                    />
-                    <path className="up-pulse" d={connector.d} pathLength={1} />
-                    <circle
-                        className="up-ring up-ring-a"
-                        cx={connector.a[0]}
-                        cy={connector.a[1]}
-                        r="5"
-                    />
-                    <circle
-                        className="up-ring up-ring-b"
-                        cx={connector.b[0]}
-                        cy={connector.b[1]}
-                        r="5"
-                    />
-                    <circle
-                        className="up-port up-port-a"
-                        cx={connector.a[0]}
-                        cy={connector.a[1]}
-                        r="5"
-                    />
-                    <circle
-                        className="up-port up-port-b"
-                        cx={connector.b[0]}
-                        cy={connector.b[1]}
-                        r="5"
-                    />
-                </svg>
-            )}
-            <AgentWindow side={scene.reader} winRef={winB}>
-                <ReaderMessages
-                    side={scene.reader}
-                    content={scene.readerContent}
-                    targetRef={target}
-                />
-            </AgentWindow>
+            <div
+                className="workflow-window"
+                style={{
+                    transform: `translateY(${-8 * Math.sin(Math.PI * edit)}px)`,
+                }}
+            >
+                <b>
+                    <AiToolIcon tool={current.writer} size={23} />
+                    {current.author}
+                </b>
+                <h3>{current.title}</h3>
+                <p>
+                    {current.label}{' '}
+                    <del
+                        style={{
+                            textDecorationColor: `color-mix(in srgb, var(--ox) ${edit * 100}%, transparent)`,
+                        }}
+                    >
+                        {current.before}
+                    </del>{' '}
+                    <strong style={{ opacity: edit }}>{current.after}</strong>
+                </p>
+                <small style={{ opacity: shared }}>
+                    ✓ Shared with the team
+                </small>
+            </div>
+            <div className="transfer" aria-hidden="true" />
+            <div
+                className="workflow-window"
+                style={{
+                    transform: `translateY(${-8 * Math.sin(Math.PI * apply)}px)`,
+                }}
+            >
+                <b>
+                    <AiToolIcon tool={current.tool} size={23} />
+                    {current.reader}
+                </b>
+                <p className="question">{current.ask}</p>
+                <small style={{ opacity: retrieve }}>
+                    ✓ Read {current.title}
+                </small>
+                <p style={{ opacity: apply }}>
+                    {current.action} <strong>{current.after}</strong>
+                    {current.suffix}
+                </p>
+            </div>
         </div>
     );
 }
 
-function UseCaseRow({ useCase }: { useCase: UseCase }) {
-    const row = useRef<HTMLElement>(null);
-    const [armed, setArmed] = useState(false);
-    const [seen, setSeen] = useState(false);
-
-    useEffect(() => {
-        const node = row.current;
-
-        if (!node || typeof IntersectionObserver === 'undefined') {
-            return;
-        }
-
-        /* Arm early, while the row is still below the fold, so its animations
-           hold their start state before anyone can see it. Play only once the
-           row is actually in view. */
-        const arm = new IntersectionObserver(
-            ([entry]) => {
-                if (entry.isIntersecting) {
-                    /* Only a row that is still below the fold may arm; one
-                       that first appears already in view stays finished. */
-                    if (entry.boundingClientRect.top >= window.innerHeight) {
-                        setArmed(true);
-                    }
-
-                    arm.disconnect();
-                }
-            },
-            { rootMargin: '0px 0px 60% 0px' },
-        );
-        const play = new IntersectionObserver(
-            ([entry]) => {
-                if (entry.isIntersecting) {
-                    setSeen(true);
-                    play.disconnect();
-                }
-            },
-            { threshold: 0.4 },
-        );
-
-        arm.observe(node);
-        play.observe(node);
-
-        return () => {
-            arm.disconnect();
-            play.disconnect();
-        };
-    }, []);
+function Workflows() {
+    const [selected, select] = useState(0);
+    const tabs = useRef<HTMLDivElement>(null);
+    const current = workflows[selected];
 
     return (
-        <article
-            ref={row}
-            className="usecase"
-            data-armed={armed ? 'true' : undefined}
-            data-seen={seen ? 'true' : undefined}
-        >
-            <div className="usecase-copy">
-                <span className="role">{useCase.role}</span>
-                <h3>{useCase.title}</h3>
-                <p>{useCase.text}</p>
+        <section className="use pad rule" id="use">
+            <h2>How teams use Artfct</h2>
+            <div
+                role="tablist"
+                ref={tabs}
+                aria-label="Team workflows"
+                onKeyDown={(event) => {
+                    const count = workflows.length;
+                    const destinations: Record<string, number> = {
+                        ArrowLeft: (selected + count - 1) % count,
+                        ArrowRight: (selected + 1) % count,
+                        Home: 0,
+                        End: count - 1,
+                    };
+                    const index = destinations[event.key];
+
+                    if (index === undefined) {
+                        return;
+                    }
+
+                    event.preventDefault();
+                    tabs.current?.querySelectorAll('button')[index]?.focus();
+                }}
+            >
+                {workflows.map(({ role }, index) => (
+                    <button
+                        type="button"
+                        key={role}
+                        role="tab"
+                        aria-selected={selected === index}
+                        tabIndex={selected === index ? 0 : -1}
+                        id={'tab-' + role}
+                        aria-controls={'panel-' + role}
+                        onFocus={() => select(index)}
+                        onClick={() => select(index)}
+                    >
+                        {role}
+                    </button>
+                ))}
             </div>
-            <UseSceneWindows scene={useCase.scene} />
-        </article>
+            {workflows.map(({ role }, index) => (
+                <div
+                    key={role}
+                    role="tabpanel"
+                    aria-labelledby={'tab-' + role}
+                    id={'panel-' + role}
+                    tabIndex={0}
+                    hidden={index !== selected}
+                >
+                    {index === selected && (
+                        <Scene name={role + ' workflow'} duration={10 * beat}>
+                            {(t) => <WorkflowScene current={current} t={t} />}
+                        </Scene>
+                    )}
+                </div>
+            ))}
+        </section>
     );
 }
 
@@ -520,13 +239,14 @@ type ConnectGuide = { id: string; label: string };
 type LatestPost = { slug: string; title: string };
 
 type LandingProps = {
+    answers: Record<string, { question: string; answer: string }>;
     agentSetupPrompt: string;
     connectGuides: ConnectGuide[];
     latestPosts: LatestPost[];
 };
 
 /* Questions agent-native teams search for (RUB-494), each with the posts
-   that answer it. Setup links live in "Connect your agent" just below. */
+   that answer it. */
 const GUIDES: {
     title: string;
     text: string;
@@ -549,7 +269,7 @@ const GUIDES: {
     },
     {
         title: 'Search your team’s AI artifacts, with sources',
-        text: 'Any connected agent can search by meaning, read the right part and link back to where it came from.',
+        text: 'Any connected agent can search your artifacts, read the right part and link back to where it came from.',
         posts: [
             {
                 label: 'Finding what your AI already made',
@@ -699,11 +419,11 @@ function PricingSection({
 }
 
 export default function Landing({
+    answers,
     agentSetupPrompt,
     connectGuides,
     latestPosts,
 }: LandingProps) {
-    const story = useStory();
     const navMenu = useRef<HTMLDetailsElement>(null);
     const { isAuthenticated, accountLabel, accountUrl } = useAccountNav();
     const signUpUrl = isAuthenticated
@@ -787,11 +507,9 @@ export default function Landing({
                                 <span>what the others made.</span>
                             </h1>
                             <p className="lede">
-                                Artfct indexes every AI artifact your agents
-                                publish: reports, specs, tables and mockups.
-                                Claude, Cursor, Codex and ChatGPT can search
-                                across your team’s work, read the right part and
-                                cite where it came from.
+                                Share a report, spec, table or mockup in Artfct.
+                                Your team’s AI tools can find it, read it and
+                                cite the source.
                             </p>
                             <div className="cta">
                                 <Button asChild className="btn btn-primary">
@@ -809,75 +527,65 @@ export default function Landing({
                                 </a>
                             </div>
                         </header>
-                        <StoryStage story={story} />
+                        <StoryStage />
                     </div>
 
-                    <div className="strip rule">
-                        <div className="lab">
-                            Works with the AI tools your team already uses.
+                    <ToolOrbit />
+                    <Problem />
+                    <StorySteps />
+                    <ArtifactsDemo />
+                    <PluginDemo />
+                    <Workflows />
+                    <section className="control band rule" id="control">
+                        <div>
+                            <h2 className="two">
+                                You control who can see your work.
+                            </h2>
+                            <p className="lede">
+                                Your team can switch AI tools and keep its
+                                knowledge base in Artfct.
+                            </p>
                         </div>
-                        <div className="names">
-                            <Link
-                                href={connectRoutes.show('connect-claude').url}
-                            >
-                                <AiToolIcon tool="claude" size={26} />
-                                Claude
-                            </Link>
-                            <Link
-                                href={connectRoutes.show('connect-chatgpt').url}
-                            >
-                                <AiToolIcon tool="chatgpt" size={26} />
-                                ChatGPT
-                            </Link>
-                            <Link
-                                href={connectRoutes.show('connect-vscode').url}
-                            >
-                                <AiToolIcon tool="copilot" size={26} />
-                                Copilot
-                            </Link>
-                            <Link
-                                href={connectRoutes.show('connect-cursor').url}
-                            >
-                                <AiToolIcon tool="cursor" size={26} />
-                                Cursor
-                            </Link>
-                            <Link
-                                className="more"
-                                href={connectRoutes.show('connect-other').url}
-                            >
-                                and other AI tools
-                            </Link>
-                        </div>
-                    </div>
-
-                    <section className="guides pad rule" id="guides">
-                        <div className="guide-list">
-                            {GUIDES.map((guide) => (
-                                <div key={guide.title} className="guide">
-                                    <h2>{guide.title}</h2>
-                                    <p>{guide.text}</p>
-                                    {guide.posts.length > 0 && (
-                                        <ul>
-                                            {guide.posts.map((post) => (
-                                                <li key={post.slug}>
-                                                    <Link
-                                                        href={
-                                                            blogRoutes.show(
-                                                                post.slug,
-                                                            ).url
-                                                        }
-                                                    >
-                                                        {post.label}{' '}
-                                                        <span className="arrow">
-                                                            →
-                                                        </span>
-                                                    </Link>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    )}
-                                </div>
-                            ))}
+                        <div className="r">
+                            <ul>
+                                <li>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z" />
+                                    </svg>
+                                    <div>
+                                        <b>Sharing is your choice</b>
+                                        <span>
+                                            Nothing goes into the knowledge base
+                                            unless someone shares it.
+                                        </span>
+                                    </div>
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <circle cx="9" cy="8" r="3" />
+                                        <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11a3 3 0 100-6M21 20c0-2.5-1.5-4.6-3.6-5.5" />
+                                    </svg>
+                                    <div>
+                                        <b>Admins manage access</b>
+                                        <span>
+                                            Team admins decide who is on the
+                                            team.
+                                        </span>
+                                    </div>
+                                </li>
+                                <li>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M4 12h16M4 6h16M4 18h10" />
+                                    </svg>
+                                    <div>
+                                        <b>Answers show their sources</b>
+                                        <span>
+                                            Team members with access can open
+                                            the work an answer came from.
+                                        </span>
+                                    </div>
+                                </li>
+                            </ul>
                         </div>
                     </section>
 
@@ -915,101 +623,6 @@ export default function Landing({
                         </ol>
                     </section>
 
-                    <section className="statement pad rule">
-                        <h2 className="two">
-                            Your team uses many AI tools.{' '}
-                            <span>
-                                What each one makes stays locked inside it.
-                            </span>
-                        </h2>
-                        <p className="def">
-                            <b>Artifact:</b> any report, table, document or
-                            mockup your AI makes. Artfct brings them together
-                            and puts them in reach of every tool.
-                        </p>
-                    </section>
-
-                    <StorySteps story={story} />
-
-                    <section className="control band rule" id="control">
-                        <div>
-                            <h2 className="two">
-                                Change AI tools.{' '}
-                                <span>Keep everything they made.</span>
-                            </h2>
-                            <p className="lede">
-                                Your team’s knowledge base belongs to your
-                                company, not to any one vendor. Use whichever AI
-                                tools you like; where the work is kept and who
-                                can see it is up to you.
-                            </p>
-                        </div>
-                        <div className="r">
-                            <ul>
-                                <li>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                                        <path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z" />
-                                    </svg>
-                                    <div>
-                                        <b>Sharing is your choice</b>
-                                        <span>
-                                            Nothing goes into the knowledge base
-                                            unless someone shares it.
-                                        </span>
-                                    </div>
-                                </li>
-                                <li>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                                        <circle cx="9" cy="8" r="3" />
-                                        <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11a3 3 0 100-6M21 20c0-2.5-1.5-4.6-3.6-5.5" />
-                                    </svg>
-                                    <div>
-                                        <b>Admins manage access</b>
-                                        <span>
-                                            Team admins decide who is on the
-                                            team.
-                                        </span>
-                                    </div>
-                                </li>
-                                <li>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                                        <path d="M4 12h16M4 6h16M4 18h10" />
-                                    </svg>
-                                    <div>
-                                        <b>Answers show their sources</b>
-                                        <span>
-                                            Anyone can open the work an answer
-                                            came from.
-                                        </span>
-                                    </div>
-                                </li>
-                            </ul>
-                        </div>
-                    </section>
-
-                    <section className="use pad rule" id="use">
-                        <div className="head">
-                            <div>
-                                <h2 className="two">
-                                    Made for whoever makes things with AI.{' '}
-                                    <span>Not just engineers.</span>
-                                </h2>
-                            </div>
-                            <p className="lede">
-                                Whatever your team’s AI makes, every agent on
-                                the team works from the latest version.
-                            </p>
-                        </div>
-                        <div className="usecases">
-                            {USE_CASES.map((useCase) => (
-                                <UseCaseRow
-                                    key={useCase.role}
-                                    useCase={useCase}
-                                />
-                            ))}
-                        </div>
-                    </section>
-
                     <PricingSection
                         accountLabel={accountLabel}
                         accountUrl={accountUrl}
@@ -1017,10 +630,7 @@ export default function Landing({
                     />
 
                     <section className="close pad rule">
-                        <h2 className="two">
-                            Start sharing{' '}
-                            <span>what your team’s AI makes.</span>
-                        </h2>
+                        <ClosingTitle />
                         <p className="lede">
                             Sign up, connect your AI tools once, and share
                             what’s worth keeping.
@@ -1035,6 +645,59 @@ export default function Landing({
                                     <span className="arrow">→</span>
                                 </Link>
                             </Button>
+                        </div>
+                    </section>
+                    <section
+                        id="questions"
+                        className="pad rule landing-questions"
+                        aria-labelledby="questions-title"
+                    >
+                        <h2 id="questions-title">Questions about Artfct</h2>
+                        <div>
+                            {Object.entries(answers).map(
+                                ([id, { question, answer }]) => (
+                                    <article id={id} key={id}>
+                                        <h3>{question}</h3>
+                                        <p>{answer}</p>
+                                    </article>
+                                ),
+                            )}
+                            <p>
+                                <Link href={connectRoutes.index().url}>
+                                    Setup guides →
+                                </Link>{' '}
+                                <Link href={docs.url()}>Documentation →</Link>
+                            </p>
+                        </div>
+                    </section>
+                    <section className="guides pad rule" id="guides">
+                        <div className="guide-list">
+                            {GUIDES.map((guide) => (
+                                <div key={guide.title} className="guide">
+                                    <h2>{guide.title}</h2>
+                                    <p>{guide.text}</p>
+                                    {guide.posts.length > 0 && (
+                                        <ul>
+                                            {guide.posts.map((post) => (
+                                                <li key={post.slug}>
+                                                    <Link
+                                                        href={
+                                                            blogRoutes.show(
+                                                                post.slug,
+                                                            ).url
+                                                        }
+                                                    >
+                                                        {post.label}{' '}
+                                                        <span className="arrow">
+                                                            →
+                                                        </span>
+                                                    </Link>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+                            ))}
                         </div>
                     </section>
                 </main>

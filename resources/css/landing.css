@@ -1,184 +1,6 @@
 /* Oxblood & Bone landing page (see DESIGN.md). Everything is scoped to
    `.landing`, so the app keeps its own styles. */
 
-@keyframes landing-rise {
-    from {
-        transform: translateY(18px);
-    }
-}
-
-@keyframes landing-blink {
-    50% {
-        opacity: 0;
-    }
-}
-
-@keyframes landing-pulse {
-    40% {
-        transform: translateX(4px);
-    }
-}
-
-@keyframes use-grow {
-    from {
-        transform: scaleX(0);
-    }
-}
-
-@keyframes use-thread {
-    0% {
-        transform: scaleY(0);
-    }
-
-    30%,
-    55% {
-        transform: scaleY(0.62);
-    }
-
-    85% {
-        transform: scaleY(1);
-    }
-}
-
-@keyframes use-swap-out {
-    0%,
-    45% {
-        opacity: 1;
-    }
-
-    100% {
-        opacity: 0;
-    }
-}
-
-@keyframes use-swap-in {
-    0%,
-    45% {
-        opacity: 0;
-    }
-
-    100% {
-        opacity: 1;
-    }
-}
-
-@keyframes use-match {
-    0% {
-        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ox) 0%, transparent);
-    }
-
-    30% {
-        box-shadow: 0 0 0 4px color-mix(in srgb, var(--ox) 28%, transparent);
-        border-color: var(--ox);
-    }
-
-    100% {
-        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ox) 0%, transparent);
-    }
-}
-
-@keyframes use-appear {
-    from {
-        opacity: 0;
-        transform: translateY(12px);
-    }
-}
-
-@keyframes use-land {
-    from {
-        opacity: 0;
-        transform: translateX(48px);
-    }
-}
-
-@keyframes use-sweep {
-    from {
-        background-size: 0% 100%;
-        color: var(--ink);
-    }
-}
-
-@keyframes use-glow {
-    0%,
-    100% {
-        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ox) 0%, transparent);
-    }
-
-    40% {
-        box-shadow: 0 0 0 5px color-mix(in srgb, var(--ox) 30%, transparent);
-    }
-}
-
-@keyframes use-stream {
-    to {
-        stroke-dashoffset: -0.3;
-    }
-}
-
-@keyframes use-fade {
-    to {
-        opacity: 1;
-    }
-}
-
-@keyframes use-pulse {
-    0% {
-        stroke-dashoffset: 0.16;
-        opacity: 1;
-    }
-
-    92% {
-        opacity: 1;
-    }
-
-    100% {
-        stroke-dashoffset: -0.84;
-        opacity: 0;
-    }
-}
-
-@keyframes use-ping {
-    0%,
-    30% {
-        stroke: var(--ox);
-    }
-
-    100% {
-        stroke: var(--ink-3);
-    }
-}
-
-@keyframes use-ring {
-    0% {
-        transform: scale(1);
-        opacity: 0.7;
-    }
-
-    100% {
-        transform: scale(3);
-        opacity: 0;
-    }
-}
-
-@keyframes use-unstrike {
-    from {
-        text-decoration-color: transparent;
-        color: var(--ink);
-    }
-}
-
-@keyframes use-settle {
-    from {
-        transform: scale(0.8);
-    }
-}
-
-@keyframes landing-draw {
-    from {
-        transform: scaleX(0);
-    }
-}
-
 .landing {
     --bone: light-dark(#f7f5f2, #1b1a18);
     --paper: light-dark(#fbfaf8, #222120);
@@ -467,8 +289,8 @@
 
     & .herosplit {
         display: grid;
-        grid-template-columns: minmax(0, 4.6fr) minmax(0, 7.4fr);
-        height: calc(100svh - 68px - var(--strip-h, 52px));
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        height: calc(100svh - 68px - 150px);
         min-height: 440px;
     }
 
@@ -488,7 +310,7 @@
 
     & .hero h1 {
         max-width: none;
-        font-size: clamp(36px, min(5vw, 8.4vh), 72px);
+        font-size: clamp(36px, min(4.1vw, 7.8vh), 70px);
         line-height: 1;
     }
 
@@ -506,55 +328,6 @@
         display: flex;
         gap: 12px;
         flex-wrap: wrap;
-    }
-
-    /* tool strip: one slim line */
-    & .strip {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px clamp(20px, 3vw, 40px);
-        padding: 14px clamp(20px, 5vw, 64px);
-    }
-
-    & .strip .lab {
-        font: 500 14px var(--sans);
-        color: var(--ink-3);
-    }
-
-    & .strip .names {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 4px clamp(16px, 2.4vw, 32px);
-        font: 500 16px var(--sans);
-        color: var(--ink-2);
-    }
-
-    & .strip .names > a {
-        color: inherit;
-        text-decoration: none;
-    }
-
-    & .strip .names > a:hover {
-        color: var(--ink);
-    }
-
-    & .strip .names > :not(.more) {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-    }
-
-    & .strip .names > :not(.more) svg {
-        flex: none;
-        width: 20px;
-        height: 20px;
-    }
-
-    & .strip .names .more {
-        font: 400 14px var(--sans);
-        color: var(--ink-3);
     }
 
     /* guides: questions the audience searches, linked to setup and posts */
@@ -752,246 +525,132 @@
         text-underline-offset: 3px;
     }
 
-    /* statement and comparison */
-    & .statement {
-        padding-block: 72px 28px;
-    }
-
-    & .statement h2 {
-        max-width: 22ch;
-        margin-top: 18px;
-    }
-
-    & .statement .def {
-        margin: 18px 0 0;
-        color: var(--ink-2);
-        max-width: 60ch;
-    }
-
-    /* use cases */
     & .use {
-        padding-block: 96px;
+        padding-block: clamp(54px, 7vw, 96px);
     }
 
-    & .use .head {
-        display: grid;
-        grid-template-columns: 1.5fr 1fr;
-        gap: 48px;
-        align-items: end;
-        margin-bottom: 24px;
+    & .use h2 {
+        font-size: clamp(38px, 5.2vw, 76px);
     }
 
-    & .use .head h2 {
-        margin-top: 14px;
-        max-width: 15ch;
-        font-size: clamp(40px, 5.6vw, 80px);
-        line-height: 0.98;
-        letter-spacing: -0.02em;
-    }
-
-    & .usecases {
+    & .use [role='tablist'] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px clamp(14px, 3vw, 44px);
+        margin: 24px 0;
         border-bottom: 1px solid var(--line);
     }
 
-    & .usecase {
-        display: grid;
-        grid-template-columns: 1fr 1.1fr;
-        gap: clamp(32px, 6vw, 96px);
-        align-items: center;
-        padding-block: 56px;
-        border-top: 1px solid var(--line);
+    & .use [role='tab'] {
+        padding: 12px 0;
+        font-size: clamp(14px, 1.3vw, 18px);
+        font-weight: 600;
+        min-height: 44px;
+        color: var(--ink-2);
+        border-bottom: 2px solid transparent;
+        cursor: pointer;
     }
 
-    & .role {
-        font-size: 12px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        font-weight: 600;
+    & .use [role='tab']:hover,
+    & .use [aria-selected='true'] {
+        color: var(--ox);
+        border-color: currentColor;
+    }
+
+    & .workflow-stage {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 12% minmax(0, 1fr);
+        align-items: center;
+        background: var(--well) var(--light) center/cover;
+        border-radius: 14px;
+        padding: clamp(42px, 6vw, 94px) clamp(24px, 5vw, 88px);
+        content-visibility: auto;
+    }
+
+    & .workflow-window {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        justify-content: center;
+        min-height: clamp(290px, 22vw, 348px);
+        background: var(--paper);
+        padding: clamp(20px, 2.4vw, 42px);
+        border-radius: 12px;
+        box-shadow: 0 18px 44px #19121224;
+        font-size: clamp(15px, 1.25vw, 20px);
+    }
+
+    & .workflow-window b {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--line);
+        color: var(--ink-2);
+        font-size: 0.9em;
+    }
+
+    & .workflow-window h3 {
+        font-size: clamp(24px, 2.5vw, 42px);
+        line-height: 1.05;
+    }
+
+    & .workflow-window del {
+        margin-inline: 5px;
+        color: var(--ink-3);
+        text-decoration-thickness: 2px;
+    }
+
+    & .workflow-window strong {
         color: var(--ox);
     }
 
-    & .usecase h3 {
-        margin-top: 12px;
-        font-size: clamp(26px, 3vw, 38px);
-        line-height: 1.08;
-        letter-spacing: -0.015em;
+    & .workflow-window small {
+        font-weight: 650;
+        color: var(--ok);
+        font-size: 0.85em;
     }
 
-    & .usecase-copy p {
-        margin: 16px 0 0;
-        max-width: 44ch;
-        color: var(--ink-2);
+    & .workflow-window .question {
+        align-self: end;
+        padding: 9px 16px;
+        border-radius: 15px 15px 3px 15px;
+        background: var(--well);
     }
 
-    /* A wide row: two agent sessions side by side. A change made in one
-       is already in the other's work. */
-    & .usecase {
-        grid-template-columns: 1fr;
-        gap: 36px;
+    & .transfer {
+        height: 3px;
+        background: #ffffff95;
     }
 
-    & .usecase .usecase-copy {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        grid-template-rows: auto auto;
-        column-gap: clamp(24px, 5vw, 80px);
-        align-items: end;
-    }
-
-    & .usecase .usecase-copy .role,
-    & .usecase .usecase-copy h3 {
-        grid-column: 1;
-    }
-
-    & .usecase .usecase-copy p {
-        grid-column: 2;
-        grid-row: 1 / span 2;
-        margin: 0;
-        max-width: 48ch;
-    }
-
-    & .aw-frame {
-        position: relative;
-        border-radius: 16px;
-        overflow: hidden;
-        background-size: cover;
-        background-position: center;
-
-        height: clamp(450px, 40vw, 580px);
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: clamp(56px, 10vw, 150px);
-        padding: clamp(18px, 2.6vw, 34px) clamp(18px, 3.4vw, 48px);
-        align-items: stretch;
-    }
-
-    /* The windows scale from their own width, so the stage grows with the
-       wider frame instead of cropping them. */
-    @media (min-width: 1440px) {
-        & .aw-frame {
-            height: 680px;
-        }
-    }
-
-    @media (min-width: 1920px) {
-        & .aw-frame {
-            height: 810px;
-        }
-    }
-
-    /* The connector stays at rest, so the static frame still tells the
-       story. A short pulse travels it once when the row is seen. */
-    & .up-flow {
-        position: absolute;
-        inset: 0;
-        width: 100%;
+    & .transfer::after {
+        content: '';
+        display: block;
+        background: var(--ox-fill);
         height: 100%;
-        pointer-events: none;
-        z-index: 2;
-        overflow: visible;
+        transform-origin: left;
+        transform: scaleX(var(--transfer));
     }
 
-    & .up-wire,
-    & .up-pulse {
-        fill: none;
-        stroke-linecap: round;
-    }
-
-    & .up-wire {
-        stroke: rgb(255 255 255 / 0.9);
-        stroke-width: 2.5;
-    }
-
-    & .up-pulse {
-        stroke: var(--ox);
-        stroke-width: 3;
-        stroke-dasharray: 0.16 1;
-        stroke-dashoffset: 0.16;
-        opacity: 0;
-    }
-
-    /* After the first pulse, context keeps moving along the wire. */
-    & .up-stream {
-        fill: none;
-        stroke-width: 3;
-        stroke-linecap: round;
-        stroke-dasharray: 0.1 0.2;
-        opacity: 0;
-    }
-
-    & .up-ring {
-        fill: none;
-        stroke: var(--ox);
-        stroke-width: 2;
-        opacity: 0;
-        transform-box: fill-box;
-        transform-origin: center;
-    }
-
-    & .up-port {
-        fill: var(--paper);
-        stroke: var(--ink-3);
-        stroke-width: 2;
-        transform-box: fill-box;
-        transform-origin: center;
-    }
-
-    & .usecase[data-armed] .up-d1 {
-        animation: use-unstrike 0.25s cubic-bezier(0.2, 0, 0, 1) 0.2s backwards;
-    }
-
-    & .usecase[data-armed] .up-i1 {
-        animation: use-appear 0.25s cubic-bezier(0.2, 0, 0, 1) 0.35s backwards;
-    }
-
-    & .usecase[data-armed] .up-edited {
-        animation: use-appear 0.3s cubic-bezier(0.2, 0, 0, 1) 0.55s backwards;
-    }
-
-    & .usecase[data-armed] .up-port-a {
-        animation: use-ping 0.6s ease 0.7s;
-    }
-
-    & .usecase[data-armed] .up-ring-a {
-        animation: use-ring 0.6s cubic-bezier(0.2, 0, 0, 1) 0.7s;
-    }
-
-    /* The pulse travels 0.75s to 1.45s; everything after is timed from
-       its arrival. */
-    & .usecase[data-armed] .up-pulse {
-        animation: use-pulse 0.7s cubic-bezier(0.65, 0, 0.35, 1) 0.75s;
-    }
-
-    & .usecase[data-armed] .up-port-b {
-        animation: use-ping 0.6s ease 1.45s;
-    }
-
-    & .usecase[data-armed] .up-ring-b {
-        animation: use-ring 0.6s cubic-bezier(0.2, 0, 0, 1) 1.45s;
-    }
-
-    & .usecase[data-armed] .up-read {
-        animation: use-appear 0.25s cubic-bezier(0.2, 0, 0, 1) 1.5s backwards;
-    }
-
-    & .usecase[data-armed] .up-d2 {
-        animation: use-unstrike 0.25s cubic-bezier(0.2, 0, 0, 1) 1.6s backwards;
-    }
-
-    & .usecase[data-armed] .up-i2 {
-        animation: use-appear 0.25s cubic-bezier(0.2, 0, 0, 1) 1.7s backwards;
-    }
-
-    & .usecase[data-armed] .up-stream {
-        animation:
-            use-fade 0.6s ease 1.7s forwards,
-            use-stream 1.5s linear 1.7s infinite;
-    }
-
-    /* Armed but not yet in view: hold every animation at its start. */
-    & .usecase[data-armed]:not([data-seen]) *,
-    & .usecase[data-armed]:not([data-seen]) *::before {
-        animation-play-state: paused !important;
+    @media (max-width: 760px) {
+        & .workflow-stage {
+            grid-template-columns: minmax(0, 1fr);
+            padding: 24px 14px 54px;
+        }
+        & .workflow-window {
+            min-height: 0;
+            gap: 10px;
+            padding: 18px;
+        }
+        & .transfer {
+            height: 32px;
+            width: 3px;
+            justify-self: center;
+        }
+        & .transfer::after {
+            transform-origin: top;
+            transform: scaleY(var(--transfer));
+        }
     }
 
     /* control */
@@ -1199,11 +858,6 @@
         text-align: center;
     }
 
-    & .close h2 {
-        margin-inline: auto;
-        max-width: 18ch;
-    }
-
     & .close .lede {
         margin: 18px auto 28px;
     }
@@ -1270,12 +924,12 @@
 
         & .herosplit {
             display: block;
+            height: auto;
             min-height: 0;
         }
 
         & .hero {
             display: block;
-            padding-right: 0;
             padding-block: 40px 32px;
         }
 
@@ -1288,17 +942,9 @@
             font-size: 17px;
         }
 
-        & .strip,
         & .control,
-        & .use .head,
-        & .usecase,
         & .plans {
             grid-template-columns: 1fr;
-        }
-
-        & .strip .lab {
-            border-right: 0;
-            border-bottom: 1px solid var(--line);
         }
 
         & .control .r,
@@ -1311,45 +957,6 @@
             border-top: 0;
         }
 
-        &.landing .aw-frame {
-            grid-template-columns: 1fr;
-            height: auto;
-            gap: 28px;
-        }
-
-        & .aw-cell:last-of-type {
-            margin-top: 0;
-        }
-
-        & .aw {
-            flex: none;
-        }
-
-        & .aw-body {
-            flex: none;
-            overflow: visible;
-            padding-bottom: calc(30 * var(--s));
-        }
-
-        & .up-flow {
-            display: none;
-        }
-
-        & .usecase-copy {
-            grid-template-columns: 1fr;
-        }
-
-        & .usecase-copy p {
-            grid-column: 1;
-            grid-row: auto;
-        }
-
-        & .usecase {
-            padding-block: 40px;
-        }
-
-        & .statement,
-        & .use,
         & .plansec,
         & .close {
             padding-block: 64px;
@@ -1409,10 +1016,6 @@
         & * {
             transition: none !important;
         }
-
-        & .usecase * {
-            animation: none !important;
-        }
     }
 }
 
@@ -1431,4 +1034,13 @@
 
 :root.landing-page[data-theme='dark'] {
     color-scheme: dark;
+}
+
+:root[data-theme='dark'] .landing .workflow-stage {
+    background-image: var(--dark);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) .landing .workflow-stage {
+        background-image: var(--dark);
+    }
 }
