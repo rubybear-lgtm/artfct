@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 
+import AnalyticsBootstrap from '@/components/analytics-bootstrap';
 import Copyright from '@/components/copyright';
 import { ThemeSwitch } from '@/components/home/theme-switch';
 import { GITHUB } from '@/components/site-chrome';
@@ -433,6 +434,7 @@ export default function AppLayout({
 
     return (
         <div className="flex min-h-screen bg-background text-foreground">
+            <AnalyticsBootstrap />
             <aside
                 aria-label="Sidebar"
                 data-testid="sidebar"
