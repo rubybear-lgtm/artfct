@@ -4,6 +4,10 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ## [Unreleased]
 
+### Changed
+
+- [#258](https://github.com/rubybear-lgtm/artfct/pull/258): Updated the fallback Hugging Face model in `.github/workflows/opencode-review.yml` from `huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017` to `huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1214`. Why: keep CI specialist reviews defaulting to the latest December 14, 2026 DeepSeek V4.1 Flash release (`opencode-go/deepseek-v4.1-flash` already resolves to 1214). Impact: CI specialist review workflow fallback model only; no application runtime or production deployment impact. Verification: `actionlint .github/workflows/opencode-review.yml` (exit 0), `models.dev/api.json` model check, and pre-push release/staging Node test suites (`57/57` + `32/32` passed). Status: pending merge.
+
 ### Added
 
 - [#252](https://github.com/rubybear-lgtm/artfct/pull/252) (RUB-667, RUB-668, RUB-669): Published two launch blog posts (`/blog/artfct-plugin-v1-5` for Artfct plugin v1.5.0 and `/blog/artfct-pstack` for artfct-pstack v0.1.6), added four interactive animated Oxblood & Bone React figures (`plugin-handoff`, `plugin-mcp-librarian`, `pstack-pyramid`, `pstack-pipeline`) to `BlogRenderer` and `BlogShow`, updated `AiToolSetup` (`connect-cursor`) for the native Cursor plugin local install (`~/.cursor/plugins/local/artfct` + `/onboard`) across `/connect`, `/docs`, and `/llms-full.txt`, and updated `laravel/framework` (13.42.0 → 13.46.0) and npm audit dependencies to clear security advisories. Why: announce Artfct plugin v1.5.0 (with native Cursor plugin support from `artfct-plugin#19`), launch `artfct-pstack`, keep Cursor setup docs accurate, and keep security audits green. Impact: two new published posts in `/blog` and `/sitemap.xml`, updated Cursor setup steps on `/connect` and `/docs`, and patched framework/npm advisories; no database or auth/MCP contract changes. Verification: 114 feature tests, 11 browser tests (0 JS errors), `lint-content.py` (0 errors/warnings), `seo-audit.py` (100/100), PHPStan, ESLint, Prettier, TypeScript, Rust workspace, and security audits pass. Status: pending merge.
