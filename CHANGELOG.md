@@ -6,6 +6,8 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Changed
 
+- [#259](https://github.com/rubybear-lgtm/artfct/pull/259): Marks [#254](https://github.com/rubybear-lgtm/artfct/pull/254) (RUB-671) as merged to `develop` at `fd3f8a8f` in `CHANGELOG.md`, matching the [Artfct Release Changelog](https://artfct.dev/a/y0qwyqfntnayc) On develop entry. Why: post-merge ledger hygiene after Ruben merged the PostHog public `/a/*` pageview fix. Impact: documentation only; no runtime change. Verification: ledger search confirms #254 under On develop (artifact v29). Status: pending merge.
+
 - [#258](https://github.com/rubybear-lgtm/artfct/pull/258): Updated the fallback Hugging Face model in `.github/workflows/opencode-review.yml` from `huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017` to `huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1214`. Why: keep CI specialist reviews defaulting to the latest December 14, 2026 DeepSeek V4.1 Flash release (`opencode-go/deepseek-v4.1-flash` already resolves to 1214). Impact: CI specialist review workflow fallback model only; no application runtime or production deployment impact. Verification: `actionlint .github/workflows/opencode-review.yml` (exit 0), `models.dev/api.json` model check, and pre-push release/staging Node test suites (`57/57` + `32/32` passed). Status: pending merge.
 
 ### Added
