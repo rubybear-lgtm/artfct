@@ -153,7 +153,7 @@
                     <h1>Every agent sees what the others made.</h1>
                     <p>Share a report, spec, table or mockup in Artfct. Your team’s AI tools can find it, read it and cite the source.</p>
                     <h2 id="questions">Questions about Artfct</h2>
-                    @foreach ($page['props']['answers'] as $item)
+                    @foreach ($page['props']['answers'] ?? [] as $item)
                         <h3>{{ $item['question'] }}</h3>
                         <p>{{ $item['answer'] }}</p>
                     @endforeach
@@ -162,10 +162,10 @@
                     <h2>Connect your agent</h2>
                     <a href="{{ route('connect.index') }}">Setup guides</a>
                     <a href="{{ route('docs') }}">Documentation</a>
-                    @foreach ($page['props']['connectGuides'] as $guide)
+                    @foreach ($page['props']['connectGuides'] ?? [] as $guide)
                         <a href="{{ route('connect.show', $guide['id']) }}">{{ $guide['label'] }}</a>
                     @endforeach
-                    @foreach ($page['props']['latestPosts'] as $post)
+                    @foreach ($page['props']['latestPosts'] ?? [] as $post)
                         <a href="{{ route('blog.show', $post['slug']) }}">{{ $post['title'] }}</a>
                     @endforeach
                     @break

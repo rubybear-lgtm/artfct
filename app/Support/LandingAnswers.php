@@ -13,7 +13,7 @@ final class LandingAnswers
         ],
         'share-between-tools' => [
             'question' => 'How can I share work between Claude and Cursor?',
-            'answer' => 'Connect Claude and Cursor to the same Artfct workspace. Ask Claude to publish a report for your team. In Cursor, ask for the report by topic and request an answer with a citation.',
+            'answer' => 'Connect Claude and Cursor to the same Artfct team. Ask Claude to publish a report for your team. In Cursor, ask for the report by topic and request an answer with a citation.',
         ],
         'search-artifacts' => [
             'question' => 'What can I search in Artfct?',
@@ -21,7 +21,7 @@ final class LandingAnswers
         ],
         'artfct-plugin' => [
             'question' => 'What does the Artfct plugin add to my chat?',
-            'answer' => 'The Artfct plugin connects your AI to your workspace. In chats that support MCP Apps, you can browse the library, search and preview text. Where supported, “Use in chat” adds a reference. Ask your AI to read the artifact before using it.',
+            'answer' => 'The Artfct plugin connects your AI to your Artfct team. In chats that support MCP Apps, you can browse the library, search and preview text. Where supported, “Use in chat” adds a reference. Ask your AI to read the artifact before using it.',
         ],
         'team-access' => [
             'question' => 'Does Artfct share my chats automatically?',

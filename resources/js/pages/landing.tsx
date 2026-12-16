@@ -254,7 +254,7 @@ const GUIDES: {
 }[] = [
     {
         title: 'Share context between Claude Code and Cursor',
-        text: 'Connect both to the same Artfct workspace. Each one publishes there and searches what the other published.',
+        text: 'Connect both to the same Artfct team. Each one publishes there and searches what the other published.',
         posts: [
             {
                 label: 'Stop them contradicting each other',
@@ -264,7 +264,7 @@ const GUIDES: {
     },
     {
         title: 'Let ChatGPT read what you made in Claude',
-        text: 'Connect both to your Artfct workspace. Share from Claude, and ChatGPT can search for it there.',
+        text: 'Connect both to your Artfct team. Share from Claude, and ChatGPT can search for it there.',
         posts: [],
     },
     {
@@ -598,8 +598,8 @@ export default function Landing({
                         <p className="lede">
                             Paste one prompt into Claude Code, Codex, Cursor,
                             ChatGPT or any agent you use. It finds the steps for
-                            that app, connects to your team’s workspace and asks
-                            you to approve the sign-in.
+                            that app, connects to your Artfct team and asks you
+                            to approve the sign-in.
                         </p>
                         <div className="actions">
                             <CopyPrompt prompt={agentSetupPrompt} />
