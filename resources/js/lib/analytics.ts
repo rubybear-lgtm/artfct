@@ -34,6 +34,8 @@ const URL_PROPERTY_KEYS: Record<string, true> = {
 };
 
 const NON_UTM_CAMPAIGN_KEYS: Record<string, true> = {
+    $fbc: true,
+    $fbp: true,
     _kx: true,
     bfcid: true,
     dclid: true,
@@ -70,7 +72,39 @@ const ELEMENT_ATTRIBUTE_IGNORELIST = [
     'value',
 ];
 
-const URL_NAMED_KEY = /(?:^|[_-])(?:href|url|src)$/i;
+const URL_NAME_PATTERN = /(?:^|[_-])(?:href|url|src)$/i;
+
+const URL_ATTRIBUTE_NAMES: Record<string, true> = {
+    action: true,
+    background: true,
+    cite: true,
+    formaction: true,
+    href: true,
+    longdesc: true,
+    manifest: true,
+    ping: true,
+    poster: true,
+    profile: true,
+    src: true,
+    usemap: true,
+};
+
+function shouldSanitizeAttribute(key: string, value: string): boolean {
+    const attributeName = (
+        key.startsWith('attr__') ? key.slice('attr__'.length) : key
+    ).toLowerCase();
+
+    return (
+        attributeName in URL_ATTRIBUTE_NAMES ||
+        URL_NAME_PATTERN.test(attributeName) ||
+        /^https?:\/\//i.test(value) ||
+        value.startsWith('/') ||
+        value.startsWith('./') ||
+        value.startsWith('../') ||
+        value.startsWith('?') ||
+        value.startsWith('#')
+    );
+}
 
 function isMaskedElementAttributeKey(key: string): boolean {
     if (!key.startsWith('attr__')) {
@@ -109,7 +143,9 @@ function sanitizeElementsChain(value: string): string {
                 return '';
             }
 
-            return `${key}="${sanitizeUrlString(attrValue)}"`;
+            return shouldSanitizeAttribute(key, attrValue)
+                ? `${key}="${sanitizeUrlString(attrValue)}"`
+                : _match;
         },
     );
 }
@@ -119,11 +155,19 @@ function sanitizeStringValue(value: string, key: string | null): string {
         return sanitizeElementsChain(value);
     }
 
-    if (
-        (key !== null &&
-            (key in URL_PROPERTY_KEYS || URL_NAMED_KEY.test(key))) ||
-        /^https?:\/\//i.test(value)
-    ) {
+    if (key !== null) {
+        const attributeName = key.toLowerCase().replace(/^attr__/, '');
+
+        if (
+            key in URL_PROPERTY_KEYS ||
+            attributeName in URL_ATTRIBUTE_NAMES ||
+            URL_NAME_PATTERN.test(attributeName)
+        ) {
+            return sanitizeUrlString(value);
+        }
+    }
+
+    if (/^https?:\/\//i.test(value)) {
         return sanitizeUrlString(value);
     }
 
@@ -199,8 +243,13 @@ function sanitizeCapturedElements(properties: Record<string, unknown>): void {
                     continue;
                 }
 
-                if (typeof record[key] === 'string') {
-                    record[key] = sanitizeUrlString(record[key]);
+                const value = record[key];
+
+                if (
+                    typeof value === 'string' &&
+                    shouldSanitizeAttribute(key, value)
+                ) {
+                    record[key] = sanitizeUrlString(value);
                 }
             }
         }
