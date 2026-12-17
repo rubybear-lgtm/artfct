@@ -292,9 +292,9 @@ export function PluginDemo() {
                         Your library, <em>right in chat.</em>
                     </h2>
                     <p className="lede">
-                        Browse and preview artifacts right inside chat. Attach a
-                        reference, then ask your AI to read it and turn the
-                        research into a deck.
+                        Browse and preview artifacts right inside chat. Click{' '}
+                        <b>Use in chat</b> to attach a reference, then ask your
+                        AI to read it and turn the research into a deck.
                     </p>
                     <a className="btn btn-ghost" href="#connect">
                         Connect your agent <span aria-hidden="true">↓</span>
