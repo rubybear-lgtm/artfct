@@ -217,7 +217,8 @@ test('team wording replaces workspace everywhere outside AI tool terminology', f
         ->and($page)->toContain('your AI tool may also call it a workspace')
         ->and($page)->toContain('Which Artfct workspace am I connected to?')
         ->and($landing)->not->toContain('shared workspace')
-        ->and(file_get_contents(resource_path('js/components/home/campaign.tsx')))->toContain('Your team works together.');
+        ->and(file_get_contents(resource_path('js/components/home/campaign.tsx')))->toContain('One spec changes.')
+        ->and(file_get_contents(resource_path('js/pages/landing.tsx')))->toContain('Your team works together.');
 });
 
 test('the docs give step-by-step setup for every verified AI tool', function () {
