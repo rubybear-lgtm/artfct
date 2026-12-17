@@ -19,12 +19,16 @@ return new class extends Migration
                 ->after('replaced_by_refresh_token_id')
                 ->constrained('org_tokens')
                 ->nullOnDelete();
+            $table->unsignedTinyInteger('unacknowledged_recovery_count')
+                ->default(0)
+                ->after('replaced_by_org_token_id');
         });
     }
 
     public function down(): void
     {
         Schema::table('oauth_refresh_tokens', function (Blueprint $table): void {
+            $table->dropColumn('unacknowledged_recovery_count');
             $table->dropConstrainedForeignId('replaced_by_org_token_id');
             $table->dropConstrainedForeignId('replaced_by_refresh_token_id');
         });

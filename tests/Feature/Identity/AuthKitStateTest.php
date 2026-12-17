@@ -119,8 +119,35 @@ test('logout_also_ends_the_workos_session', function () {
         ->post(route('logout'), [], ['X-Inertia' => 'true']);
 
     $response->assertStatus(409);
-    expect($response->headers->get('X-Inertia-Location'))->toContain('user_management/sessions/logout')->toContain('session_123');
+    $location = (string) $response->headers->get('X-Inertia-Location');
+    expect($location)->toContain('user_management/sessions/logout');
+    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+    expect($query['session_id'] ?? null)->toBe('session_123')
+        ->and($query['return_to'] ?? null)->toBe(route('home'));
     test()->assertGuest();
+});
+
+test('login_forwards_hints_provider_and_staff_organization_to_workos', function () {
+    config([
+        'services.workos.client_id' => 'client_x',
+        'services.workos.secret' => 'sk_test_x',
+        'services.workos.redirect_url' => 'https://app.test/authenticate',
+        'services.workos.staff_organization_id' => 'org_staff',
+    ]);
+    app()->instance(AuthKitClientContract::class, new RealAuthKitClient);
+
+    $response = test()->get(route('login', ['screen_hint' => 'sign-up', 'login_hint' => 'person@example.com', 'staff' => 1]));
+    $location = $response->headers->get('X-Inertia-Location') ?? $response->headers->get('Location');
+    parse_str((string) parse_url((string) $location, PHP_URL_QUERY), $query);
+
+    expect($query)->toMatchArray([
+        'client_id' => 'client_x',
+        'redirect_uri' => 'https://app.test/authenticate',
+        'provider' => 'authkit',
+        'screen_hint' => 'sign-up',
+        'login_hint' => 'person@example.com',
+        'organization_id' => 'org_staff',
+    ]);
 });
 
 test('logout_without_a_workos_session_returns_home', function () {

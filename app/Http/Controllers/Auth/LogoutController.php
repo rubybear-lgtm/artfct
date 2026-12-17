@@ -26,7 +26,12 @@ class LogoutController extends Controller
         $request->session()->regenerateToken();
 
         if (is_string($workosSessionId) && $workosSessionId !== '') {
-            return Inertia::location((new WorkOSSdk)->userManagement()->getLogoutUrl(
+            $workos = new WorkOSSdk(
+                apiKey: (string) config('services.workos.secret'),
+                clientId: (string) config('services.workos.client_id'),
+            );
+
+            return Inertia::location($workos->userManagement()->getLogoutUrl(
                 sessionId: $workosSessionId,
                 returnTo: route('home'),
             ));

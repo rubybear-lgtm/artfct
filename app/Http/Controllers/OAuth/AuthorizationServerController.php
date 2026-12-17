@@ -57,6 +57,10 @@ final class AuthorizationServerController extends Controller
      */
     private const REFRESH_GRACE_CACHE_BUFFER_SECONDS = 5;
 
+    private const UNACKNOWLEDGED_RECOVERY_WINDOW_SECONDS = 86400;
+
+    private const MAX_UNACKNOWLEDGED_RECOVERIES = 1;
+
     /**
      * Exact custom-scheme redirect URI Grok Bot / Cursor MCP clients register
      * during DCR (alongside HTTPS and loopback). Rejecting it fails the whole
@@ -1107,6 +1111,9 @@ final class AuthorizationServerController extends Controller
             'last_used_at' => now(),
             'replaced_by_refresh_token_id' => $newRefreshToken['model']->id,
             'replaced_by_org_token_id' => $orgToken->id,
+            'unacknowledged_recovery_count' => $unacknowledgedRecovery
+                ? $stored->unacknowledged_recovery_count + 1
+                : $stored->unacknowledged_recovery_count,
         ])->save();
 
         $refreshTokenExpiresIn = self::REFRESH_TOKEN_TTL_DAYS * 86400;
@@ -1200,7 +1207,15 @@ final class AuthorizationServerController extends Controller
         ?OAuthRefreshToken $successorRefreshToken,
         ?OrgToken $successorOrgToken,
     ): bool {
-        if ($stored->client_id !== $clientId || $stored->last_used_at === null || $stored->isExpired()) {
+        if ($stored->client_id !== $clientId || $stored->revoked_at === null || $stored->last_used_at === null || $stored->isExpired()) {
+            return false;
+        }
+
+        if (now()->timestamp > $stored->revoked_at->timestamp + self::UNACKNOWLEDGED_RECOVERY_WINDOW_SECONDS) {
+            return false;
+        }
+
+        if ($stored->unacknowledged_recovery_count >= self::MAX_UNACKNOWLEDGED_RECOVERIES) {
             return false;
         }
 
