@@ -1474,7 +1474,7 @@ test('RUB-674: recovers an unacknowledged refresh hours later without revoking t
     ])->assertOk()->assertJsonPath('result.tools.0.name', 'deploy_artifact');
 });
 
-test('RUB-674: recovers across multiple consecutive dropped refreshes and denylists unexpired orphaned access tokens', function () {
+test('RUB-674: caps unacknowledged recovery at 1 per rotated token and denylists unexpired orphaned access tokens', function () {
     $verifier = str_repeat('b', 64);
     $user = User::factory()->create();
     $team = Team::factory()->create();
@@ -1509,15 +1509,19 @@ test('RUB-674: recovers across multiple consecutive dropped refreshes and denyli
         'client_id' => 'test-native-client',
     ])->assertOk();
 
-    // 45 seconds later (past 30s grace, AT_2 still unexpired): dropped attempt 2 -> (AT_3, RT_3)
+    // 45 seconds later (past 30s grace, AT_2 still unexpired): 1st unacknowledged recovery succeeds -> (AT_3, RT_3)
     $this->travel(45)->seconds();
-    $drop2 = $this->postJson('/oauth/token', [
+    $recovered = $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
         'refresh_token' => $rt1,
         'client_id' => 'test-native-client',
     ])->assertOk();
 
     Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer test-revocation-secret'));
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1)
+        ->and(OAuthRefreshToken::query()->where('token_hash', hash('sha256', $rt1))->value('unacknowledged_recovery_count'))->toBe(1)
+        ->and(OAuthRefreshToken::query()->where('token_hash', hash('sha256', $drop1->json('refresh_token')))->value('revoked_at'))->not->toBeNull();
 
     // Orphaned AT_2 is rejected on /mcp.
     $this->withToken($drop1->json('access_token'))->postJson('/mcp', [
@@ -1530,30 +1534,9 @@ test('RUB-674: recovers across multiple consecutive dropped refreshes and denyli
         ],
     ])->assertUnauthorized();
 
-    // 1 hour later: attempt 3 succeeds -> (AT_4, RT_4)
+    // 1 hour later (past 30s grace): a 2nd unacknowledged recovery on RT_1 exceeds MAX_UNACKNOWLEDGED_RECOVERIES (1)
+    // and triggers full replay revocation of the MCP connection.
     $this->travel(1)->hour();
-    $final = $this->postJson('/oauth/token', [
-        'grant_type' => 'refresh_token',
-        'refresh_token' => $rt1,
-        'client_id' => 'test-native-client',
-    ])->assertOk();
-
-    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1)
-        ->and(OAuthRefreshToken::query()->where('token_hash', hash('sha256', $drop2->json('refresh_token')))->value('revoked_at'))->not->toBeNull();
-
-    // Client uses AT_4 -> acknowledges the rotation.
-    $this->withToken($final->json('access_token'))->postJson('/mcp', [
-        'jsonrpc' => '2.0',
-        'id' => 2,
-        'method' => 'initialize',
-        'params' => [
-            'protocolVersion' => '2025-11-25',
-            'clientInfo' => ['name' => 'drop-test', 'version' => '1.0.0'],
-        ],
-    ])->assertOk();
-
-    // Replaying RT_1 after 31s now triggers full replay revocation because AT_4 was used.
-    $this->travel(31)->seconds();
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
         'refresh_token' => $rt1,
@@ -1561,6 +1544,64 @@ test('RUB-674: recovers across multiple consecutive dropped refreshes and denyli
     ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
 
     expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+    $this->withToken($recovered->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'drop-test', 'version' => '1.0.0'],
+        ],
+    ])->assertUnauthorized();
+});
+
+test('RUB-674: rejects unacknowledged recovery after 24 hours from revoked_at and revokes the connection', function () {
+    $verifier = str_repeat('w', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+
+    // Initial rotation at t=0 -> sets RT_1.revoked_at = t0; client drops response.
+    $dropped = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Past the 24-hour ceiling from revoked_at, RT_1 can no longer recover even though RT_2/AT_2 were never used.
+    $this->travel(24)->hours();
+    $this->travel(1)->second();
+
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0)
+        ->and(OAuthRefreshToken::query()->where('token_hash', hash('sha256', $dropped->json('refresh_token')))->value('revoked_at'))->not->toBeNull();
 });
 
 test('RUB-674: replaying old refresh token after successor refresh token was rotated revokes the connection even within 30s', function () {
