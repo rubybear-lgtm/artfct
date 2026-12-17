@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AuthMode;
 use App\Enums\TeamRole;
 use App\Models\McpConnection;
 use App\Models\OAuthClient;
@@ -9,6 +10,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Services\Auth\OrgJwtService;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -770,7 +772,11 @@ test('approves a PKCE request and redeems its code once', function () {
     expect(OAuthRefreshToken::query()->where('team_id', $team->id)->count())->toBe(2)
         ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->whereNotNull('revoked_at')->count())->toBe(1);
 
-    $this->travel(11)->seconds();
+    $this->withToken($refreshed->json('access_token'))
+        ->getJson('/oauth/organizations')
+        ->assertOk();
+
+    $this->travel(31)->seconds();
 
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
@@ -1210,7 +1216,17 @@ test('revokes the connection and denylists worker tokens when a rotated refresh 
         'client_id' => 'test-native-client',
     ])->assertOk();
 
-    $this->travel(11)->seconds();
+    $this->withToken($refreshed->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'replay-test', 'version' => '1.0.0'],
+        ],
+    ])->assertOk();
+
+    $this->travel(31)->seconds();
 
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
@@ -1337,4 +1353,986 @@ test('does not honor the refresh grace window after the connection is explicitly
         'refresh_token' => $originalRefreshToken,
         'client_id' => 'test-native-client',
     ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+});
+
+test('mints 1-hour OAuth access tokens on initial exchange and refresh', function () {
+    $verifier = str_repeat('h', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $initialPayload = json_decode((string) base64_decode(strtr(explode('.', $issued->json('access_token'))[1], '-_', '+/')), true, 512, JSON_THROW_ON_ERROR);
+    expect($issued->json('expires_in'))->toBeGreaterThanOrEqual(3590)->toBeLessThanOrEqual(3600)
+        ->and($initialPayload['exp'] - now()->timestamp)->toBeGreaterThanOrEqual(3590)->toBeLessThanOrEqual(3600);
+
+    $refreshed = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $issued->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $refreshedPayload = json_decode((string) base64_decode(strtr(explode('.', $refreshed->json('access_token'))[1], '-_', '+/')), true, 512, JSON_THROW_ON_ERROR);
+    expect($refreshed->json('expires_in'))->toBeGreaterThanOrEqual(3590)->toBeLessThanOrEqual(3600)
+        ->and($refreshedPayload['exp'] - now()->timestamp)->toBeGreaterThanOrEqual(3590)->toBeLessThanOrEqual(3600);
+});
+
+test('RUB-674: recovers an unacknowledged refresh hours later without revoking the MCP connection', function () {
+    $verifier = str_repeat('a', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $initialize = $this->withToken($issued->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'antigravity-client', 'version' => '1.5.32'],
+        ],
+    ])->assertOk();
+    $sessionId = (string) $initialize->headers->get('MCP-Session-Id');
+
+    $rt1 = $issued->json('refresh_token');
+
+    // Attempt 1: server rotates RT_1 -> (AT_2, RT_2), but client disconnects before receiving response.
+    $dropped = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // 2 hours later (past 30s grace window AND past 1h AT_2 lifetime), client retries RT_1.
+    $this->travel(2)->hours();
+
+    $recovered = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect($recovered->json('refresh_token'))
+        ->not->toBe($rt1)
+        ->not->toBe($dropped->json('refresh_token'))
+        ->and($recovered->json('access_token'))->not->toBe($dropped->json('access_token'))
+        ->and(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1);
+
+    // Orphaned RT_2 and AT_2 are revoked.
+    $orphanedRt = OAuthRefreshToken::query()->where('token_hash', hash('sha256', $dropped->json('refresh_token')))->firstOrFail();
+    $orphanedClaims = OrgJwtService::default()->verify($dropped->json('access_token'));
+    $orphanedAt = OrgToken::query()->where('jti', $orphanedClaims['jti'])->firstOrFail();
+    expect($orphanedRt->revoked_at)->not->toBeNull()
+        ->and($orphanedAt->revoked_at)->not->toBeNull();
+
+    // The recovered access token continues the existing MCP session.
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$recovered->json('access_token'),
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertOk()->assertJsonPath('result.tools.0.name', 'deploy_artifact');
+});
+
+test('RUB-674: recovers across multiple consecutive dropped refreshes and denylists unexpired orphaned access tokens', function () {
+    $verifier = str_repeat('b', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+
+    // Dropped attempt 1 -> (AT_2, RT_2)
+    $drop1 = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // 45 seconds later (past 30s grace, AT_2 still unexpired): dropped attempt 2 -> (AT_3, RT_3)
+    $this->travel(45)->seconds();
+    $drop2 = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization', 'Bearer test-revocation-secret'));
+
+    // Orphaned AT_2 is rejected on /mcp.
+    $this->withToken($drop1->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'drop-test', 'version' => '1.0.0'],
+        ],
+    ])->assertUnauthorized();
+
+    // 1 hour later: attempt 3 succeeds -> (AT_4, RT_4)
+    $this->travel(1)->hour();
+    $final = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1)
+        ->and(OAuthRefreshToken::query()->where('token_hash', hash('sha256', $drop2->json('refresh_token')))->value('revoked_at'))->not->toBeNull();
+
+    // Client uses AT_4 -> acknowledges the rotation.
+    $this->withToken($final->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'drop-test', 'version' => '1.0.0'],
+        ],
+    ])->assertOk();
+
+    // Replaying RT_1 after 31s now triggers full replay revocation because AT_4 was used.
+    $this->travel(31)->seconds();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+});
+
+test('RUB-674: replaying old refresh token after successor refresh token was rotated revokes the connection even within 30s', function () {
+    $verifier = str_repeat('c', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+    $rot1 = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Legitimate client rotates RT_2 -> RT_3 immediately.
+    $rot2 = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rot1->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Replaying RT_1 even 2 seconds later must NOT reuse grace cache; it must revoke the connection.
+    $this->travel(2)->seconds();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+    $this->withToken($rot2->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'replay-test', 'version' => '1.0.0'],
+        ],
+    ])->assertUnauthorized();
+});
+
+test('RUB-674: honors 30-second concurrent grace window through the exact 30s boundary even if successor access token was used', function () {
+    $verifier = str_repeat('d', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+
+    $first = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Tab A uses AT_2 immediately.
+    $this->withToken($first->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'grace-30s-test', 'version' => '1.0.0'],
+        ],
+    ])->assertOk();
+
+    // At exactly 30 seconds, the cached grace payload is still served (no 1-second TTL boundary mismatch).
+    $this->travel(30)->seconds();
+
+    $second = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect($second->json('access_token'))->toBe($first->json('access_token'))
+        ->and($second->json('refresh_token'))->toBe($first->json('refresh_token'))
+        ->and(OrgToken::query()->where('team_id', $team->id)->count())->toBe(2)
+        ->and(OAuthRefreshToken::query()->where('team_id', $team->id)->count())->toBe(2);
+});
+
+test('RUB-674: logs structured oauth.token_rejected warnings with reason on invalid_grant refresh failures', function () {
+    $verifier = str_repeat('l', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    Log::spy();
+
+    // 1. Unknown refresh token
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => str_repeat('z', 96),
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    // 2. Client mismatch on active refresh token
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $issued->json('refresh_token'),
+        'client_id' => 'wrong-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    // 3. Revoked MCP connection on active refresh token
+    $connection = McpConnection::query()->where('team_id', $team->id)->firstOrFail();
+    $connection->forceFill(['revoked_at' => now()])->save();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $issued->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    // 4. Expired MCP connection on active refresh token
+    $connection->forceFill(['revoked_at' => null, 'expires_at' => now()->subMinute()])->save();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $issued->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    // 5. Expired refresh token
+    $connection->forceFill(['expires_at' => null])->save();
+    OAuthRefreshToken::query()
+        ->where('token_hash', hash('sha256', $issued->json('refresh_token')))
+        ->update(['expires_at' => now()->subMinute()]);
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $issued->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'refresh_token_unknown')->once();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'refresh_client_mismatch')->once();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'mcp_connection_revoked')->once();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'mcp_connection_expired')->once();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'refresh_token_expired')->once();
+});
+
+test('RUB-674: in-flight MCP call using previous unexpired access token right after refresh preserves the session', function () {
+    $verifier = str_repeat('f', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $initialToken = $issued->json('access_token');
+    $initialize = $this->withToken($initialToken)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'inflight-race-test', 'version' => '1.0.0'],
+        ],
+    ])->assertOk();
+    $sessionId = (string) $initialize->headers->get('MCP-Session-Id');
+
+    // Refresh moves McpConnection.credential_jti to AT_2.
+    $refreshed = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $issued->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+    $refreshedClaims = OrgJwtService::default()->verify($refreshed->json('access_token'));
+
+    // An in-flight /mcp call carrying the previous unexpired AT_1 must succeed with 200 OK
+    // and must NOT create a duplicate McpConnection or return 404 session_expired.
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$initialToken,
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertOk()->assertJsonPath('result.tools.0.name', 'deploy_artifact');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->count())->toBe(1)
+        ->and(McpConnection::query()->where('team_id', $team->id)->value('credential_jti'))->toBe($refreshedClaims['jti']);
+
+    // Subsequent call with AT_2 also succeeds on the same session.
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$refreshed->json('access_token'),
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 3,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertOk()->assertJsonPath('result.tools.0.name', 'deploy_artifact');
+
+    // If the connection expires after refresh, an in-flight call with AT_1 is still rejected.
+    McpConnection::query()->where('team_id', $team->id)->update(['expires_at' => now()->subMinute()]);
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$initialToken,
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 4,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertUnauthorized()->assertJsonPath('error', 'MCP connection expired');
+});
+
+test('RUB-674: replaying an orphaned refresh token or retrying from a different client triggers replay revocation', function () {
+    $verifier = str_repeat('o', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+    $dropped = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Recover RT_1 after 2 hours, orphaning RT_2.
+    $this->travel(2)->hours();
+    $recovered = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Replaying the orphaned RT_2 must revoke the entire connection.
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $dropped->json('refresh_token'),
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+    $this->withToken($recovered->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'orphan-replay', 'version' => '1.0.0'],
+        ],
+    ])->assertUnauthorized();
+});
+
+test('RUB-674: different client cannot recover an unacknowledged refresh hours later', function () {
+    $verifier = str_repeat('x', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    $this->travel(2)->hours();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'attacker-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+});
+
+test('RUB-674: grace cache miss within 30s recovers when successor is unused and logs refresh_grace_cache_miss when successor was already used', function () {
+    $verifier = str_repeat('k', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+    $first = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Flush cache within 30s while successor is still unused -> recovers cleanly via acknowledge-on-use.
+    Cache::flush();
+    $recovered = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+    expect($recovered->json('refresh_token'))->not->toBe($first->json('refresh_token'));
+
+    // Now use the new access token, flush cache within 30s, and retry RT_1 -> logs refresh_grace_cache_miss without revoking connection.
+    $this->withToken($recovered->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'cache-miss-test', 'version' => '1.0.0'],
+        ],
+    ])->assertOk();
+
+    Cache::flush();
+    Log::spy();
+
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'refresh_grace_cache_miss')->once();
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1);
+});
+
+test('RUB-674: end-to-end MCP OAuth lifecycle survives dropped refresh, in-flight old-JWT race, and still blocks post-acknowledgement replay', function () {
+    $verifier = str_repeat('e', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    // 1. Dynamic client registration + PKCE authorize + token exchange.
+    $registered = $this->postJson('/oauth/register', [
+        'client_name' => 'Antigravity E2E Client',
+        'redirect_uris' => ['http://127.0.0.1:49152/callback'],
+    ])->assertCreated();
+    $clientId = $registered->json('client_id');
+
+    $parameters = oauthParameters(oauthChallenge($verifier), [
+        'client_id' => $clientId,
+        'redirect_uri' => 'http://127.0.0.1:49152/callback',
+    ]);
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => $clientId,
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    // 2. Initialize MCP session and call a tool.
+    $init = $this->withToken($issued->json('access_token'))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'clientInfo' => ['name' => 'antigravity-client', 'version' => '2.41.1'],
+        ],
+    ])->assertOk();
+    $sessionId = (string) $init->headers->get('MCP-Session-Id');
+
+    // 3. Dropped refresh (client disconnects before receiving RT_2/AT_2), while an in-flight
+    //    MCP call carrying AT_1 arrives right after the server rotated McpConnection.credential_jti.
+    $rt1 = $issued->json('refresh_token');
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => $clientId,
+    ])->assertOk();
+
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$issued->json('access_token'),
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertOk()->assertJsonPath('result.tools.0.name', 'deploy_artifact');
+
+    // 4. 2 hours later, client wakes up with RT_1 and retries refresh -> succeeds!
+    $this->travel(2)->hours();
+    $recovered = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => $clientId,
+    ])->assertOk();
+
+    // 5. Client uses recovered AT_3 on the same MCP session -> acknowledges rotation.
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$recovered->json('access_token'),
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 3,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertOk()->assertJsonPath('result.tools.0.name', 'deploy_artifact');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(1);
+
+    // 6. After 31s, replaying RT_1 triggers full replay revocation because AT_3 was used.
+    $this->travel(31)->seconds();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => $clientId,
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+    $this->withHeaders([
+        'Authorization' => 'Bearer '.$recovered->json('access_token'),
+        'MCP-Session-Id' => $sessionId,
+    ])->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 4,
+        'method' => 'tools/list',
+        'params' => [],
+    ])->assertUnauthorized();
+});
+
+test('RUB-674: revoking an unacknowledged rotated refresh token revokes the connection and blocks later recovery', function () {
+    $verifier = str_repeat('r', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+
+    // Dropped refresh: server rotates RT_1 -> (AT_2, RT_2), client still only holds RT_1.
+    $dropped = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Client logs out and revokes the only refresh token it has (RT_1).
+    $this->postJson('/oauth/revoke', [
+        'token' => $rt1,
+        'token_type_hint' => 'refresh_token',
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0)
+        ->and(OAuthRefreshToken::query()->where('token_hash', hash('sha256', $dropped->json('refresh_token')))->value('revoked_at'))->not->toBeNull();
+
+    // Neither RT_1 nor orphaned RT_2 can recover or mint tokens after revoke.
+    $this->travel(2)->hours();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    // Second revoke is an idempotent no-op.
+    $this->postJson('/oauth/revoke', [
+        'token' => $rt1,
+        'token_type_hint' => 'refresh_token',
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+});
+
+test('RUB-674: unacknowledged recovery on a legacy refresh token reuses the created connection and respects connection expiry', function () {
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $rawLegacyRt = str_repeat('m', 96);
+    OAuthRefreshToken::factory()->create([
+        'team_id' => $team->id,
+        'user_id' => $user->id,
+        'mcp_connection_id' => null,
+        'client_id' => 'test-native-client',
+        'token_hash' => hash('sha256', $rawLegacyRt),
+        'scopes' => ['artifacts:read'],
+        'expires_at' => now()->addDays(30),
+    ]);
+
+    // First refresh creates McpConnection C_1, then drops before client reads response.
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rawLegacyRt,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect(McpConnection::query()->where('team_id', $team->id)->count())->toBe(1);
+    $connectionId = McpConnection::query()->where('team_id', $team->id)->value('id');
+
+    // 2 hours later, client retries legacy RT_1 -> must reuse C_1 instead of creating a duplicate C_2.
+    $this->travel(2)->hours();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rawLegacyRt,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect(McpConnection::query()->where('team_id', $team->id)->count())->toBe(1)
+        ->and(McpConnection::query()->where('team_id', $team->id)->value('id'))->toBe($connectionId);
+
+    // If C_1 expires, retrying legacy RT_1 must be rejected rather than minting a fresh connection.
+    McpConnection::query()->whereKey($connectionId)->update(['expires_at' => now()->subMinute()]);
+    $this->travel(2)->hours();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rawLegacyRt,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->count())->toBe(1);
+});
+
+test('RUB-674: persists revocation retry when worker denylist fails during unacknowledged recovery', function () {
+    $verifier = str_repeat('w', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create();
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config([
+        'services.org_jwt.revocation_write_secret' => 'test-revocation-secret',
+        'services.worker.base_url' => 'https://worker.example.test',
+    ]);
+    Http::fake([
+        'https://worker.example.test/*' => Http::response(['error' => 'unavailable'], 500),
+    ]);
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+    $dropped = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+    $orphanedClaims = OrgJwtService::default()->verify($dropped->json('access_token'));
+
+    // 45 seconds later (past 30s grace, AT_2 still unexpired): worker returns 500 -> retry row persisted.
+    $this->travel(45)->seconds();
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    expect(DB::table('org_token_revocation_retries')
+        ->where('jti_hash', hash('sha256', $orphanedClaims['jti']))
+        ->exists())->toBeTrue();
+});
+
+test('RUB-674: blocks unacknowledged recovery when team switched to Polis SSO', function () {
+    $verifier = str_repeat('p', 64);
+    $user = User::factory()->create();
+    $team = Team::factory()->create(['auth_mode' => AuthMode::AuthKit]);
+    $team->memberships()->create(['user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->switchTeam($team);
+    configureSigning(testSigningKey());
+    config(['services.org_jwt.revocation_write_secret' => 'test-revocation-secret']);
+    Http::fake();
+
+    $parameters = oauthParameters(oauthChallenge($verifier));
+    $authorization = $this->actingAs($user)->post('/oauth/authorize', [
+        ...$parameters,
+        'decision' => 'approve',
+        'team' => $team->slug,
+    ]);
+    parse_str((string) parse_url($authorization->headers->get('Location'), PHP_URL_QUERY), $query);
+
+    $issued = $this->postJson('/oauth/token', [
+        'grant_type' => 'authorization_code',
+        'code' => $query['code'],
+        'client_id' => 'test-native-client',
+        'redirect_uri' => $parameters['redirect_uri'],
+        'code_verifier' => $verifier,
+    ])->assertOk();
+
+    $rt1 = $issued->json('refresh_token');
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertOk();
+
+    // Admin switches team to Polis SSO before client retries dropped refresh.
+    $team->forceFill(['auth_mode' => AuthMode::Polis])->save();
+    $this->travel(2)->hours();
+
+    Log::spy();
+
+    $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $rt1,
+        'client_id' => 'test-native-client',
+    ])->assertStatus(400)
+        ->assertJsonPath('error', 'invalid_grant');
+
+    expect(McpConnection::query()->where('team_id', $team->id)->whereNull('revoked_at')->count())->toBe(0);
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $message === 'oauth.token_rejected'
+        && ($context['reason'] ?? null) === 'authkit_refresh_on_polis_team')->once();
 });

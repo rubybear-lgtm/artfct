@@ -71,7 +71,7 @@ test('a refresh token rotates and replaying the old one revokes the connection',
     expect($refreshed->json('refresh_token'))->not->toBe($tokens['refresh_token']);
     mcpInitialize($refreshed->json('access_token'))->assertOk();
 
-    $this->travel(11)->seconds();
+    $this->travel(31)->seconds();
 
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
@@ -103,7 +103,9 @@ test('refresh token replay persists and retries a failed worker denylist write',
         'client_id' => 'test-native-client',
     ])->assertOk();
 
-    $this->travel(11)->seconds();
+    mcpInitialize($refreshed->json('access_token'))->assertOk();
+
+    $this->travel(31)->seconds();
 
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
@@ -145,13 +147,15 @@ test('a legacy refresh-token replay with no connection link queues every matchin
             ->push([], 200),
     ]);
 
-    $this->postJson('/oauth/token', [
+    $refreshed = $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
         'refresh_token' => $tokens['refresh_token'],
         'client_id' => 'test-native-client',
     ])->assertOk();
 
-    $this->travel(11)->seconds();
+    mcpInitialize($refreshed->json('access_token'))->assertOk();
+
+    $this->travel(31)->seconds();
 
     $this->postJson('/oauth/token', [
         'grant_type' => 'refresh_token',
