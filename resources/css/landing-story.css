@@ -1,7 +1,3 @@
-/* The landing story: a hero stage that plays the whole animation, then four
-   pinned sections (Ask, Share, Find, Use) that each play once on arrival.
-   Windows scale from `--s`, which each window derives from its own size. */
-
 .landing .fs-in {
     width: 100%;
     max-width: none;
@@ -185,12 +181,6 @@
     background: var(--ox-fill);
     vertical-align: -0.15em;
     margin-left: 2px;
-    animation: fs-blink 1s steps(1) infinite;
-}
-@keyframes fs-blink {
-    50% {
-        opacity: 0;
-    }
 }
 .landing .fs-artifact {
     display: flex;
@@ -505,12 +495,6 @@
     border-radius: 50%;
     border: 2px solid var(--line);
     border-top-color: var(--ox);
-    animation: fs-rot 0.8s linear infinite;
-}
-@keyframes fs-rot {
-    to {
-        rotate: 360deg;
-    }
 }
 .landing .fs-inline-chip {
     display: inline-flex;
@@ -531,18 +515,6 @@
     font-size: calc(21 * var(--s));
     border-radius: calc(9 * var(--s));
     padding: calc(9 * var(--s)) calc(16 * var(--s));
-}
-@media (prefers-reduced-motion: reduce) {
-    .fs-spin,
-    .fs-caret {
-        animation: none;
-    }
-    .landing .story-index a i {
-        display: none;
-    }
-    .landing .fs-swap {
-        animation: none;
-    }
 }
 .landing .fs-sec {
     display: flex;
@@ -589,19 +561,6 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
-}
-.landing .fs-swap {
-    animation: fs-swap 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-@keyframes fs-swap {
-    from {
-        opacity: 0;
-        translate: 0 14px;
-    }
-    to {
-        opacity: 1;
-        translate: 0 0;
-    }
 }
 .landing .fs-in.left {
     grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
@@ -671,25 +630,8 @@
     }
 }
 
-.landing .fs-text .story-replay {
-    margin-top: 18px;
-}
-.landing .story-replay {
-    background: none;
-    border: 0;
-    min-height: 44px;
-    padding: 4px 6px;
-    font: 500 13px var(--sans);
-    color: var(--ink-3);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    cursor: pointer;
-}
 .landing .story-steps {
     border-top: 1px solid var(--line);
-}
-
-@media (max-width: 900px) {
 }
 
 /* No hairline borders: separation comes from space and soft fills. */
@@ -958,9 +900,6 @@
         padding-top: 0;
         gap: 18px;
     }
-    .landing.landing .fs-text .story-replay {
-        margin-top: 8px;
-    }
     .landing.landing .fs-frame {
         height: min(calc(100svh - 280px), 560px);
     }
@@ -1071,26 +1010,10 @@
     }
 }
 
-/* Theme media. Photographs cannot follow colour tokens, so each light image
-   has a dark partner and the page swaps them with the theme. */
-.landing .story-stage .dark-art {
-    display: none;
-    background-size: cover;
-    background-position: center;
-}
-
 :root[data-theme='dark'] .landing .fs-frame {
     background-image:
         linear-gradient(rgb(0 0 0 / 0.38), rgb(0 0 0 / 0.38)),
         var(--frame-dark, var(--frame-light));
-}
-
-:root[data-theme='dark'] .landing .story-stage img {
-    display: none;
-}
-
-:root[data-theme='dark'] .landing .story-stage .dark-art {
-    display: block;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1099,12 +1022,473 @@
             linear-gradient(rgb(0 0 0 / 0.38), rgb(0 0 0 / 0.38)),
             var(--frame-dark, var(--frame-light));
     }
-
-    :root:not([data-theme='light']) .landing .story-stage img {
+}
+.landing .pricing-scene {
+    height: 100%;
+    position: relative;
+}
+.landing .pricing-step {
+    min-width: 0;
+    position: relative;
+}
+.landing .story-win {
+    container-type: size;
+    font: 500 clamp(14px, min(3.3cqw, 4cqh), 21px)/1.35 var(--sans);
+    color: var(--ink);
+    pointer-events: none;
+}
+.landing .pricing-context {
+    height: 100%;
+    font-size: clamp(14px, min(3.3cqw, 4cqh), 21px);
+}
+.landing .pricing-header,
+.landing .pricing-rows > div,
+.landing .pricing-byline,
+.landing .pricing-float {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+}
+.landing.landing .story-win {
+    top: 4%;
+    height: 92%;
+    display: grid;
+    grid-template-rows: 25% minmax(0, 1fr);
+    background: var(--paper);
+    overflow: hidden;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    box-shadow: 0 20px 60px #26262424;
+}
+.landing .pricing-guide {
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    align-content: center;
+    gap: 1.4cqh;
+}
+.landing .pricing-header {
+    margin-inline: auto;
+    width: 94%;
+    justify-content: space-between;
+    gap: 0;
+    font: 600 clamp(13px, 2.5cqw, 17px)/1.1 var(--sans);
+}
+.landing .pricing-header > div {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 29%;
+    gap: 0.45em;
+    padding: 0.36em 0;
+    color: var(--ink-2);
+    border-bottom: 2px solid transparent;
+}
+.landing .pricing-header > div:not(:last-child)::after {
+    content: '→';
+    position: absolute;
+    left: 111%;
+    transform: translateX(-50%);
+    color: var(--ink-2);
+}
+.landing .pricing-header [data-active='true'] {
+    color: var(--ox);
+    border-bottom-color: currentColor;
+}
+.landing .pricing-logo {
+    display: block;
+    flex: none;
+    border-radius: 22%;
+    background: center/contain no-repeat url('../../public/favicon.svg');
+}
+.landing .pricing-header :is(svg, .pricing-logo) {
+    width: clamp(20px, min(5.6cqw, 6.6cqh), 32px);
+    height: clamp(20px, min(5.6cqw, 6.6cqh), 32px);
+}
+.landing .pricing-caption {
+    font: 600 clamp(13px, 2.65cqw, 14px)/1.4 var(--sans);
+    color: var(--ink-2);
+    text-align: center;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    padding-inline: 6px;
+}
+.landing .pricing-desk {
+    position: relative;
+    container-type: size;
+}
+.landing .pricing-desk .pricing-window {
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+}
+.landing .pricing-rows small {
+    margin-left: auto;
+    font-size: 0.85em;
+    color: var(--ink-2);
+}
+.landing .pricing-prompt {
+    position: absolute;
+    top: 15%;
+    right: 8%;
+    max-width: 84%;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    padding: 0.42em 0.8em;
+    background: var(--bone);
+}
+.landing .pricing-float {
+    position: absolute;
+    left: calc(var(--side) + (100% - var(--side)) * 0.1);
+    top: 34%;
+    width: calc((100% - var(--side)) * 0.8);
+    height: 18%;
+    padding: 0 4%;
+    background: var(--bone);
+    border-radius: 6px;
+    border-left: 2px solid transparent;
+    font-size: clamp(14px, min(3.45cqw, 4.2cqh), 24px);
+}
+.landing .pricing-float svg {
+    background: var(--well);
+    width: 30px;
+    height: 30px;
+    padding: 0.15em;
+    border-radius: 0.36em;
+}
+.landing .pricing-float small {
+    display: block;
+    margin-top: 0.25em;
+    color: var(--ink-2);
+    font-size: 0.79em;
+}
+.landing .pricing-float span,
+.landing .pricing-byline {
+    color: var(--ink-2);
+    font-weight: 600;
+    font-size: 0.85em;
+}
+.landing .pricing-float span {
+    margin-left: auto;
+    background: var(--well);
+    padding: 0.34em 0.5em;
+    border-radius: 4px;
+}
+.landing .pricing-float[data-state='shared'] {
+    background: var(--ok-tint);
+}
+.landing .pricing-float[data-state='shared'] span,
+.landing .pricing-action[data-shared='true'] {
+    color: var(--ok);
+    background: var(--ok-tint);
+}
+.landing .pricing-float[data-state='match'] {
+    background: var(--ox-tint);
+    border-left-color: var(--ox);
+}
+.landing .pricing-float[data-state='match'] svg {
+    background: var(--paper);
+    color: var(--ox);
+}
+.landing .pricing-rows {
+    position: absolute;
+    inset: 56% 11% 8%;
+}
+.landing .pricing-rows > div {
+    height: 50%;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.9em;
+}
+.landing .pricing-action {
+    position: absolute;
+    top: 58%;
+    right: 10%;
+    background: var(--ox-fill);
+    color: #fff;
+    padding: 0.65em 1em;
+    border-radius: 6px;
+}
+.landing .pricing-reply {
+    position: absolute;
+    inset: 52% 10% 0;
+}
+.landing .pricing-answer {
+    margin-top: 0.26em;
+    font: 500 clamp(14px, min(3.05cqw, 4.35cqh), 19px)/1.35 var(--sans);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+}
+.landing .pricing-cite {
+    position: absolute;
+    top: 50%;
+    color: var(--ox);
+    background: var(--ox-tint);
+    width: fit-content;
+    padding: 0.34em 0.58em;
+    border-radius: 0.34em;
+    font-size: 0.83em;
+    font-weight: 650;
+}
+.landing .pricing-path {
+    position: absolute;
+    inset: 0 0 0 var(--side);
+    width: calc(100% - var(--side));
+    height: 100%;
+    color: var(--ox);
+}
+@container (max-width:485px) {
+    .landing .pricing-rows small {
         display: none;
     }
+    .landing .pricing-float {
+        width: 86%;
+        left: 7%;
+        gap: 0.45em;
+        padding-inline: 3%;
+    }
+    .landing .pricing-float span {
+        font-size: 12px;
+    }
+    .landing .pricing-answer {
+        font-size: 14px;
+    }
+    .landing .pricing-cite {
+        top: 50%;
+    }
+    .landing .pricing-reply {
+        inset-inline: 10%;
+    }
+    .landing .pricing-context {
+        font-size: 14px;
+    }
+}
+@container (max-width:320px) {
+    .landing .pricing-float svg {
+        display: none;
+    }
+}
+@media (max-width: 900px) {
+    .landing.landing .story-stage {
+        width: 100%;
+        aspect-ratio: auto;
+        height: clamp(448px, 116vw, 570px);
+    }
+}
 
-    :root:not([data-theme='light']) .landing .story-stage .dark-art {
+.landing .step-owner {
+    color: var(--ox);
+    font: 700 13px/1.4 var(--sans);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 12px;
+}
+.landing .pricing-step .fs-frame {
+    background-color: var(--well);
+}
+.landing .pricing-step .fs-frame .fs-win {
+    inset: 10% 8%;
+    width: auto;
+    height: auto;
+    border-radius: 12px;
+    box-shadow: 0 18px 46px #26262430;
+}
+@media (max-width: 620px) {
+    .landing .pricing-step .fs-frame .fs-win {
+        inset: 9% 4%;
+    }
+}
+
+/* The report stays outside the moving app shell. Both align to the same pane. */
+.landing .pricing-desk {
+    container-name: workspace;
+    --side: 0%;
+}
+.landing .pricing-desk .pricing-window {
+    flex-direction: row;
+}
+.landing .demo-sidebar {
+    display: none;
+    width: var(--side);
+    background: var(--bone);
+    border-right: 1px solid var(--line);
+    color: var(--ink-2);
+}
+.landing .pricing-context {
+    flex: 1;
+    min-width: 0;
+    font-size: clamp(14px, min(2.55cqw, 4.3cqh), 18px);
+}
+.landing .demo-title,
+.landing .demo-sidebar > span,
+.landing .demo-composer b,
+.landing .pricing-cite {
+    display: flex;
+    align-items: center;
+    gap: 0.48em;
+}
+.landing .demo-title {
+    height: 12%;
+    font-weight: 600;
+    font-size: clamp(13px, 2.1cqw, 16px);
+    padding-inline: 6%;
+    border-bottom: 1px solid var(--line-soft);
+}
+.landing .pricing-context .demo-title svg:last-child {
+    margin-left: auto;
+}
+.landing :is(.demo-title, .demo-sidebar, .demo-composer) svg {
+    width: 1.15em;
+    height: 1.15em;
+    flex-shrink: 0;
+}
+.landing .demo-sidebar > span,
+.landing .demo-sidebar > small {
+    display: flex;
+    margin: 0 5%;
+    padding: 1.65cqh 5%;
+    font-size: clamp(12px, 2.02cqw, 16px);
+    white-space: nowrap;
+}
+.landing .demo-sidebar > small {
+    margin-top: 3cqh;
+    color: var(--ink-3);
+    font-size: 12px;
+}
+.landing .demo-selected {
+    background: var(--well);
+    border-radius: 5px;
+    color: var(--ink);
+    font-weight: 600;
+}
+.landing .demo-composer {
+    position: absolute;
+    bottom: 4%;
+    left: 6%;
+    width: 88%;
+    height: 18%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    font-size: clamp(12px, 2cqw, 14px);
+    color: var(--ink-3);
+    background: var(--white);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 1cqh 3%;
+}
+.landing .demo-composer span {
+    width: 100%;
+}
+.landing .demo-composer b {
+    margin-left: auto;
+    margin-right: 3%;
+    font-weight: 600;
+}
+.landing .demo-composer > svg:last-child {
+    width: 1.65em;
+    height: 1.65em;
+    padding: 3px;
+    border-radius: 5px;
+    background: var(--ox-fill);
+    color: white;
+}
+.landing [data-tool='cursor'] .demo-composer {
+    height: 10%;
+    bottom: 2%;
+    flex-wrap: nowrap;
+}
+.landing [data-tool='cursor'] .demo-composer span {
+    width: auto;
+    order: 1;
+    margin-left: 2%;
+}
+.landing [data-tool='cursor'] .demo-composer b {
+    order: 2;
+}
+.landing [data-tool='cursor'] .demo-composer > svg:last-child {
+    order: 3;
+    background: var(--ink);
+    color: var(--paper);
+}
+.landing [data-tool='cursor'] .pricing-context {
+    background: var(--white);
+}
+.landing [data-tool='artfct'] .pricing-prompt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 80%;
+    right: 10%;
+    color: var(--ink-3);
+}
+.landing .demo-page {
+    padding: 10%;
+    text-align: center;
+    font-size: clamp(12px, 2cqw, 16px);
+}
+.landing .demo-page > strong {
+    display: block;
+    font: 400 clamp(20px, 3.75cqw, 34px)/1.1 var(--serif);
+    margin-top: 0.3em;
+}
+.landing .demo-plan {
+    margin-top: 3cqh;
+    display: grid;
+    gap: 0.4em;
+    text-align: left;
+    padding: 8%;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+}
+.landing .demo-plan:first-of-type {
+    background: var(--ox-tint);
+    border-color: var(--ox);
+    color: var(--ox);
+}
+.landing .demo-plan i {
+    height: 3px;
+    width: 94%;
+    background: currentColor;
+    opacity: 0.18;
+}
+.landing .demo-plan i:last-child {
+    width: 70%;
+}
+.landing .demo-plan span {
+    font-size: 0.9em;
+}
+@container workspace (min-width: 510px) {
+    .landing .pricing-desk > * {
+        --side: 31%;
+    }
+    .landing .demo-sidebar {
         display: block;
+    }
+    .landing .demo-sidebar .demo-title {
+        padding-left: 10%;
+    }
+}
+@container workspace (max-width: 629px) {
+    .landing .pricing-rows small {
+        display: none;
+    }
+}
+@container workspace (max-height: 345px) {
+    .landing .pricing-prompt {
+        font-size: 13px;
+    }
+    .landing .pricing-answer {
+        font-size: 14px;
+        line-height: 1.2;
+    }
+    .landing .pricing-cite {
+        font-size: 12px;
+        top: 53%;
+        padding: 2px 6px;
+    }
+    .landing .demo-composer {
+        padding-block: 1px;
     }
 }

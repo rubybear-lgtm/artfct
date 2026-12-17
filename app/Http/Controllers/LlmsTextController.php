@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\AiToolSetup;
+use App\Support\LandingAnswers;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\File;
 
@@ -27,6 +28,7 @@ class LlmsTextController extends Controller
             '',
             '## Docs',
             '',
+            "- [Artfct questions and answers]({$base}/#questions)",
             "- [Full documentation for AI tools]({$base}/llms-full.txt): every setup guide, the tools, permissions, troubleshooting and the REST API in one file",
             "- [Connect your AI tool]({$base}/docs#mcp): install the Artfct plugin in any Agent Plugins client (Claude Code, Codex, Cursor, VS Code, GitHub Copilot, Antigravity and more), or add the server to ChatGPT, OpenCode, OMP, Windsurf, Zed and any other tool",
             "- [Connect with a header]({$base}/docs#connect-agent-token): agent tokens for bots and custom connectors",
@@ -52,6 +54,7 @@ class LlmsTextController extends Controller
             '',
             '> Artfct keeps what your AI tools make, shares it with your team, and lets every connected AI tool search and read it, with sources.',
             '',
+            ...LandingAnswers::markdown(),
             '## Connect your AI tool',
             '',
             'Artfct ships as an Agent Plugin (https://agent-plugins.org). If your AI tool installs plugins, install the Artfct plugin from this repository with the tool\'s own plugin install: one install brings the Artfct skills and the connection, and you approve the sign-in in your browser. Each guide below gives the exact install.',

@@ -1,20 +1,38 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+    ArrowUp,
+    ChevronDown,
+    Ellipsis,
+    FileText,
+    Folder,
+    Globe,
+    Library,
+    MessageSquare,
+    PanelLeft,
+    Plus,
+    Search,
+    Sparkles,
+    SquarePen,
+    Users,
+} from 'lucide-react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { AiToolIcon } from '@/components/ai-tool-icon';
 import { backgroundSrc, HERO_DARK, STORY_DARK } from '@/lib/backgrounds';
 import { useTheme } from '@/lib/theme';
 
-import { caption, CONTENT } from '../../../remotion/timeline';
+import { CONTENT } from '../../../remotion/timeline';
 
-/**
- * The landing story. A hero stage plays the whole animation (ask, share, find,
- * use) once the page loads. Four sections then replay one step each as they
- * come into view, and again whenever they are re-entered. Every window starts
- * at its finished state, so a page that is printed, previewed or read with
- * motion off still shows the whole story. Windows are plain DOM so the copy
- * stays readable text and the layout stays responsive.
- */
+import { Tagline } from './campaign';
+import { Scene, progress, beat } from './scene';
+
+const caption = [
+    'Marketing asks Claude to turn pricing research into a report.',
+    'Choose Share with team. The report gets one link in Artfct.',
+    'Search for “pricing” to find the report Marketing shared.',
+    'Cursor recommends the annual plan and cites the original report.',
+];
+
 const STEPS = [
     {
         key: 'ask',
@@ -41,8 +59,6 @@ const STEPS = [
         dark: backgroundSrc(STORY_DARK.use),
     },
 ] as const;
-
-const REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 
 const PROMPT = CONTENT.prompt;
 const ARTIFACT = CONTENT.artifact;
@@ -82,23 +98,6 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const lin = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
 const ramp = (t: number, a: number, b: number) =>
     1 - Math.pow(1 - lin(t, a, b), 3);
-
-function useMedia(query: string) {
-    const [matches, setMatches] = useState(false);
-
-    useEffect(() => {
-        const list = window.matchMedia(query);
-        const update = () => setMatches(list.matches);
-        update();
-        list.addEventListener('change', update);
-
-        return () => list.removeEventListener('change', update);
-    }, [query]);
-
-    return matches;
-}
-
-/* ── small pieces ─────────────────────────────────────────────────────── */
 
 function Doc({ size = 26 }: { size?: number }) {
     return (
@@ -256,10 +255,7 @@ function ClaudeWindow({ step, p }: { step: 'ask' | 'share'; p: number }) {
             <Chrome
                 title="Pricing report"
                 right={
-                    <span
-                        className={hot ? 'fs-sharebtn hot' : 'fs-sharebtn'}
-                        style={{ opacity: ask ? 0.5 : 1 }}
-                    >
+                    <span className={hot ? 'fs-sharebtn hot' : 'fs-sharebtn'}>
                         Share
                     </span>
                 }
@@ -401,6 +397,7 @@ function LibraryWindow({ p }: { p: number }) {
                         className="fs-lrow ours"
                         style={{
                             opacity: rowIn(0),
+                            scale: 1 + 0.04 * Math.sin(reading * Math.PI),
                             translate: `0 ${(1 - rowIn(0)) * 18}px`,
                         }}
                     >
@@ -434,7 +431,7 @@ function LibraryWindow({ p }: { p: number }) {
                             key={n.title}
                             className="fs-lrow"
                             style={{
-                                opacity: rowIn(i + 1) * 0.55,
+                                opacity: rowIn(i + 1),
                                 translate: `0 ${(1 - rowIn(i + 1)) * 18}px`,
                             }}
                         >
@@ -517,7 +514,14 @@ function CursorWindow({ p }: { p: number }) {
                         }}
                     >
                         <span className="fs-step-ico">
-                            {s1done ? <Check /> : <i className="fs-spin" />}
+                            {s1done ? (
+                                <Check />
+                            ) : (
+                                <i
+                                    className="fs-spin"
+                                    style={{ rotate: p * 1800 + 'deg' }}
+                                />
+                            )}
                         </span>
                         {s1done
                             ? 'Searched your team’s knowledge base'
@@ -531,7 +535,14 @@ function CursorWindow({ p }: { p: number }) {
                         }}
                     >
                         <span className="fs-step-ico">
-                            {s2done ? <Check /> : <i className="fs-spin" />}
+                            {s2done ? (
+                                <Check />
+                            ) : (
+                                <i
+                                    className="fs-spin"
+                                    style={{ rotate: p * 1800 + 'deg' }}
+                                />
+                            )}
                         </span>
                         {s2done ? 'Read' : 'Reading'}
                         <span className="fs-inline-chip">
@@ -584,12 +595,6 @@ function CursorWindow({ p }: { p: number }) {
     );
 }
 
-const STEP_MS = [6000, 6000, 6500, 6500];
-const HERO_MS = 18000;
-const LAYOUTS = ['right', 'left', 'right', 'left'] as const;
-/** Index 0 is the hero stage; 1 to 4 are the Ask, Share, Find and Use sections. */
-const DURATIONS = [HERO_MS, ...STEP_MS];
-
 const HERO_ART_DARK = {
     burst: backgroundSrc(HERO_DARK.burst),
     clay: backgroundSrc(HERO_DARK.clay),
@@ -605,145 +610,7 @@ const HERO_ART = {
 };
 
 export const STORY_ALT =
-    'Animated example in four steps. A marketer asks Claude for a pricing report and shares it with the team. It is saved and searchable by every AI tool. A product manager, in a new chat in a different tool, finds it and uses it, with the source.';
-
-export type Story = {
-    reduced: boolean;
-    progress: number[];
-    register: (index: number) => (el: HTMLElement | null) => void;
-    /** Plays one stage again: 0 is the hero, 1 to 4 are the sections. */
-    replay: (index: number) => void;
-    /** The last section that has reached the reading line, or -1. */
-    active: number;
-};
-
-/**
- * Time-driven playback for the hero stage and the four sections. Each plays
- * while it is mostly on screen and returns to its finished state when it is
- * scrolled away.
- */
-export function useStory(): Story {
-    const reduced = useMedia(REDUCED_QUERY);
-    const els = useRef<Array<HTMLElement | null>>([]);
-    const playing = useRef<boolean[]>(DURATIONS.map(() => false));
-    const startedAt = useRef<number[]>(DURATIONS.map(() => 0));
-    const progRef = useRef<number[]>(DURATIONS.map(() => 1));
-    const [progress, setProgress] = useState<number[]>(() =>
-        DURATIONS.map(() => 1),
-    );
-    const [active, setActive] = useState(-1);
-    const activeRef = useRef(-1);
-    const kickRef = useRef<(() => void) | null>(null);
-
-    const start = (i: number) => {
-        playing.current[i] = true;
-        startedAt.current[i] = performance.now();
-        kickRef.current?.();
-    };
-
-    useEffect(() => {
-        if (reduced) {
-            return;
-        }
-
-        let raf = 0;
-        const tick = (now: number) => {
-            raf = 0;
-            const vh = window.innerHeight;
-            const rects = els.current.map((el) => el?.getBoundingClientRect());
-            const resets: number[] = [];
-
-            rects.forEach((rect, i) => {
-                if (!rect) {
-                    return;
-                }
-
-                const visible =
-                    clamp(
-                        Math.min(rect.bottom, vh) - Math.max(rect.top, 0),
-                        0,
-                        rect.height,
-                    ) / Math.max(Math.min(rect.height, vh), 1);
-                const on = visible >= 0.55;
-                const off = visible < 0.15;
-
-                if (on && !playing.current[i]) {
-                    playing.current[i] = true;
-                    startedAt.current[i] = now;
-                }
-
-                if (off && playing.current[i]) {
-                    playing.current[i] = false;
-                    startedAt.current[i] = 0;
-                    resets.push(i);
-                }
-            });
-
-            let reached = -1;
-
-            rects.forEach((rect, i) => {
-                if (i > 0 && rect && rect.top <= vh * 0.5) {
-                    reached = i - 1;
-                }
-            });
-
-            if (reached !== activeRef.current) {
-                activeRef.current = reached;
-                setActive(reached);
-            }
-
-            const next = progRef.current.map((v, i) => {
-                if (resets.includes(i)) {
-                    return 1;
-                }
-
-                if (!playing.current[i]) {
-                    return v;
-                }
-
-                return clamp((now - startedAt.current[i]) / DURATIONS[i], 0, 1);
-            });
-
-            if (next.some((v, i) => v !== progRef.current[i])) {
-                progRef.current = next;
-                setProgress(next);
-            }
-
-            // Keep the loop only while something is still animating (RUB-476).
-            const stillAnimating = next.some(
-                (v, i) => playing.current[i] && v < 1,
-            );
-
-            if (stillAnimating) {
-                raf = requestAnimationFrame(tick);
-            }
-        };
-
-        const schedule = () => {
-            if (raf === 0) {
-                raf = requestAnimationFrame(tick);
-            }
-        };
-
-        kickRef.current = schedule;
-        schedule();
-        window.addEventListener('scroll', schedule, { passive: true });
-        window.addEventListener('resize', schedule);
-
-        return () => {
-            kickRef.current = null;
-            cancelAnimationFrame(raf);
-            window.removeEventListener('scroll', schedule);
-            window.removeEventListener('resize', schedule);
-        };
-    }, [reduced]);
-
-    const register = (index: number) => (el: HTMLElement | null) => {
-        els.current[index] = el;
-    };
-
-    return { reduced, progress, register, replay: start, active };
-}
+    'Marketing creates a pricing report in an AI tool such as Claude, ChatGPT, Grok, Hermes Agent or Cursor, and shares it with the team in Artfct. Product uses a different AI tool to draft a pricing page. It recommends the annual plan and cites the shared report.';
 
 function useResolvedDark(): boolean {
     const [theme] = useTheme();
@@ -777,141 +644,579 @@ const view = (i: number, p: number) => {
     return <CursorWindow p={p} />;
 };
 
-/** The hero demo: the whole story in one window over textured paper. */
-export function StoryStage({ story }: { story: Story }) {
-    const p = story.reduced ? 1 : story.progress[0];
-    const chapter = Math.min(3, Math.floor(p * 4));
-    const local = story.reduced ? 1 : p * 4 - chapter;
-    const dark = useResolvedDark();
-    const heroArt = dark ? HERO_ART_DARK : HERO_ART;
+const agents = [
+    { name: 'Claude', tool: 'claude' },
+    { name: 'ChatGPT', tool: 'chatgpt' },
+    { name: 'Grok', tool: 'grok' },
+    { name: 'Hermes Agent', tool: 'hermes' },
+    { name: 'Cursor', tool: 'cursor' },
+] as const;
 
-    return (
-        <div
-            className="story-stage"
-            ref={story.register(0)}
-            data-testid="landing-flow"
-        >
-            <div className="story-art" role="img" aria-label={STORY_ALT}>
-                <img
-                    className="a-sage"
-                    src={heroArt.sage}
-                    alt=""
-                    loading="eager"
-                    decoding="async"
-                />
-                <img
-                    className="a-burst"
-                    src={heroArt.burst}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                />
-                <img
-                    className="a-clay"
-                    src={heroArt.clay}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                />
-                <img
-                    className="a-ox"
-                    src={heroArt.ox}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                />
-                <div className="story-win">
-                    <div className="fs-win">
-                        <div
-                            key={chapter}
-                            className={
-                                chapter > 0 ? 'fs-view fs-swap' : 'fs-view'
-                            }
-                        >
-                            {view(chapter, local)}
-                        </div>
+type Agent = (typeof agents)[number];
+
+const handoffFor = (source: Agent, receiver: Agent) =>
+    [
+        { ...source, caption: 'Marketing creates a pricing report.' },
+        {
+            name: 'Artfct',
+            tool: 'artfct',
+            caption: 'They share it with the team.',
+        },
+        { ...receiver, caption: 'Product uses it in a different AI tool.' },
+    ] as const;
+
+function AppSidebar({
+    tool,
+    name,
+    answer,
+    receiving,
+}: {
+    name: string;
+    tool: ReturnType<typeof handoffFor>[number]['tool'];
+    answer: number;
+    receiving: boolean;
+}) {
+    if (tool === 'cursor' && receiving) {
+        return (
+            <div className="demo-sidebar demo-preview">
+                <div className="demo-title">
+                    <Globe />
+                    Preview
+                </div>
+                <div className="demo-page">
+                    <small>Pricing</small>
+                    <strong>Pick a plan</strong>
+                    <div
+                        className="demo-plan"
+                        style={{
+                            opacity: answer,
+                            transform: `translateY(${(1 - answer) * 10}px)`,
+                        }}
+                    >
+                        <b>Annual</b>
+                        <span>Billed yearly</span>
+                        <i />
+                        <i />
+                    </div>
+                    <div className="demo-plan">
+                        <b>Monthly</b>
+                        <span>Billed monthly</span>
                     </div>
                 </div>
             </div>
+        );
+    }
+
+    return (
+        <div className="demo-sidebar">
+            <div className="demo-title">
+                <PanelLeft />
+                {name}
+            </div>
+            {tool !== 'artfct' ? (
+                <>
+                    <span>
+                        <SquarePen />
+                        New chat
+                    </span>
+                    <span>
+                        <Search />
+                        Search
+                    </span>
+                    <span>
+                        <Folder />
+                        Projects
+                    </span>
+                    <small>Recents</small>
+                    <span className="demo-selected">
+                        <MessageSquare />
+                        {receiving ? 'Launch pricing page' : 'Pricing research'}
+                    </span>
+                    <span>{receiving ? 'Q1 planning' : 'Launch brief'}</span>
+                </>
+            ) : (
+                <>
+                    <span>
+                        <Library />
+                        Library
+                    </span>
+                    <span className="demo-selected">
+                        <Users />
+                        Team library
+                    </span>
+                    <small>Collections</small>
+                    <span>
+                        <Folder />
+                        Marketing
+                    </span>
+                    <span>
+                        <Folder />
+                        Product
+                    </span>
+                </>
+            )}
         </div>
     );
 }
 
-/** Ask, Share, Find and Use: one section each, with an index that tracks you. */
-export function StorySteps({ story }: { story: Story }) {
+function HeroComposer({ tool, name }: { tool: string; name: string }) {
+    const agent = tool === 'cursor';
+
+    return (
+        <div className="demo-composer">
+            <span>
+                {agent
+                    ? 'Ask the agent…'
+                    : tool === 'claude'
+                      ? 'Reply to Claude…'
+                      : `Message ${name}…`}
+            </span>
+            <Plus />
+            <b>
+                {agent ? 'Agent' : tool === 'claude' ? 'Sonnet' : 'Auto'}
+                <ChevronDown />
+            </b>
+            <ArrowUp />
+        </div>
+    );
+}
+
+const heroDuration = 11.2;
+
+function PricingJourney({ t: elapsed, cycle }: { t: number; cycle: number }) {
+    // The pool is walked in order, with the receiver always one step behind
+    // the source, so the two tools are never the same.
+    const source = agents[cycle % agents.length];
+    const receiver = agents[(cycle + agents.length - 1) % agents.length];
+    const handoff = handoffFor(source, receiver);
+    let t = elapsed;
+    const closing =
+        progress(t, 8, 0.36) * (1 - progress(t, heroDuration - 0.36, 0.36));
+    const publishAt = 2.45;
+    const useAt = 4.65;
+
+    // Reset the apps while the closing window is opaque.
+    if (t >= 10.8 && t < heroDuration) {
+        t = 0;
+    }
+
+    const cursor = t >= useAt;
+    const library = t >= publishAt && !cursor;
+    const step = cursor ? 2 : library ? 1 : 0;
+    const incoming = cursor ? useAt : library ? publishAt : 0;
+    const outgoing = library ? useAt : publishAt;
+    const enter = step === 0 ? 1 : ramp(t, incoming, incoming + 0.42);
+    const exit = cursor ? 0 : progress(t, outgoing - 0.32, 0.32) ** 2;
+    const slide = 1 - enter - exit;
+    const appear = ramp(t, 0.16, 0.73);
+    const lift = Math.sin(Math.PI * progress(t, publishAt - 0.36, 0.78));
+    const transfer = Math.sin(Math.PI * progress(t, useAt - 0.36, 0.78));
+    const shared = t >= 1.86;
+    const answer = progress(t, 5.48, 0.6);
+    const cite = progress(t, 6, 0.62);
+    const slot = ramp(t, 2.12, 2.88) - ramp(t, 4.48, 5.14) * 0.55;
+    const send = ramp(t, 1.02, 1.3);
+
+    return (
+        <div className="story-win">
+            <div className="pricing-guide">
+                <div className="pricing-header">
+                    {handoff.map(({ name, tool }, i) => (
+                        <div key={tool} data-active={step === i}>
+                            {tool === 'artfct' ? (
+                                <span className="pricing-logo" />
+                            ) : (
+                                <AiToolIcon tool={tool} size={30} />
+                            )}
+                            {name}
+                        </div>
+                    ))}
+                </div>
+                <div
+                    className="pricing-caption"
+                    style={{ opacity: 0.45 + 0.55 * enter }}
+                >
+                    {handoff[step].caption}
+                </div>
+            </div>
+            <div className="pricing-desk" data-tool={handoff[step].tool}>
+                <div
+                    className="fs-win pricing-window"
+                    style={{
+                        opacity: enter * (1 - exit),
+                        transform: `perspective(950px) translateX(${slide * 42}%) rotateY(${slide * -5}deg) scale(${1 - Math.abs(slide) * 0.08})`,
+                    }}
+                >
+                    <AppSidebar
+                        tool={handoff[step].tool}
+                        name={handoff[step].name}
+                        answer={answer}
+                        receiving={cursor}
+                    />
+                    <div className="pricing-context">
+                        <div className="demo-title">
+                            {cursor ? (
+                                receiver.tool === 'cursor' ? (
+                                    <>
+                                        <Sparkles />
+                                        Agent
+                                    </>
+                                ) : (
+                                    <>
+                                        <AiToolIcon
+                                            tool={receiver.tool}
+                                            size={18}
+                                        />
+                                        {receiver.name}
+                                    </>
+                                )
+                            ) : library ? (
+                                <>
+                                    <Library />
+                                    Team library
+                                </>
+                            ) : (
+                                <>
+                                    Pricing research <ChevronDown />
+                                </>
+                            )}
+                            <Ellipsis />
+                        </div>
+                        {!library && (
+                            <HeroComposer
+                                tool={handoff[step].tool}
+                                name={handoff[step].name}
+                            />
+                        )}
+                        <div className="pricing-prompt">
+                            {cursor ? (
+                                READER_PROMPT
+                            ) : library ? (
+                                <>
+                                    <Search size={16} />
+                                    Search artifacts
+                                </>
+                            ) : (
+                                PROMPT
+                            )}
+                        </div>
+                        {library ? (
+                            <div className="pricing-rows">
+                                {CONTENT.neighbour.map(({ title, meta }, i) => {
+                                    const a = ramp(
+                                        t,
+                                        2.76 + i * beat * 0.55,
+                                        2.76 + i * beat * 0.55 + 0.44,
+                                    );
+
+                                    return (
+                                        <div
+                                            key={title}
+                                            style={{
+                                                opacity: a,
+                                                translate:
+                                                    '0 ' + (1 - a) * 36 + 'px',
+                                            }}
+                                        >
+                                            <Doc size={20} />
+                                            {title}
+                                            <small>{meta}</small>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : cursor ? (
+                            <div className="pricing-reply">
+                                <div
+                                    className="pricing-byline"
+                                    style={{ opacity: ramp(t, 4.94, 5.18) }}
+                                >
+                                    <Check />
+                                    {t < 5.48
+                                        ? 'Searching team library…'
+                                        : 'Found Marketing’s report'}
+                                </div>
+                                <div
+                                    className="pricing-answer"
+                                    style={{
+                                        clipPath:
+                                            'inset(0 0 ' +
+                                            (1 - answer) * 100 +
+                                            '% 0)',
+                                    }}
+                                >
+                                    {CONTENT.answer}
+                                </div>
+                                <div
+                                    className="pricing-cite"
+                                    style={{ opacity: ramp(t, 6, 6.32) }}
+                                >
+                                    <FileText size={14} /> Source: {ARTIFACT}
+                                </div>
+                            </div>
+                        ) : (
+                            <div
+                                className="pricing-action"
+                                data-shared={shared}
+                                style={{
+                                    opacity: send,
+                                    translate: '0 ' + (1 - send) * 18 + 'px',
+                                    scale:
+                                        1 -
+                                        0.08 *
+                                            Math.sin(
+                                                progress(t, 1.66, 0.3) *
+                                                    Math.PI,
+                                            ),
+                                }}
+                            >
+                                {shared
+                                    ? '✓ Shared with team'
+                                    : 'Share with team →'}
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <div
+                    className="pricing-float"
+                    data-state={cursor ? 'match' : shared ? 'shared' : 'draft'}
+                    style={{
+                        opacity: appear,
+                        translate:
+                            -8 * lift +
+                            6 * transfer +
+                            '% ' +
+                            ((1 - appear) * 54 -
+                                28 * slot -
+                                26 * lift -
+                                35 * transfer) +
+                            '%',
+                        scale:
+                            0.8 +
+                            0.2 * appear +
+                            0.1 * (lift + transfer) +
+                            0.03 * Math.sin(cite * Math.PI),
+                        rotate: lift * -4 + transfer * 3 + 'deg',
+                    }}
+                >
+                    <Doc size={34} />
+                    <div>
+                        <b>{ARTIFACT}</b>
+                        <small>{source.name} · Marketing</small>
+                    </div>
+                    {shared && <span>{cursor ? 'v1' : '✓ Shared'}</span>}
+                </div>
+                <svg
+                    className="pricing-path"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                >
+                    <path
+                        style={{ opacity: cite > 0 ? 1 : 0 }}
+                        d="M 9 80 H 8 Q 4 80 4 76 V 46 Q 4 42 8 42 H 10"
+                        stroke="currentColor"
+                        strokeWidth=".36"
+                        fill="none"
+                        pathLength="1"
+                        strokeDasharray="1"
+                        strokeDashoffset={1 - cite}
+                    />
+                </svg>
+            </div>
+            {closing > 0 && (
+                <div
+                    className="hero-signoff campaign-close"
+                    aria-hidden="true"
+                    style={{ opacity: closing }}
+                >
+                    <span
+                        className="pricing-logo"
+                        style={{ transform: `scale(${0.75 + closing * 0.25})` }}
+                    />
+                    <div className="hero-tagline">
+                        <Tagline t={(elapsed - 8) * 1.7} />
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+const RECEIVER_KEY = 'artfct-hero-receiver';
+let visitOffset: number | null = null;
+
+/** Each page load starts on the next receiving tool, remembered on this device. */
+function readVisitOffset(): number {
+    if (visitOffset === null) {
+        try {
+            const stored = window.localStorage.getItem(RECEIVER_KEY);
+
+            visitOffset = stored === null ? 0 : (Number(stored) || 0) + 1;
+            window.localStorage.setItem(RECEIVER_KEY, String(visitOffset));
+        } catch {
+            visitOffset = 0;
+        }
+    }
+
+    return visitOffset;
+}
+
+const noSubscription = () => () => {};
+
+function useVisitOffset(): number {
+    return useSyncExternalStore(noSubscription, readVisitOffset, () => 0);
+}
+
+export function StoryStage() {
+    const art = useResolvedDark() ? HERO_ART_DARK : HERO_ART;
+
+    const offset = useVisitOffset();
+
+    return (
+        <div className="story-stage" data-testid="landing-flow">
+            <Scene
+                className="pricing-scene"
+                name="Pricing demo"
+                duration={heroDuration}
+                loop
+            >
+                {(t, cycle) => (
+                    <div
+                        className="story-art"
+                        role="img"
+                        aria-label={STORY_ALT}
+                    >
+                        {Object.entries(art).map(([key, src]) => (
+                            <img
+                                key={key}
+                                className={'a-' + key}
+                                fetchPriority={key === 'burst' ? 'high' : 'low'}
+                                src={src}
+                                alt=""
+                                decoding="async"
+                            />
+                        ))}
+                        <PricingJourney t={t} cycle={cycle + offset} />
+                    </div>
+                )}
+            </Scene>
+        </div>
+    );
+}
+
+export function StorySteps() {
+    const [active, setActive] = useState('');
+    useEffect(() => {
+        const observer = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    if (entry.isIntersecting) {
+                        setActive(entry.target.id);
+                    }
+                }
+            },
+            { rootMargin: '0px', threshold: 0.5 },
+        );
+
+        for (const { key } of STEPS) {
+            const el = document.getElementById('step-' + key);
+
+            if (el) {
+                observer.observe(el);
+            }
+        }
+
+        return () => observer.disconnect();
+    }, []);
+
     return (
         <div className="story-steps" id="how">
             <nav className="story-index" aria-label="The four steps">
-                {STEPS.map((s, i) => {
-                    const fill = story.reduced
-                        ? 0
-                        : i < story.active
-                          ? 1
-                          : i === story.active
-                            ? story.progress[i + 1]
-                            : 0;
+                {STEPS.map(({ label, key }) => {
+                    const current = active === 'step-' + key;
 
                     return (
                         <a
-                            key={s.key}
-                            href={`#step-${s.key}`}
-                            className={i === story.active ? 'on' : ''}
-                            aria-current={
-                                i === story.active ? 'step' : undefined
-                            }
+                            key={key}
+                            href={'#step-' + key}
+                            aria-current={current ? 'step' : undefined}
+                            className={current ? 'on' : ''}
                         >
-                            {s.label}
-                            <i style={{ width: `${fill * 100}%` }} />
+                            {label}
+                            <i style={{ width: current ? '100%' : '0' }} />
                         </a>
                     );
                 })}
             </nav>
-            {STEPS.map((s, i) => {
-                const p = story.reduced ? 1 : story.progress[i + 1];
-                const layout = LAYOUTS[i];
-                const cls = layout === 'left' ? ' left' : '';
-
-                return (
-                    <section
-                        key={s.key}
-                        id={`step-${s.key}`}
-                        className="fs-sec"
-                        ref={story.register(i + 1)}
-                        data-testid={`landing-step-${s.key}`}
-                    >
-                        <div className={cls ? 'fs-in left' : 'fs-in'}>
-                            <div className="fs-text">
-                                <h2>{s.label}</h2>
-                                <p>{caption[i]}</p>
-                                {!story.reduced && (
-                                    <button
-                                        type="button"
-                                        className="story-replay"
-                                        onClick={() => story.replay(i + 1)}
-                                        aria-label={`Replay the ${s.label} step`}
-                                    >
-                                        Replay
-                                    </button>
-                                )}
-                            </div>
-                            <div
-                                className="fs-frame"
-                                style={
-                                    {
-                                        '--frame-light': `url(${s.image})`,
-                                        '--frame-dark': `url(${s.dark})`,
-                                    } as CSSProperties
+            {STEPS.map(({ key, label, image, dark }, i) => (
+                <section
+                    key={key}
+                    className="fs-sec"
+                    id={'step-' + key}
+                    data-testid={'landing-step-' + key}
+                >
+                    <div className={i % 2 ? 'fs-in left' : 'fs-in'}>
+                        <div className="fs-text">
+                            <div className="step-owner">
+                                {
+                                    [
+                                        'Claude · Marketing',
+                                        'Artfct · Marketing',
+                                        'Artfct · Product',
+                                        'Cursor · Product',
+                                    ][i]
                                 }
-                                aria-hidden="true"
-                            >
-                                <div className="fs-win">
-                                    <div className="fs-view">{view(i, p)}</div>
-                                </div>
                             </div>
+                            <h2>{label}</h2>
+                            <p>{caption[i]}</p>
                         </div>
-                    </section>
-                );
-            })}
+                        <Scene
+                            name={label}
+                            duration={7 * beat}
+                            className="pricing-step"
+                        >
+                            {(t) => {
+                                const enter = ramp(t, 0, beat);
+
+                                return (
+                                    <div
+                                        className="fs-frame"
+                                        style={
+                                            {
+                                                '--frame-light':
+                                                    'url(' + image + ')',
+                                                '--frame-dark':
+                                                    'url(' + dark + ')',
+                                            } as CSSProperties
+                                        }
+                                        aria-hidden="true"
+                                    >
+                                        <div
+                                            className="fs-win"
+                                            style={{
+                                                transform:
+                                                    'perspective(1100px) rotateY(' +
+                                                    (1 - enter) *
+                                                        (i % 2 ? 6 : -6) +
+                                                    'deg) translateY(' +
+                                                    (1 - enter) * 9 +
+                                                    '%)',
+                                            }}
+                                        >
+                                            <div className="fs-view">
+                                                {view(
+                                                    i,
+                                                    progress(t, 0, beat * 5.5),
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            }}
+                        </Scene>
+                    </div>
+                </section>
+            ))}
         </div>
     );
 }

@@ -19,6 +19,8 @@ use App\Http\Controllers\WorkerEventController;
 use App\Services\Blog\BlogContent;
 use App\Services\Blog\BlogPost;
 use App\Support\AiToolSetup;
+use App\Support\LandingAnswers;
+use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
@@ -27,8 +29,9 @@ use Inertia\Inertia;
 Route::get('/', fn (BlogContent $blog) => Inertia::render('landing', [
     'meta' => [
         'title' => 'Artfct: shared context and AI artifacts for every agent',
-        'description' => 'Artfct indexes the reports, specs, tables and mockups your agents make, so Claude, Cursor, Codex and ChatGPT can search, read and cite each other’s work.',
+        'description' => LandingAnswers::DESCRIPTION,
     ],
+    'answers' => LandingAnswers::ITEMS,
     'agentSetupPrompt' => AiToolSetup::forCurrentEnvironment()->agentSetupPrompt(),
     'connectGuides' => collect(AiToolSetup::forCurrentEnvironment()->guides())
         ->map(fn (array $guide): array => ['id' => $guide['id'], 'label' => $guide['label']])
@@ -39,7 +42,7 @@ Route::get('/', fn (BlogContent $blog) => Inertia::render('landing', [
         ->map(fn (BlogPost $post): array => ['slug' => $post->slug, 'title' => $post->title])
         ->values()
         ->all(),
-]))->name('home');
+]))->withoutMiddleware(AddLinkHeadersForPreloadedAssets::class)->name('home');
 
 Route::get('/media/landing/{file}', LandingMediaController::class)
     ->withoutMiddleware('web')

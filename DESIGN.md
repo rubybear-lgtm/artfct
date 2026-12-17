@@ -68,11 +68,14 @@ Deliberately not used: Inter, Space Grotesk, Geist, Roboto, and monospace for an
 
 ## 6. Motion
 
-Purposeful and small; it should clarify what the product does, not decorate.
-- The hero demo loops: a new artifact is offered ("Share with team?") and becomes "Shared"; a search is typed; matching rows highlight; an assistant answer streams in word by word; source chips appear and pulse their rows.
-- A drawn underline appears under the italic headline word; the demo card rises in on load; sections settle in on scroll (movement only, never hidden content).
-- Diagram dots travel from each AI tool into the shared box.
-- The first frame is always the finished state. With reduced motion on, everything is static and fully readable.
+The landing page uses live React scenes. Every scene receives elapsed seconds from `Scene`. Use `progress(t, start, duration)` for a clamped fraction and `beat` for a 130 BPM accent. The Web Animations clock runs only while the scene is visible and the tab is active. Render the completed state before playback and for reduced motion.
+
+- Start at half visibility. Pause outside the viewport. Only the hero loops. Other scenes hold their results until replay. Keep playback controls outside illustrated windows.
+- Follow the pricing report through Claude, the Artfct library and Cursor in eight seconds. Keep the three tool names above the moving window. Switch the caption and active tool together at 2.45 and 4.65 seconds. Leave the report in place as the window slides underneath it. Hold the cited result until eight seconds. Reveal the campaign line, then return to Claude at 11.2 seconds. Reduced motion holds the cited answer. Keep the headline and signup action visible throughout.
+- Open the tool wheel with the scroll. A centered “Artfct” wordmark, with the icon as its A, is the only thing in view at first, with “works where you already work.” beneath it. Six tool tiles slide from behind the wordmark onto a half circle above it that grows as the visitor scrolls, each joined by a hairline. Smooth the scroll value, keep the finished wheel on screen, and keep the setup links stationary.
+- Show a concrete change, the decision to share it and the receiving agent’s request. Use synthetic fixtures. A chat reference identifies the source and reading it takes a separate request.
+- Recompose the windows for narrow screens. Preserve light and dark themes, normal scrolling and direct step links.
+- Close with “Your agent makes it, Artfct keeps it.” Set only “keeps” in italic oxblood with a drawn underline. Use the same line for the hero closing window and the page close.
 
 ## 7. Voice & Content Rules
 
