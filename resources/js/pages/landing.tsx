@@ -343,6 +343,7 @@ function PricingSection({
             <div className="plans">
                 <div className="plan">
                     <div className="nm">Free</div>
+                    <div className="price">$0</div>
                     <div className="for">
                         One person with your own AI tools. A good way to try it.
                     </div>
@@ -362,7 +363,7 @@ function PricingSection({
                         {yearly ? '$50/year' : '$5/month'}
                     </div>
                     <div className="for">
-                        One person. Everything in Team except teammates.
+                        One person. Everything in Team except human teammates.
                     </div>
                     <ul>
                         <li>Search by describing what you need</li>
@@ -622,7 +623,7 @@ export default function Landing({
                         </p>
                         <div className="actions">
                             <CopyPrompt prompt={agentSetupPrompt} />
-                            <Button asChild className="btn btn-primary">
+                            <Button asChild className="btn btn-ghost">
                                 <Link href={connectRoutes.index().url}>
                                     Setup guides{' '}
                                     <span className="arrow">→</span>

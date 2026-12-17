@@ -68,7 +68,7 @@
         margin: 12px auto 0;
         font-size: 13px;
         line-height: 1.4;
-        color: var(--ink-3);
+        color: var(--ink-2);
         min-height: 20px;
     }
     & .orbit-status strong {
@@ -226,6 +226,7 @@
         position: sticky;
         top: 68px;
         min-height: calc(100svh - 68px);
+        padding-block: clamp(24px, 3vh, 48px);
         display: flex;
         flex-direction: column;
         justify-content: center;
@@ -234,6 +235,13 @@
     .landing .sticky-track > section.sc-exhibit {
         display: grid;
         align-content: center;
+        gap: clamp(20px, 3vw, 48px);
+    }
+    .landing .sticky-track > section.problem h2 {
+        font-size: clamp(36px, 4.2vw, 68px);
+    }
+    .landing .sticky-track > section.problem .spec-demo {
+        margin: 22px auto 18px;
     }
 }
 

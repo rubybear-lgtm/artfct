@@ -157,9 +157,9 @@ export function ArtifactsDemo() {
                         One project. <em>Four ways to share it.</em>
                     </h2>
                     <p className="lede">
-                        Turn research into a dashboard, a clickable prototype or
-                        a presentation. Search across them and check the exact
-                        report behind a decision.
+                        Turn research into a dashboard, a clickable prototype, a
+                        presentation or a written brief. Search across them and
+                        check the exact report behind a decision.
                     </p>
                 </header>
                 <Scene
@@ -292,10 +292,9 @@ export function PluginDemo() {
                         Your library, <em>right in chat.</em>
                     </h2>
                     <p className="lede">
-                        Browse and preview artifacts in chats that support MCP
-                        Apps. Where available, <b>Use in chat</b> adds a
-                        reference. Ask your AI to read it and turn the research
-                        into a deck.
+                        Browse and preview artifacts right inside chat. Attach a
+                        reference, then ask your AI to read it and turn the
+                        research into a deck.
                     </p>
                     <a className="btn btn-ghost" href="#connect">
                         Connect your agent <span aria-hidden="true">↓</span>

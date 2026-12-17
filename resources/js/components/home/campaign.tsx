@@ -174,7 +174,7 @@ export function ToolOrbit() {
     ];
     const items = tools.map((_, i) => {
         const deg = lerp(from, to, i / (tools.length - 1));
-        const slide = ease(progress(p, 0.12 + i * 0.08, 0.34));
+        const slide = ease(progress(p, 0.08 + i * 0.045, 0.34));
         const target = at(deg);
 
         return {
