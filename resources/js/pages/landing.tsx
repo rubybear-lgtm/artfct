@@ -520,16 +520,17 @@ export default function Landing({
                     <div className="herosplit">
                         <header className="hero pad">
                             <div className="eyebrow">
-                                The team knowledge base for every AI tool
+                                Your agent makes it, Artfct keeps it
                             </div>
                             <h1 className="two">
-                                Every agent sees{' '}
-                                <span>what the others made.</span>
+                                Your team works together.{' '}
+                                <span>Why don’t your AI tools?</span>
                             </h1>
                             <p className="lede">
-                                Share a report, spec, table or mockup in Artfct.
-                                Your team’s AI tools can find it, read it and
-                                cite the source.
+                                A shared library for what your team’s AI tools
+                                make: specs, reports, tables and mockups on one
+                                versioned link. Teammates open it; connected
+                                tools find and cite it.
                             </p>
                             <div className="cta">
                                 <Button asChild className="btn btn-primary">

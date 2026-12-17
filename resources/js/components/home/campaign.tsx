@@ -560,9 +560,9 @@ export function Problem() {
         <div className="sticky-track">
             <section className="problem rule pad">
                 <h2>
-                    Your team works together.
+                    One spec changes.
                     <br />
-                    <em>Why don’t your AI tools?</em>
+                    <em>Every tool stays in sync.</em>
                 </h2>
                 <Scene name="spec update" duration={5} className="spec-demo">
                     {(t) => {
