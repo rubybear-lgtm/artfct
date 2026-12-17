@@ -557,61 +557,63 @@ function Spec({ side, t }: { side: 'Product' | 'Engineering'; t: number }) {
 
 export function Problem() {
     return (
-        <section className="problem rule pad">
-            <h2>
-                Your team works together.
-                <br />
-                <em>Why don’t your AI tools?</em>
-            </h2>
-            <Scene name="spec update" duration={5} className="spec-demo">
-                {(t) => {
-                    const shared = ease(progress(t, 2.18, beat));
+        <div className="sticky-track">
+            <section className="problem rule pad">
+                <h2>
+                    Your team works together.
+                    <br />
+                    <em>Why don’t your AI tools?</em>
+                </h2>
+                <Scene name="spec update" duration={5} className="spec-demo">
+                    {(t) => {
+                        const shared = ease(progress(t, 2.18, beat));
 
-                    return (
-                        <div
-                            className="spec-stage"
-                            role="img"
-                            aria-label="Product cuts the PDF attachment. Engineering still plans to build it until the team shares the revised specification in Artfct and asks Claude to update the plan."
-                        >
-                            <Spec side="Product" t={t} />
-                            <Spec side="Engineering" t={t} />
+                        return (
                             <div
-                                className="spec-bridge"
-                                style={{
-                                    opacity: shared,
-                                    transform:
-                                        'translateY(' +
-                                        (1 - shared) * 16 +
-                                        'px)',
-                                }}
+                                className="spec-stage"
+                                role="img"
+                                aria-label="Product cuts the PDF attachment. Engineering still plans to build it until the team shares the revised specification in Artfct and asks Claude to update the plan."
                             >
-                                <Mark />
-                                <div>
-                                    <b>Weekly digest</b>
-                                    <span>
-                                        {t < 3.04
-                                            ? 'Share revised spec'
-                                            : t < 4.02
-                                              ? 'Claude reads the spec'
-                                              : 'Both plans match'}{' '}
-                                        · v2
-                                    </span>
+                                <Spec side="Product" t={t} />
+                                <Spec side="Engineering" t={t} />
+                                <div
+                                    className="spec-bridge"
+                                    style={{
+                                        opacity: shared,
+                                        transform:
+                                            'translateY(' +
+                                            (1 - shared) * 16 +
+                                            'px)',
+                                    }}
+                                >
+                                    <Mark />
+                                    <div>
+                                        <b>Weekly digest</b>
+                                        <span>
+                                            {t < 3.04
+                                                ? 'Share revised spec'
+                                                : t < 4.02
+                                                  ? 'Claude reads the spec'
+                                                  : 'Both plans match'}{' '}
+                                            · v2
+                                        </span>
+                                    </div>
+                                    <ArrowUpRight size={17} />
                                 </div>
-                                <ArrowUpRight size={17} />
                             </div>
-                        </div>
-                    );
-                }}
-            </Scene>
-            <p>
-                Product dropped the PDF. Engineering still had the old spec.
-                Sharing v2 in Artfct lets Claude update the build plan.
-            </p>
-            <p className="def">
-                An artifact is a report, table, document or mockup your AI
-                makes.
-            </p>
-        </section>
+                        );
+                    }}
+                </Scene>
+                <p>
+                    Product dropped the PDF. Engineering still had the old spec.
+                    Sharing v2 in Artfct lets Claude update the build plan.
+                </p>
+                <p className="def">
+                    An artifact is a report, table, document or mockup your AI
+                    makes.
+                </p>
+            </section>
+        </div>
     );
 }
 

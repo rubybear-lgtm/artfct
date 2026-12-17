@@ -149,26 +149,28 @@ function ProjectGallery({ t }: { t: number }) {
 
 export function ArtifactsDemo() {
     return (
-        <section className="pad rule sc-exhibit" id="artifacts">
-            <header>
-                <div className="eyebrow">Artifacts</div>
-                <h2>
-                    One project. <em>Four ways to share it.</em>
-                </h2>
-                <p className="lede">
-                    Turn research into a dashboard, a clickable prototype or a
-                    presentation. Search across them and check the exact report
-                    behind a decision.
-                </p>
-            </header>
-            <Scene
-                name="Project artifacts"
-                duration={8}
-                className="sc-checkout"
-            >
-                {(t) => <ProjectGallery t={t} />}
-            </Scene>
-        </section>
+        <div className="sticky-track">
+            <section className="pad rule sc-exhibit" id="artifacts">
+                <header>
+                    <div className="eyebrow">Artifacts</div>
+                    <h2>
+                        One project. <em>Four ways to share it.</em>
+                    </h2>
+                    <p className="lede">
+                        Turn research into a dashboard, a clickable prototype or
+                        a presentation. Search across them and check the exact
+                        report behind a decision.
+                    </p>
+                </header>
+                <Scene
+                    name="Project artifacts"
+                    duration={8}
+                    className="sc-checkout"
+                >
+                    {(t) => <ProjectGallery t={t} />}
+                </Scene>
+            </section>
+        </div>
     );
 }
 
@@ -282,24 +284,27 @@ function Chat({ t }: { t: number }) {
 
 export function PluginDemo() {
     return (
-        <section className="pad rule sc-exhibit" id="plugin">
-            <header>
-                <div className="eyebrow">The Artfct plugin</div>
-                <h2>
-                    Your library, <em>right in chat.</em>
-                </h2>
-                <p className="lede">
-                    Browse and preview artifacts in chats that support MCP Apps.
-                    Where available, <b>Use in chat</b> adds a reference. Ask
-                    your AI to read it and turn the research into a deck.
-                </p>
-                <a className="btn btn-ghost" href="#connect">
-                    Connect your agent <span aria-hidden="true">↓</span>
-                </a>
-            </header>
-            <Scene name="Plugin demo" duration={10} className="sc-plugin">
-                {(t) => <Chat t={t} />}
-            </Scene>
-        </section>
+        <div className="sticky-track">
+            <section className="pad rule sc-exhibit" id="plugin">
+                <header>
+                    <div className="eyebrow">The Artfct plugin</div>
+                    <h2>
+                        Your library, <em>right in chat.</em>
+                    </h2>
+                    <p className="lede">
+                        Browse and preview artifacts in chats that support MCP
+                        Apps. Where available, <b>Use in chat</b> adds a
+                        reference. Ask your AI to read it and turn the research
+                        into a deck.
+                    </p>
+                    <a className="btn btn-ghost" href="#connect">
+                        Connect your agent <span aria-hidden="true">↓</span>
+                    </a>
+                </header>
+                <Scene name="Plugin demo" duration={10} className="sc-plugin">
+                    {(t) => <Chat t={t} />}
+                </Scene>
+            </section>
+        </div>
     );
 }

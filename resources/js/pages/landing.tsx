@@ -183,64 +183,73 @@ function Workflows() {
     const current = workflows[selected];
 
     return (
-        <section className="use pad rule" id="use">
-            <h2>How teams use Artfct</h2>
-            <div
-                role="tablist"
-                ref={tabs}
-                aria-label="Team workflows"
-                onKeyDown={(event) => {
-                    const count = workflows.length;
-                    const destinations: Record<string, number> = {
-                        ArrowLeft: (selected + count - 1) % count,
-                        ArrowRight: (selected + 1) % count,
-                        Home: 0,
-                        End: count - 1,
-                    };
-                    const index = destinations[event.key];
-
-                    if (index === undefined) {
-                        return;
-                    }
-
-                    event.preventDefault();
-                    tabs.current?.querySelectorAll('button')[index]?.focus();
-                }}
-            >
-                {workflows.map(({ role }, index) => (
-                    <button
-                        type="button"
-                        key={role}
-                        role="tab"
-                        aria-selected={selected === index}
-                        tabIndex={selected === index ? 0 : -1}
-                        id={'tab-' + role}
-                        aria-controls={'panel-' + role}
-                        onFocus={() => select(index)}
-                        onClick={() => select(index)}
-                    >
-                        {role}
-                    </button>
-                ))}
-            </div>
-            <p className="workflow-change">{current.change}</p>
-            {workflows.map(({ role }, index) => (
+        <div className="sticky-track">
+            <section className="use pad rule" id="use">
+                <h2>How teams use Artfct</h2>
                 <div
-                    key={role}
-                    role="tabpanel"
-                    aria-labelledby={'tab-' + role}
-                    id={'panel-' + role}
-                    tabIndex={0}
-                    hidden={index !== selected}
+                    role="tablist"
+                    ref={tabs}
+                    aria-label="Team workflows"
+                    onKeyDown={(event) => {
+                        const count = workflows.length;
+                        const destinations: Record<string, number> = {
+                            ArrowLeft: (selected + count - 1) % count,
+                            ArrowRight: (selected + 1) % count,
+                            Home: 0,
+                            End: count - 1,
+                        };
+                        const index = destinations[event.key];
+
+                        if (index === undefined) {
+                            return;
+                        }
+
+                        event.preventDefault();
+                        tabs.current
+                            ?.querySelectorAll('button')
+                            [index]?.focus();
+                    }}
                 >
-                    {index === selected && (
-                        <Scene name={role + ' workflow'} duration={6 * beat}>
-                            {(t) => <WorkflowScene current={current} t={t} />}
-                        </Scene>
-                    )}
+                    {workflows.map(({ role }, index) => (
+                        <button
+                            type="button"
+                            key={role}
+                            role="tab"
+                            aria-selected={selected === index}
+                            tabIndex={selected === index ? 0 : -1}
+                            id={'tab-' + role}
+                            aria-controls={'panel-' + role}
+                            onFocus={() => select(index)}
+                            onClick={() => select(index)}
+                        >
+                            {role}
+                        </button>
+                    ))}
                 </div>
-            ))}
-        </section>
+                <p className="workflow-change">{current.change}</p>
+                {workflows.map(({ role }, index) => (
+                    <div
+                        key={role}
+                        role="tabpanel"
+                        aria-labelledby={'tab-' + role}
+                        id={'panel-' + role}
+                        tabIndex={0}
+                        hidden={index !== selected}
+                    >
+                        {index === selected && (
+                            <Scene
+                                name={role + ' workflow'}
+                                duration={6 * beat}
+                            >
+                                {(t) => (
+                                    <WorkflowScene current={current} t={t} />
+                                )}
+                            </Scene>
+                        )}
+                    </div>
+                ))}
+            </section>
+        </div>
     );
 }
 
