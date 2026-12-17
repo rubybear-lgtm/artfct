@@ -1832,6 +1832,22 @@ test('hosted MCP links artifact and library tools to readable MCP Apps', functio
             ->json('result.contents.0.text');
         expect($html)->toContain($expected, '#701a24')
             ->not->toContain('fonts.bunny.net');
+
+        if ($view === 'library') {
+            expect($html)->toContain(
+                'Start from a template',
+                'Team collaboration',
+                'Docs and decisions',
+                'Visuals and specs',
+                'Start from blank',
+                'id="recent-section"',
+                'list_templates',
+                'pull_template',
+                'list_collections',
+            );
+            expect(strpos($html, 'id="templates-heading"'))
+                ->toBeLessThan(strpos($html, 'id="recent-section"'));
+        }
     }
 });
 

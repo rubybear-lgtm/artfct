@@ -64,6 +64,8 @@ class AuthKitLoginController extends Controller
             $request->session()->put('url.intended', route('ops.tenants.index'));
         }
 
+        // workos-php v9 types `screenHint` with the generated
+        // RadarStandaloneAssessRequestAction enum ('sign-up' / 'sign-in').
         $url = $workos->userManagement()->getAuthorizationUrl(
             redirectUri: (string) config('services.workos.redirect_url'),
             screenHint: $screenHint !== null ? RadarStandaloneAssessRequestAction::from($screenHint) : null,
