@@ -7,19 +7,49 @@ import {
     SquareMousePointer,
     ArrowUpRight,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { AiToolIcon } from '@/components/ai-tool-icon';
 import connect from '@/routes/connect';
 import { Scene, beat, progress } from './scene';
 
 const tools = [
-    ['claude', 'Claude', 'claude'],
-    ['chatgpt', 'ChatGPT', 'chatgpt'],
-    ['githubcopilot', 'GitHub Copilot', 'copilot'],
-    ['cursor', 'Cursor', 'cursor'],
-    ['hermes', 'Hermes Agent', 'hermes'],
-    ['openclaw', 'OpenClaw', 'openclaw'],
+    [
+        'claude',
+        'Claude',
+        'claude',
+        'Publish reports, decks, and specs straight to Artfct with source links.',
+    ],
+    [
+        'chatgpt',
+        'ChatGPT',
+        'chatgpt',
+        'Pull team decisions and published briefs into any ChatGPT thread with citations.',
+    ],
+    [
+        'githubcopilot',
+        'GitHub Copilot',
+        'copilot',
+        'Ground PRs and code generation in the latest architecture specs from Artfct.',
+    ],
+    [
+        'cursor',
+        'Cursor',
+        'cursor',
+        'Search and cite design handoffs, pricing decisions, and runbooks right inside Cursor.',
+    ],
+    [
+        'hermes',
+        'Hermes Agent',
+        'hermes',
+        'Let autonomous research and ops agents read prior team work and publish updates.',
+    ],
+    [
+        'openclaw',
+        'OpenClaw',
+        'openclaw',
+        'Share OpenClaw outputs as versioned, browsable team artifacts in one tool call.',
+    ],
 ] as const;
 
 function ease(p: number) {
@@ -38,18 +68,19 @@ function Mark() {
 }
 
 const lerp = (from: number, to: number, k: number) => from + (to - from) * k;
-const TILE = 40;
 
 /**
  * A wheel that opens as the visitor scrolls. Only the Artfct mark shows at
- * first. The tools slide out from behind it and settle on a half circle that
- * grows with the scroll, each joined to the mark by a hairline.
+ * first. The tools slide out from behind it and settle on horizon-faded
+ * concentric rings, each joined to the mark by a radial-faded spoke.
  */
 export function ToolOrbit() {
+    const uid = useId().replace(/:/g, '');
     const section = useRef<HTMLElement>(null);
     const stage = useRef<HTMLDivElement>(null);
     const [p, setP] = useState(1);
     const [size, setSize] = useState({ w: 0, h: 0 });
+    const [activeTool, setActiveTool] = useState<string | null>(null);
 
     useEffect(() => {
         const node = stage.current!;
@@ -108,13 +139,14 @@ export function ToolOrbit() {
 
     const { w, h } = size;
     const portrait = w < 560;
+    const tileSize = portrait ? 44 : 54;
     const grow = ease(progress(p, 0.06, 0.8));
     const wordW = portrait ? 178 : 250;
     const wordH = portrait ? 56 : 76;
     const hubX = w / 2;
     const wheelR = Math.max(
         0,
-        Math.min(w / 2 - (portrait ? 30 : 70), 460, h - 300),
+        Math.min(w / 2 - (portrait ? 34 : 84), 440, h - 300),
     );
     const settled = (h - (wheelR + 210)) / 2 + wheelR + 20;
     const hubY = lerp(
@@ -129,21 +161,17 @@ export function ToolOrbit() {
         x: hubX + r * Math.cos((deg * Math.PI) / 180),
         y: hubY + r * Math.sin((deg * Math.PI) / 180),
     });
-    const start = at(from);
-    const end = at(to);
-    const arc =
-        'M' +
-        start.x +
-        ',' +
-        start.y +
-        ' A' +
-        radius +
-        ',' +
-        radius +
-        ' 0 0 1 ' +
-        end.x +
-        ',' +
-        end.y;
+    const arcPath = (r: number, a1 = -176, a2 = -4) => {
+        const s = at(a1, r);
+        const e = at(a2, r);
+
+        return `M${s.x},${s.y} A${r},${r} 0 0 1 ${e.x},${e.y}`;
+    };
+    const rings = [
+        { r: radius * 0.62, width: 1, opacity: 0.35 },
+        { r: radius * 0.82, width: 1, opacity: 0.55 },
+        { r: radius, width: 1.25, opacity: 0.9 },
+    ];
     const items = tools.map((_, i) => {
         const deg = lerp(from, to, i / (tools.length - 1));
         const slide = ease(progress(p, 0.12 + i * 0.08, 0.34));
@@ -158,6 +186,10 @@ export function ToolOrbit() {
         };
     });
     const ready = w > 0 && h > 0;
+    const focusedTool = tools.find(([id]) => id === activeTool);
+    const horizonGradId = `orbit-hfade-${uid}`;
+    const horizonMaskId = `orbit-hmask-${uid}`;
+    const ringReveal = ease(progress(p, 0.12, 0.7));
 
     return (
         <section
@@ -179,16 +211,135 @@ export function ToolOrbit() {
                         viewBox={'0 0 ' + w + ' ' + h}
                         aria-hidden="true"
                     >
-                        {radius > 2 && (
-                            <path
-                                d={arc}
-                                pathLength="1"
-                                strokeDasharray="1"
-                                strokeDashoffset={
-                                    1 - ease(progress(p, 0.12, 0.7))
+                        <defs>
+                            <linearGradient
+                                id={horizonGradId}
+                                x1="0%"
+                                y1="0%"
+                                x2="100%"
+                                y2="0%"
+                            >
+                                <stop
+                                    offset="0%"
+                                    stopColor="white"
+                                    stopOpacity="0"
+                                />
+                                <stop
+                                    offset="16%"
+                                    stopColor="white"
+                                    stopOpacity="0.85"
+                                />
+                                <stop
+                                    offset="50%"
+                                    stopColor="white"
+                                    stopOpacity="1"
+                                />
+                                <stop
+                                    offset="84%"
+                                    stopColor="white"
+                                    stopOpacity="0.85"
+                                />
+                                <stop
+                                    offset="100%"
+                                    stopColor="white"
+                                    stopOpacity="0"
+                                />
+                            </linearGradient>
+                            <mask id={horizonMaskId}>
+                                <rect
+                                    x="0"
+                                    y="0"
+                                    width={w}
+                                    height={h}
+                                    fill={`url(#${horizonGradId})`}
+                                />
+                            </mask>
+                            {items.map(({ x, y }, i) => {
+                                const dx = x - hubX;
+                                const dy = y - hubY;
+                                const d = Math.hypot(dx, dy);
+
+                                if (d < 1) {
+                                    return null;
                                 }
-                            />
-                        )}
+
+                                const ux = dx / d;
+                                const uy = dy / d;
+                                const inset = Math.min(
+                                    (wordW / 2 + 12) /
+                                        Math.max(Math.abs(ux), 0.001),
+                                    (wordH / 2 + 10) /
+                                        Math.max(Math.abs(uy), 0.001),
+                                );
+                                const out = tileSize / 2 + 6;
+
+                                if (d < inset + out + 8) {
+                                    return null;
+                                }
+
+                                const isHovered = activeTool === tools[i][0];
+                                const isDimmed =
+                                    activeTool !== null && !isHovered;
+                                const endOpacity = isHovered
+                                    ? 0.9
+                                    : isDimmed
+                                      ? 0.14
+                                      : 0.55;
+
+                                return (
+                                    <linearGradient
+                                        key={tools[i][0]}
+                                        id={`orbit-spoke-${uid}-${i}`}
+                                        x1={hubX + ux * inset}
+                                        y1={hubY + uy * inset}
+                                        x2={x - ux * out}
+                                        y2={y - uy * out}
+                                        gradientUnits="userSpaceOnUse"
+                                    >
+                                        <stop
+                                            offset="0%"
+                                            stopColor={
+                                                isHovered
+                                                    ? 'var(--ox)'
+                                                    : 'var(--ink-ghost)'
+                                            }
+                                            stopOpacity={isHovered ? 0.08 : 0}
+                                        />
+                                        <stop
+                                            offset="55%"
+                                            stopColor={
+                                                isHovered
+                                                    ? 'var(--ox)'
+                                                    : 'var(--ink-ghost)'
+                                            }
+                                            stopOpacity={endOpacity * 0.65}
+                                        />
+                                        <stop
+                                            offset="100%"
+                                            stopColor={
+                                                isHovered
+                                                    ? 'var(--ox)'
+                                                    : 'var(--ink-ghost)'
+                                            }
+                                            stopOpacity={endOpacity}
+                                        />
+                                    </linearGradient>
+                                );
+                            })}
+                        </defs>
+                        {radius > 2 &&
+                            rings.map((ring, idx) => (
+                                <path
+                                    key={idx}
+                                    className="orbit-ring"
+                                    d={arcPath(ring.r)}
+                                    mask={`url(#${horizonMaskId})`}
+                                    strokeWidth={ring.width}
+                                    style={{
+                                        opacity: ring.opacity * ringReveal,
+                                    }}
+                                />
+                            ))}
                         {items.map(({ x, y, slide }, i) => {
                             const dx = x - hubX;
                             const dy = y - hubY;
@@ -206,11 +357,13 @@ export function ToolOrbit() {
                                 (wordH / 2 + 10) /
                                     Math.max(Math.abs(uy), 0.001),
                             );
-                            const out = TILE / 2 + 5;
+                            const out = tileSize / 2 + 6;
 
                             if (d < inset + out + 8) {
                                 return null;
                             }
+
+                            const isHovered = activeTool === tools[i][0];
 
                             return (
                                 <line
@@ -220,57 +373,84 @@ export function ToolOrbit() {
                                     y1={hubY + uy * inset}
                                     x2={x - ux * out}
                                     y2={y - uy * out}
+                                    stroke={`url(#orbit-spoke-${uid}-${i})`}
+                                    strokeWidth={isHovered ? 2 : 1.15}
                                     style={{ opacity: slide }}
                                 />
                             );
                         })}
                     </svg>
                     <div className="names">
-                        {tools.map(([id, label, slug], i) => (
-                            <Link
-                                key={id}
-                                href={connect.show('connect-' + slug).url}
-                                tabIndex={items[i].slide === 1 ? 0 : -1}
-                                aria-label={label}
-                                style={
-                                    {
-                                        left: items[i].x,
-                                        top: items[i].y,
-                                        opacity: Math.min(
-                                            1,
-                                            items[i].slide * 2.4,
-                                        ),
-                                        scale: String(
-                                            0.6 + 0.4 * items[i].slide,
-                                        ),
-                                        '--dx': items[i].dx,
-                                        '--dy': items[i].dy,
-                                        pointerEvents:
-                                            items[i].slide === 1
-                                                ? undefined
-                                                : 'none',
-                                    } as CSSProperties
-                                }
-                            >
-                                <span className="tile">
-                                    <AiToolIcon
-                                        tool={id}
-                                        size={22}
-                                        className="orbit-icon"
-                                    />
-                                </span>
-                                <span
-                                    className="tile-label"
-                                    style={{
-                                        opacity: ease(
-                                            progress(items[i].slide, 0.7, 0.3),
-                                        ),
-                                    }}
+                        {tools.map(([id, label, slug], i) => {
+                            const isHovered = activeTool === id;
+                            const isDimmed = activeTool !== null && !isHovered;
+
+                            return (
+                                <Link
+                                    key={id}
+                                    href={connect.show('connect-' + slug).url}
+                                    tabIndex={items[i].slide === 1 ? 0 : -1}
+                                    aria-label={label}
+                                    className={
+                                        isHovered
+                                            ? 'is-active'
+                                            : isDimmed
+                                              ? 'is-dimmed'
+                                              : undefined
+                                    }
+                                    onMouseEnter={() => setActiveTool(id)}
+                                    onMouseLeave={() => setActiveTool(null)}
+                                    onFocus={() => setActiveTool(id)}
+                                    onBlur={() => setActiveTool(null)}
+                                    style={
+                                        {
+                                            left: items[i].x,
+                                            top: items[i].y,
+                                            opacity: isDimmed
+                                                ? Math.min(
+                                                      0.42,
+                                                      items[i].slide * 2.4,
+                                                  )
+                                                : Math.min(
+                                                      1,
+                                                      items[i].slide * 2.4,
+                                                  ),
+                                            scale: String(
+                                                0.6 + 0.4 * items[i].slide,
+                                            ),
+                                            '--dx': items[i].dx,
+                                            '--dy': items[i].dy,
+                                            pointerEvents:
+                                                items[i].slide === 1
+                                                    ? undefined
+                                                    : 'none',
+                                        } as CSSProperties
+                                    }
                                 >
-                                    {label}
-                                </span>
-                            </Link>
-                        ))}
+                                    <span className="tile">
+                                        <AiToolIcon
+                                            tool={id}
+                                            size={24}
+                                            className="orbit-icon"
+                                        />
+                                    </span>
+                                    <span
+                                        className="tile-label"
+                                        style={{
+                                            opacity: ease(
+                                                progress(
+                                                    items[i].slide,
+                                                    0.7,
+                                                    0.3,
+                                                ),
+                                            ),
+                                        }}
+                                    >
+                                        {label}
+                                    </span>
+                                </Link>
+                            );
+                        })}
                     </div>
                     <div
                         className="wheel-copy"
@@ -298,8 +478,22 @@ export function ToolOrbit() {
                             className="orbit-caption"
                             style={{ opacity: ease(progress(p, 0.55, 0.25)) }}
                         >
-                            Connect each tool once. They all read and write the
-                            same shared library, with sources.
+                            Connect each tool once. They all read, write, and
+                            cite the same work.
+                        </p>
+                        <p
+                            className="orbit-status"
+                            style={{ opacity: ease(progress(p, 0.65, 0.25)) }}
+                            aria-live="polite"
+                        >
+                            {focusedTool ? (
+                                <>
+                                    <strong>{focusedTool[1]}</strong> —{' '}
+                                    {focusedTool[3]}
+                                </>
+                            ) : (
+                                'Hover any tool to preview its workflow'
+                            )}
                         </p>
                     </div>
                 </div>
