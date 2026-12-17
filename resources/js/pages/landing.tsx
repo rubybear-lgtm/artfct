@@ -20,6 +20,7 @@ import connectRoutes from '@/routes/connect';
 const workflows = [
     {
         role: 'Product',
+        change: 'The launch moves from June to May. Engineering updates the release plan.',
         frame: backgroundPair('light-05-dunes', 'dark-04-moon-dunes'),
         author: 'Product manager',
         writer: 'claude',
@@ -30,11 +31,12 @@ const workflows = [
         before: 'June',
         after: 'May',
         ask: 'Plan the launch from the latest brief.',
-        action: 'Schedule the release for',
+        action: 'Release scheduled for',
         suffix: '.',
     },
     {
         role: 'Analysis',
+        change: 'Annual plans take the lead. Marketing changes the renewal email.',
         frame: backgroundPair('light-02-beach', 'dark-05-black-sand'),
         author: 'Analyst',
         writer: 'chatgpt',
@@ -45,11 +47,12 @@ const workflows = [
         before: 'Monthly',
         after: 'Annual',
         ask: 'Draft a renewal email for our most popular plan.',
-        action: 'Lead with the',
+        action: 'Feature the',
         suffix: ' plan.',
     },
     {
         role: 'Design',
+        change: 'Design changes the headline. Engineering uses the new copy.',
         frame: backgroundPair('light-06-lake', 'dark-10-fjord'),
         author: 'Designer',
         writer: 'claude',
@@ -60,11 +63,12 @@ const workflows = [
         before: 'Coming soon',
         after: 'Launch week is here',
         ask: 'Build the page from the latest mockup.',
-        action: 'Set the headline to',
+        action: 'New headline:',
         suffix: '.',
     },
     {
         role: 'Marketing',
+        change: 'The campaign gets a new subject line. The email draft follows.',
         frame: backgroundPair('light-10-ridges', 'dark-07-valley'),
         author: 'Campaign lead',
         writer: 'claude',
@@ -75,11 +79,12 @@ const workflows = [
         before: 'Spring is here',
         after: 'Fresh starts, one page at a time',
         ask: 'Draft the spring campaign email.',
-        action: 'Use the subject line',
+        action: 'Email subject:',
         suffix: '.',
     },
     {
         role: 'Operations',
+        change: 'A manager now signs off before procurement sends the contract.',
         frame: backgroundPair('light-01-meadow', 'dark-02-pines'),
         author: 'Operations lead',
         writer: 'chatgpt',
@@ -90,7 +95,7 @@ const workflows = [
         before: 'Send contract',
         after: 'Manager approval',
         ask: 'What comes after checking the paperwork?',
-        action: 'Request',
+        action: 'Next step:',
         suffix: '.',
     },
 ] as const;
@@ -102,10 +107,10 @@ function WorkflowScene({
     current: (typeof workflows)[number];
     t: number;
 }) {
-    const edit = progress(t, beat, beat);
-    const shared = progress(t, 3 * beat, beat);
-    const retrieve = progress(t, 4 * beat, 2 * beat);
-    const apply = progress(t, 7 * beat, beat);
+    const edit = progress(t, 0, beat);
+    const shared = progress(t, beat, beat);
+    const retrieve = progress(t, 1.8 * beat, 1.3 * beat);
+    const apply = progress(t, 3 * beat, beat);
 
     return (
         <div
@@ -140,9 +145,7 @@ function WorkflowScene({
                     </del>{' '}
                     <strong style={{ opacity: edit }}>{current.after}</strong>
                 </p>
-                <small style={{ opacity: shared }}>
-                    ✓ Shared with the team
-                </small>
+                <small style={{ opacity: shared }}>✓ Shared in Artfct</small>
             </div>
             <div className="transfer" aria-hidden="true" />
             <div
@@ -157,9 +160,15 @@ function WorkflowScene({
                 </b>
                 <p className="question">{current.ask}</p>
                 <small style={{ opacity: retrieve }}>
-                    ✓ Read {current.title}
+                    ✓ From {current.title}
                 </small>
-                <p style={{ opacity: apply }}>
+                <p
+                    className="workflow-result"
+                    style={{
+                        opacity: apply,
+                        transform: `translateY(${(1 - apply) * 8}px)`,
+                    }}
+                >
                     {current.action} <strong>{current.after}</strong>
                     {current.suffix}
                 </p>
@@ -214,6 +223,7 @@ function Workflows() {
                     </button>
                 ))}
             </div>
+            <p className="workflow-change">{current.change}</p>
             {workflows.map(({ role }, index) => (
                 <div
                     key={role}
@@ -224,7 +234,7 @@ function Workflows() {
                     hidden={index !== selected}
                 >
                     {index === selected && (
-                        <Scene name={role + ' workflow'} duration={10 * beat}>
+                        <Scene name={role + ' workflow'} duration={6 * beat}>
                             {(t) => <WorkflowScene current={current} t={t} />}
                         </Scene>
                     )}

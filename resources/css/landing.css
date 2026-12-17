@@ -287,10 +287,12 @@
         overflow-x: clip;
     }
 
+    --orbit-height: clamp(176px, 25svh, 280px);
+
     & .herosplit {
         display: grid;
         grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-        height: calc(100svh - 68px - 150px);
+        height: calc(100svh - 68px - var(--orbit-height));
         min-height: 440px;
     }
 
@@ -609,6 +611,10 @@
         font-weight: 650;
         color: var(--ok);
         font-size: 0.85em;
+    }
+
+    & .workflow-window + .transfer + .workflow-window small {
+        color: var(--ink-2);
     }
 
     & .workflow-window .question {

@@ -7,6 +7,8 @@ import {
     SquareMousePointer,
     ArrowUpRight,
 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { AiToolIcon } from '@/components/ai-tool-icon';
 import connect from '@/routes/connect';
 import { Scene, beat, progress } from './scene';
@@ -35,74 +37,282 @@ function Mark() {
     );
 }
 
+const lerp = (from: number, to: number, k: number) => from + (to - from) * k;
+const TILE = 40;
+
+/**
+ * A wheel that opens as the visitor scrolls. Only the Artfct mark shows at
+ * first. The tools slide out from behind it and settle on a half circle that
+ * grows with the scroll, each joined to the mark by a hairline.
+ */
 export function ToolOrbit() {
+    const section = useRef<HTMLElement>(null);
+    const stage = useRef<HTMLDivElement>(null);
+    const [p, setP] = useState(1);
+    const [size, setSize] = useState({ w: 0, h: 0 });
+
+    useEffect(() => {
+        const node = stage.current!;
+        const measure = () =>
+            setSize({ w: node.clientWidth, h: node.clientHeight });
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(node);
+        measure();
+
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            return;
+        }
+
+        let target = 0;
+        let shown = -1;
+        let frame = 0;
+        const read = () => {
+            const rect = section.current!.getBoundingClientRect();
+            const vh = window.innerHeight;
+
+            target = Math.min(
+                1,
+                Math.max(0, (vh * 0.5 - rect.top) / (rect.height - (vh - 68))),
+            );
+        };
+        const step = () => {
+            shown = shown < 0 ? target : lerp(shown, target, 0.14);
+
+            if (Math.abs(target - shown) < 0.0008) {
+                shown = target;
+            }
+
+            setP(shown);
+            frame = shown === target ? 0 : requestAnimationFrame(step);
+        };
+        const onScroll = () => {
+            read();
+            frame ||= requestAnimationFrame(step);
+        };
+
+        onScroll();
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', onScroll);
+
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener('scroll', onScroll);
+            window.removeEventListener('resize', onScroll);
+        };
+    }, []);
+
+    const { w, h } = size;
+    const portrait = w < 560;
+    const grow = ease(progress(p, 0.06, 0.8));
+    const wordW = portrait ? 178 : 250;
+    const wordH = portrait ? 56 : 76;
+    const hubX = w / 2;
+    const wheelR = Math.max(
+        0,
+        Math.min(w / 2 - (portrait ? 30 : 70), 460, h - 300),
+    );
+    const settled = (h - (wheelR + 210)) / 2 + wheelR + 20;
+    const hubY = lerp(
+        Math.min(96, wordH / 2 + 56),
+        settled,
+        ease(progress(p, 0, 0.5)),
+    );
+    const reach = Math.min(wheelR, Math.max(0, hubY - 78));
+    const radius = reach * grow;
+    const [from, to] = [-166, -14];
+    const at = (deg: number, r = radius) => ({
+        x: hubX + r * Math.cos((deg * Math.PI) / 180),
+        y: hubY + r * Math.sin((deg * Math.PI) / 180),
+    });
+    const start = at(from);
+    const end = at(to);
+    const arc =
+        'M' +
+        start.x +
+        ',' +
+        start.y +
+        ' A' +
+        radius +
+        ',' +
+        radius +
+        ' 0 0 1 ' +
+        end.x +
+        ',' +
+        end.y;
+    const items = tools.map((_, i) => {
+        const deg = lerp(from, to, i / (tools.length - 1));
+        const slide = ease(progress(p, 0.12 + i * 0.08, 0.34));
+        const target = at(deg);
+
+        return {
+            slide,
+            dx: Math.cos((deg * Math.PI) / 180),
+            dy: Math.sin((deg * Math.PI) / 180),
+            x: lerp(hubX, target.x, slide),
+            y: lerp(hubY, target.y, slide),
+        };
+    });
+    const ready = w > 0 && h > 0;
+
     return (
-        <section className="strip rule pad" aria-label="Supported AI tools">
-            <h2>
-                Artfct works where <em>you already work.</em>
-            </h2>
-            <Scene name="tool rotation" duration={3.2} className="orbit">
-                {(t) => {
-                    const p = ease(progress(t, 0.45, 2.15));
-                    const speed = Math.sin(Math.PI * p);
+        <section
+            ref={section}
+            className="strip wheel rule pad"
+            aria-label="Supported AI tools"
+        >
+            <div className="wheel-pin">
+                <div
+                    ref={stage}
+                    className="wheel-stage"
+                    data-portrait={portrait}
+                    style={{ visibility: ready ? undefined : 'hidden' }}
+                >
+                    <svg
+                        className="orbit-links"
+                        width={w}
+                        height={h}
+                        viewBox={'0 0 ' + w + ' ' + h}
+                        aria-hidden="true"
+                    >
+                        {radius > 2 && (
+                            <path
+                                d={arc}
+                                pathLength="1"
+                                strokeDasharray="1"
+                                strokeDashoffset={
+                                    1 - ease(progress(p, 0.12, 0.7))
+                                }
+                            />
+                        )}
+                        {items.map(({ x, y, slide }, i) => {
+                            const dx = x - hubX;
+                            const dy = y - hubY;
+                            const d = Math.hypot(dx, dy);
 
-                    return (
-                        <div className="orbit-track">
-                            <div className="orbit-ring" />
-                            <Mark />
-                            <div className="names" data-rotating={speed > 0.02}>
-                                {tools.map(([id, label, slug], i) => {
-                                    const angle = (i / 6 + p) * 2 * Math.PI;
+                            if (d < 1) {
+                                return null;
+                            }
 
-                                    return (
-                                        <Link
-                                            key={id}
-                                            href={
-                                                connect.show('connect-' + slug)
-                                                    .url
-                                            }
-                                            style={{
-                                                transform:
-                                                    'translate(' +
-                                                    -42 * Math.cos(angle) +
-                                                    'cqw,' +
-                                                    -36 * Math.sin(angle) +
-                                                    'cqh)',
-                                                filter:
-                                                    speed > 0.05
-                                                        ? 'blur(' +
-                                                          speed * 1.9 +
-                                                          'px)'
-                                                        : undefined,
-                                            }}
-                                        >
-                                            <AiToolIcon
-                                                tool={id}
-                                                size={24}
-                                                className="orbit-icon"
-                                            />
-                                            <span
-                                                style={{ opacity: 1 - speed }}
-                                            >
-                                                {label}
-                                            </span>
-                                        </Link>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    );
-                }}
-            </Scene>
+                            const ux = dx / d;
+                            const uy = dy / d;
+                            const inset = Math.min(
+                                (wordW / 2 + 12) /
+                                    Math.max(Math.abs(ux), 0.001),
+                                (wordH / 2 + 10) /
+                                    Math.max(Math.abs(uy), 0.001),
+                            );
+                            const out = TILE / 2 + 5;
+
+                            if (d < inset + out + 8) {
+                                return null;
+                            }
+
+                            return (
+                                <line
+                                    key={tools[i][0]}
+                                    className="spoke"
+                                    x1={hubX + ux * inset}
+                                    y1={hubY + uy * inset}
+                                    x2={x - ux * out}
+                                    y2={y - uy * out}
+                                    style={{ opacity: slide }}
+                                />
+                            );
+                        })}
+                    </svg>
+                    <div className="names">
+                        {tools.map(([id, label, slug], i) => (
+                            <Link
+                                key={id}
+                                href={connect.show('connect-' + slug).url}
+                                tabIndex={items[i].slide === 1 ? 0 : -1}
+                                aria-label={label}
+                                style={
+                                    {
+                                        left: items[i].x,
+                                        top: items[i].y,
+                                        opacity: Math.min(
+                                            1,
+                                            items[i].slide * 2.4,
+                                        ),
+                                        scale: String(
+                                            0.6 + 0.4 * items[i].slide,
+                                        ),
+                                        '--dx': items[i].dx,
+                                        '--dy': items[i].dy,
+                                        pointerEvents:
+                                            items[i].slide === 1
+                                                ? undefined
+                                                : 'none',
+                                    } as CSSProperties
+                                }
+                            >
+                                <span className="tile">
+                                    <AiToolIcon
+                                        tool={id}
+                                        size={22}
+                                        className="orbit-icon"
+                                    />
+                                </span>
+                                <span
+                                    className="tile-label"
+                                    style={{
+                                        opacity: ease(
+                                            progress(items[i].slide, 0.7, 0.3),
+                                        ),
+                                    }}
+                                >
+                                    {label}
+                                </span>
+                            </Link>
+                        ))}
+                    </div>
+                    <div
+                        className="wheel-copy"
+                        style={{
+                            left: hubX,
+                            top: hubY - wordH / 2,
+                            fontSize: portrait ? 46 : 66,
+                        }}
+                    >
+                        <h2>
+                            <span
+                                className="wordmark"
+                                role="img"
+                                aria-label="Artfct"
+                                style={{ height: wordH }}
+                            >
+                                <Mark />
+                                <span aria-hidden="true">rtfct</span>
+                            </span>
+                            <span className="wheel-sub">
+                                works where <em>you already work.</em>
+                            </span>
+                        </h2>
+                        <p
+                            className="orbit-caption"
+                            style={{ opacity: ease(progress(p, 0.55, 0.25)) }}
+                        >
+                            Connect each tool once. They all read and write the
+                            same shared library, with sources.
+                        </p>
+                    </div>
+                </div>
+            </div>
         </section>
     );
 }
 
 function Spec({ side, t }: { side: 'Product' | 'Engineering'; t: number }) {
     const product = side === 'Product';
-    const edit = progress(t, 0.85, 0.32);
-    const conflict = edit * (1 - ease(progress(t, 2.55, 0.55)));
-    const corrected = progress(t, 3.48, beat);
+    const edit = progress(t, 0.36, 0.32);
+    const conflict = edit * (1 - ease(progress(t, 3.12, 0.48)));
+    const corrected = progress(t, 3.52, beat);
     const remove = product ? edit : corrected;
     const direction = product ? -1 : 1;
 
@@ -146,12 +356,12 @@ function Spec({ side, t }: { side: 'Product' | 'Engineering'; t: number }) {
                 <div className="spec-note" data-current={remove === 1}>
                     {product
                         ? edit === 1
-                            ? 'Removed from scope'
+                            ? 'PDF removed from v2'
                             : 'Product requirements'
                         : corrected === 1
-                          ? 'Updated from the spec'
+                          ? 'PDF removed from plan'
                           : edit === 1
-                            ? 'Still planned for launch'
+                            ? 'Still building the PDF'
                             : 'Engineering tasks'}
                 </div>
             </div>
@@ -169,7 +379,7 @@ export function Problem() {
             </h2>
             <Scene name="spec update" duration={5} className="spec-demo">
                 {(t) => {
-                    const shared = ease(progress(t, 2.45, beat));
+                    const shared = ease(progress(t, 2.18, beat));
 
                     return (
                         <div
@@ -193,11 +403,11 @@ export function Problem() {
                                 <div>
                                     <b>Weekly digest</b>
                                     <span>
-                                        {t < 3.1
-                                            ? 'Share with team'
-                                            : t < 3.7
-                                              ? 'Read latest spec'
-                                              : 'Shared with team'}{' '}
+                                        {t < 3.04
+                                            ? 'Share revised spec'
+                                            : t < 4.02
+                                              ? 'Claude reads the spec'
+                                              : 'Both plans match'}{' '}
                                         · v2
                                     </span>
                                 </div>
@@ -208,14 +418,59 @@ export function Problem() {
                 }}
             </Scene>
             <p>
-                Share the revised spec in Artfct. Ask the next agent to read it
-                and update the plan.
+                Product dropped the PDF. Engineering still had the old spec.
+                Sharing v2 in Artfct lets Claude update the build plan.
             </p>
             <p className="def">
                 An artifact is a report, table, document or mockup your AI
                 makes.
             </p>
         </section>
+    );
+}
+
+export function Tagline({ t }: { t: number }) {
+    const line = progress(t, 2.38, 0.64);
+
+    return (
+        <>
+            <span
+                style={{
+                    clipPath:
+                        'inset(0 ' +
+                        100 * (1 - ease(progress(t, 0.72, 0.78))) +
+                        '% 0 0)',
+                }}
+            >
+                Your agent makes it,
+            </span>{' '}
+            <span
+                style={{
+                    clipPath:
+                        'inset(0 ' +
+                        100 * (1 - ease(progress(t, 1.45, 0.85))) +
+                        '% 0 0)',
+                }}
+            >
+                Artfct{' '}
+                <em>
+                    keeps
+                    <svg viewBox="0 0 200 16" aria-hidden="true">
+                        <path
+                            d="M2 13 Q96 -3 198 12"
+                            fill="none"
+                            pathLength="1"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                            strokeDasharray="1"
+                            strokeDashoffset={1 - line}
+                        />
+                    </svg>
+                </em>{' '}
+                it.
+            </span>
+        </>
     );
 }
 
@@ -228,7 +483,6 @@ export function ClosingTitle() {
         >
             {(t) => {
                 const fold = ease(progress(t, 0.18, beat * 1.6));
-                const line = progress(t, 2.38, 0.64);
 
                 return (
                     <>
@@ -271,49 +525,7 @@ export function ClosingTitle() {
                             </div>
                         </div>
                         <h2>
-                            <span
-                                style={{
-                                    clipPath:
-                                        'inset(0 ' +
-                                        100 *
-                                            (1 -
-                                                ease(progress(t, 0.72, 0.78))) +
-                                        '% 0 0)',
-                                }}
-                            >
-                                Your agent makes it,
-                            </span>{' '}
-                            <span
-                                style={{
-                                    clipPath:
-                                        'inset(0 ' +
-                                        100 *
-                                            (1 -
-                                                ease(progress(t, 1.45, 0.85))) +
-                                        '% 0 0)',
-                                }}
-                            >
-                                Artfct{' '}
-                                <em>
-                                    keeps
-                                    <svg
-                                        viewBox="0 0 200 16"
-                                        aria-hidden="true"
-                                    >
-                                        <path
-                                            d="M2 13 Q96 -3 198 12"
-                                            fill="none"
-                                            pathLength="1"
-                                            stroke="currentColor"
-                                            strokeWidth="3"
-                                            strokeLinecap="round"
-                                            strokeDasharray="1"
-                                            strokeDashoffset={1 - line}
-                                        />
-                                    </svg>
-                                </em>{' '}
-                                it.
-                            </span>
+                            <Tagline t={t} />
                         </h2>
                     </>
                 );

@@ -1,3 +1,19 @@
+import {
+    ArrowUp,
+    ChevronDown,
+    Ellipsis,
+    FileText,
+    Folder,
+    Globe,
+    Library,
+    MessageSquare,
+    PanelLeft,
+    Plus,
+    Search,
+    Sparkles,
+    SquarePen,
+    Users,
+} from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
@@ -5,9 +21,17 @@ import { AiToolIcon } from '@/components/ai-tool-icon';
 import { backgroundSrc, HERO_DARK, STORY_DARK } from '@/lib/backgrounds';
 import { useTheme } from '@/lib/theme';
 
-import { caption, CONTENT } from '../../../remotion/timeline';
+import { CONTENT } from '../../../remotion/timeline';
 
+import { Tagline } from './campaign';
 import { Scene, progress, beat } from './scene';
+
+const caption = [
+    'Marketing asks Claude to turn pricing research into a report.',
+    'Choose Share with team. The report gets one link in Artfct.',
+    'Search for “pricing” to find the report Marketing shared.',
+    'Cursor recommends the annual plan and cites the original report.',
+];
 
 const STEPS = [
     {
@@ -586,7 +610,7 @@ const HERO_ART = {
 };
 
 export const STORY_ALT =
-    'Animated example in four steps. A marketer asks Claude for a pricing report and shares it with the team. It is saved and searchable by every AI tool. A product manager, in a new chat in a different tool, finds it and uses it, with the source.';
+    'Marketing creates a pricing report in an AI tool such as Claude, ChatGPT, Grok, Hermes Agent or Cursor, and shares it with the team in Artfct. Product uses a different AI tool to draft a pricing page. It recommends the annual plan and cites the shared report.';
 
 function useResolvedDark(): boolean {
     const [theme] = useTheme();
@@ -620,203 +644,443 @@ const view = (i: number, p: number) => {
     return <CursorWindow p={p} />;
 };
 
-function PricingJourney({ t }: { t: number }) {
-    const library = t >= 2.72 && t < 5;
-    const cursor = t >= 5;
-    const appear = ramp(t, 0.48, 1.35);
-    const lift = Math.sin(Math.PI * progress(t, 2.2, 0.92));
-    const transfer = Math.sin(Math.PI * progress(t, 4.58, 1.35));
-    const shared = t >= 2.26;
-    const answer = progress(t, 7, 1.1);
-    const cite = progress(t, 8.1, 0.86);
-    const settle = ramp(
-        t,
-        cursor ? 5 : library ? 2.72 : 0,
-        cursor ? 5.5 : library ? 3.18 : 0.38,
-    );
-    const slot = ramp(t, 2.35, 3.18) - ramp(t, 5.1, 5.9) * 0.55;
-    const send = ramp(t, 1.5, 1.85);
+const agents = [
+    { name: 'Claude', tool: 'claude' },
+    { name: 'ChatGPT', tool: 'chatgpt' },
+    { name: 'Grok', tool: 'grok' },
+    { name: 'Hermes Agent', tool: 'hermes' },
+    { name: 'Cursor', tool: 'cursor' },
+] as const;
+
+type Agent = (typeof agents)[number];
+
+const handoffFor = (source: Agent, receiver: Agent) =>
+    [
+        { ...source, caption: 'Marketing creates a pricing report.' },
+        {
+            name: 'Artfct',
+            tool: 'artfct',
+            caption: 'They share it with the team.',
+        },
+        { ...receiver, caption: 'Product uses it in a different AI tool.' },
+    ] as const;
+
+function AppSidebar({
+    tool,
+    name,
+    answer,
+    receiving,
+}: {
+    name: string;
+    tool: ReturnType<typeof handoffFor>[number]['tool'];
+    answer: number;
+    receiving: boolean;
+}) {
+    if (tool === 'cursor' && receiving) {
+        return (
+            <div className="demo-sidebar demo-preview">
+                <div className="demo-title">
+                    <Globe />
+                    Preview
+                </div>
+                <div className="demo-page">
+                    <small>Pricing</small>
+                    <strong>Pick a plan</strong>
+                    <div
+                        className="demo-plan"
+                        style={{
+                            opacity: answer,
+                            transform: `translateY(${(1 - answer) * 10}px)`,
+                        }}
+                    >
+                        <b>Annual</b>
+                        <span>Billed yearly</span>
+                        <i />
+                        <i />
+                    </div>
+                    <div className="demo-plan">
+                        <b>Monthly</b>
+                        <span>Billed monthly</span>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     return (
-        <div className="story-win">
-            <div
-                className="fs-win pricing-window"
-                style={{
-                    transform:
-                        'perspective(950px) rotateY(' +
-                        (1 - settle) * -8 +
-                        'deg) scale(' +
-                        (0.94 + 0.06 * settle) +
-                        ')',
-                }}
-            >
-                <div
-                    className="pricing-context"
-                    style={{
-                        opacity: 0.28 + 0.72 * settle,
-                        translate: (1 - settle) * 8 + '% 0',
-                    }}
-                >
-                    <div className="pricing-header">
-                        {library ? (
-                            <span className="pricing-logo" />
-                        ) : (
-                            <AiToolIcon
-                                tool={cursor ? 'cursor' : 'claude'}
-                                size={23}
-                            />
-                        )}
-                        <b>
-                            {cursor ? 'Cursor' : library ? 'Artfct' : 'Claude'}
-                        </b>
-                        <span>
-                            {cursor
-                                ? 'Product'
-                                : library
-                                  ? 'Team library'
-                                  : 'Marketing'}
-                        </span>
-                    </div>
-                    <div className="pricing-prompt">
-                        {cursor
-                            ? READER_PROMPT
-                            : library
-                              ? 'Search your team’s work'
-                              : PROMPT}
-                    </div>
-                    {library ? (
-                        <div className="pricing-rows">
-                            {CONTENT.neighbour.map(({ title, meta }, i) => {
-                                const a = ramp(
-                                    t,
-                                    3.12 + i * beat,
-                                    3.12 + i * beat + 0.44,
-                                );
-
-                                return (
-                                    <div
-                                        key={title}
-                                        style={{
-                                            opacity: a,
-                                            translate:
-                                                '0 ' + (1 - a) * 36 + 'px',
-                                        }}
-                                    >
-                                        <Doc size={20} />
-                                        {title}
-                                        <small>{meta}</small>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    ) : cursor ? (
-                        <div className="pricing-reply">
-                            <div
-                                className="pricing-byline"
-                                style={{ opacity: ramp(t, 5.35, 5.8) }}
-                            >
-                                <Check />
-                                {t < 6.3
-                                    ? 'Searching team library…'
-                                    : 'Read the report in Artfct'}
-                            </div>
-                            <div
-                                className="pricing-answer"
-                                style={{
-                                    clipPath:
-                                        'inset(0 0 ' +
-                                        (1 - answer) * 100 +
-                                        '% 0)',
-                                }}
-                            >
-                                {CONTENT.answer}
-                            </div>
-                            <div
-                                className="pricing-cite"
-                                style={{ opacity: ramp(t, 8.1, 8.5) }}
-                            >
-                                Source: {ARTIFACT}
-                            </div>
-                        </div>
-                    ) : (
-                        <div
-                            className="pricing-action"
-                            style={{
-                                opacity: send,
-                                translate: '0 ' + (1 - send) * 18 + 'px',
-                                scale:
-                                    1 -
-                                    0.08 *
-                                        Math.sin(
-                                            progress(t, 2.04, 0.32) * Math.PI,
-                                        ),
-                            }}
-                        >
-                            {shared
-                                ? '✓ Shared with team'
-                                : 'Share with team →'}
-                        </div>
-                    )}
-                </div>
+        <div className="demo-sidebar">
+            <div className="demo-title">
+                <PanelLeft />
+                {name}
             </div>
-            <div
-                className="pricing-float"
-                style={{
-                    opacity: appear,
-                    translate:
-                        -8 * lift +
-                        6 * transfer +
-                        '% ' +
-                        ((1 - appear) * 54 -
-                            28 * slot -
-                            26 * lift -
-                            35 * transfer) +
-                        '%',
-                    scale:
-                        0.8 +
-                        0.2 * appear +
-                        0.1 * (lift + transfer) +
-                        0.03 * Math.sin(cite * Math.PI),
-                    rotate: lift * -4 + transfer * 3 + 'deg',
-                }}
-            >
-                <Doc size={34} />
-                <div>
-                    <b>{ARTIFACT}</b>
-                    <small>Claude · Marketing</small>
-                </div>
-                {shared && (
+            {tool !== 'artfct' ? (
+                <>
                     <span>
-                        {cursor ? 'v1' : t >= 3.85 ? '✓ Ready' : '✓ Shared'}
+                        <SquarePen />
+                        New chat
                     </span>
-                )}
-            </div>
-            <svg
-                className="pricing-path"
-                viewBox="0 0 100 100"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-            >
-                <path
-                    d="M 14 84 H 8 Q 4 84 4 80 V 48 Q 4 44 8 44 H 10"
-                    stroke="currentColor"
-                    strokeWidth=".36"
-                    fill="none"
-                    pathLength="1"
-                    strokeDasharray="1"
-                    strokeDashoffset={1 - cite}
-                />
-            </svg>
+                    <span>
+                        <Search />
+                        Search
+                    </span>
+                    <span>
+                        <Folder />
+                        Projects
+                    </span>
+                    <small>Recents</small>
+                    <span className="demo-selected">
+                        <MessageSquare />
+                        {receiving ? 'Launch pricing page' : 'Pricing research'}
+                    </span>
+                    <span>{receiving ? 'Q1 planning' : 'Launch brief'}</span>
+                </>
+            ) : (
+                <>
+                    <span>
+                        <Library />
+                        Library
+                    </span>
+                    <span className="demo-selected">
+                        <Users />
+                        Team library
+                    </span>
+                    <small>Collections</small>
+                    <span>
+                        <Folder />
+                        Marketing
+                    </span>
+                    <span>
+                        <Folder />
+                        Product
+                    </span>
+                </>
+            )}
         </div>
     );
 }
+
+function HeroComposer({ tool, name }: { tool: string; name: string }) {
+    const agent = tool === 'cursor';
+
+    return (
+        <div className="demo-composer">
+            <span>
+                {agent
+                    ? 'Ask the agent…'
+                    : tool === 'claude'
+                      ? 'Reply to Claude…'
+                      : `Message ${name}…`}
+            </span>
+            <Plus />
+            <b>
+                {agent ? 'Agent' : tool === 'claude' ? 'Sonnet' : 'Auto'}
+                <ChevronDown />
+            </b>
+            <ArrowUp />
+        </div>
+    );
+}
+
+const heroDuration = 11.2;
+
+function PricingJourney({ t: elapsed, cycle }: { t: number; cycle: number }) {
+    // The pool is walked in order, with the receiver always one step behind
+    // the source, so the two tools are never the same.
+    const source = agents[cycle % agents.length];
+    const receiver = agents[(cycle + agents.length - 1) % agents.length];
+    const handoff = handoffFor(source, receiver);
+    let t = elapsed;
+    const closing =
+        progress(t, 8, 0.36) * (1 - progress(t, heroDuration - 0.36, 0.36));
+    const publishAt = 2.45;
+    const useAt = 4.65;
+
+    // Reset the apps while the closing window is opaque.
+    if (t >= 10.8 && t < heroDuration) {
+        t = 0;
+    }
+
+    const cursor = t >= useAt;
+    const library = t >= publishAt && !cursor;
+    const step = cursor ? 2 : library ? 1 : 0;
+    const incoming = cursor ? useAt : library ? publishAt : 0;
+    const outgoing = library ? useAt : publishAt;
+    const enter = step === 0 ? 1 : ramp(t, incoming, incoming + 0.42);
+    const exit = cursor ? 0 : progress(t, outgoing - 0.32, 0.32) ** 2;
+    const slide = 1 - enter - exit;
+    const appear = ramp(t, 0.16, 0.73);
+    const lift = Math.sin(Math.PI * progress(t, publishAt - 0.36, 0.78));
+    const transfer = Math.sin(Math.PI * progress(t, useAt - 0.36, 0.78));
+    const shared = t >= 1.86;
+    const answer = progress(t, 5.48, 0.6);
+    const cite = progress(t, 6, 0.62);
+    const slot = ramp(t, 2.12, 2.88) - ramp(t, 4.48, 5.14) * 0.55;
+    const send = ramp(t, 1.02, 1.3);
+
+    return (
+        <div className="story-win">
+            <div className="pricing-guide">
+                <div className="pricing-header">
+                    {handoff.map(({ name, tool }, i) => (
+                        <div key={tool} data-active={step === i}>
+                            {tool === 'artfct' ? (
+                                <span className="pricing-logo" />
+                            ) : (
+                                <AiToolIcon tool={tool} size={30} />
+                            )}
+                            {name}
+                        </div>
+                    ))}
+                </div>
+                <div
+                    className="pricing-caption"
+                    style={{ opacity: 0.45 + 0.55 * enter }}
+                >
+                    {handoff[step].caption}
+                </div>
+            </div>
+            <div className="pricing-desk" data-tool={handoff[step].tool}>
+                <div
+                    className="fs-win pricing-window"
+                    style={{
+                        opacity: enter * (1 - exit),
+                        transform: `perspective(950px) translateX(${slide * 42}%) rotateY(${slide * -5}deg) scale(${1 - Math.abs(slide) * 0.08})`,
+                    }}
+                >
+                    <AppSidebar
+                        tool={handoff[step].tool}
+                        name={handoff[step].name}
+                        answer={answer}
+                        receiving={cursor}
+                    />
+                    <div className="pricing-context">
+                        <div className="demo-title">
+                            {cursor ? (
+                                receiver.tool === 'cursor' ? (
+                                    <>
+                                        <Sparkles />
+                                        Agent
+                                    </>
+                                ) : (
+                                    <>
+                                        <AiToolIcon
+                                            tool={receiver.tool}
+                                            size={18}
+                                        />
+                                        {receiver.name}
+                                    </>
+                                )
+                            ) : library ? (
+                                <>
+                                    <Library />
+                                    Team library
+                                </>
+                            ) : (
+                                <>
+                                    Pricing research <ChevronDown />
+                                </>
+                            )}
+                            <Ellipsis />
+                        </div>
+                        {!library && (
+                            <HeroComposer
+                                tool={handoff[step].tool}
+                                name={handoff[step].name}
+                            />
+                        )}
+                        <div className="pricing-prompt">
+                            {cursor ? (
+                                READER_PROMPT
+                            ) : library ? (
+                                <>
+                                    <Search size={16} />
+                                    Search artifacts
+                                </>
+                            ) : (
+                                PROMPT
+                            )}
+                        </div>
+                        {library ? (
+                            <div className="pricing-rows">
+                                {CONTENT.neighbour.map(({ title, meta }, i) => {
+                                    const a = ramp(
+                                        t,
+                                        2.76 + i * beat * 0.55,
+                                        2.76 + i * beat * 0.55 + 0.44,
+                                    );
+
+                                    return (
+                                        <div
+                                            key={title}
+                                            style={{
+                                                opacity: a,
+                                                translate:
+                                                    '0 ' + (1 - a) * 36 + 'px',
+                                            }}
+                                        >
+                                            <Doc size={20} />
+                                            {title}
+                                            <small>{meta}</small>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : cursor ? (
+                            <div className="pricing-reply">
+                                <div
+                                    className="pricing-byline"
+                                    style={{ opacity: ramp(t, 4.94, 5.18) }}
+                                >
+                                    <Check />
+                                    {t < 5.48
+                                        ? 'Searching team library…'
+                                        : 'Found Marketing’s report'}
+                                </div>
+                                <div
+                                    className="pricing-answer"
+                                    style={{
+                                        clipPath:
+                                            'inset(0 0 ' +
+                                            (1 - answer) * 100 +
+                                            '% 0)',
+                                    }}
+                                >
+                                    {CONTENT.answer}
+                                </div>
+                                <div
+                                    className="pricing-cite"
+                                    style={{ opacity: ramp(t, 6, 6.32) }}
+                                >
+                                    <FileText size={14} /> Source: {ARTIFACT}
+                                </div>
+                            </div>
+                        ) : (
+                            <div
+                                className="pricing-action"
+                                data-shared={shared}
+                                style={{
+                                    opacity: send,
+                                    translate: '0 ' + (1 - send) * 18 + 'px',
+                                    scale:
+                                        1 -
+                                        0.08 *
+                                            Math.sin(
+                                                progress(t, 1.66, 0.3) *
+                                                    Math.PI,
+                                            ),
+                                }}
+                            >
+                                {shared
+                                    ? '✓ Shared with team'
+                                    : 'Share with team →'}
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <div
+                    className="pricing-float"
+                    data-state={cursor ? 'match' : shared ? 'shared' : 'draft'}
+                    style={{
+                        opacity: appear,
+                        translate:
+                            -8 * lift +
+                            6 * transfer +
+                            '% ' +
+                            ((1 - appear) * 54 -
+                                28 * slot -
+                                26 * lift -
+                                35 * transfer) +
+                            '%',
+                        scale:
+                            0.8 +
+                            0.2 * appear +
+                            0.1 * (lift + transfer) +
+                            0.03 * Math.sin(cite * Math.PI),
+                        rotate: lift * -4 + transfer * 3 + 'deg',
+                    }}
+                >
+                    <Doc size={34} />
+                    <div>
+                        <b>{ARTIFACT}</b>
+                        <small>{source.name} · Marketing</small>
+                    </div>
+                    {shared && <span>{cursor ? 'v1' : '✓ Shared'}</span>}
+                </div>
+                <svg
+                    className="pricing-path"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                >
+                    <path
+                        style={{ opacity: cite > 0 ? 1 : 0 }}
+                        d="M 9 80 H 8 Q 4 80 4 76 V 46 Q 4 42 8 42 H 10"
+                        stroke="currentColor"
+                        strokeWidth=".36"
+                        fill="none"
+                        pathLength="1"
+                        strokeDasharray="1"
+                        strokeDashoffset={1 - cite}
+                    />
+                </svg>
+            </div>
+            {closing > 0 && (
+                <div
+                    className="hero-signoff campaign-close"
+                    aria-hidden="true"
+                    style={{ opacity: closing }}
+                >
+                    <span
+                        className="pricing-logo"
+                        style={{ transform: `scale(${0.75 + closing * 0.25})` }}
+                    />
+                    <div className="hero-tagline">
+                        <Tagline t={(elapsed - 8) * 1.7} />
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+const RECEIVER_KEY = 'artfct-hero-receiver';
+let visitOffset: number | null = null;
+
+/** Each page load starts on the next receiving tool, remembered on this device. */
+function readVisitOffset(): number {
+    if (visitOffset === null) {
+        try {
+            const stored = window.localStorage.getItem(RECEIVER_KEY);
+
+            visitOffset = stored === null ? 0 : (Number(stored) || 0) + 1;
+            window.localStorage.setItem(RECEIVER_KEY, String(visitOffset));
+        } catch {
+            visitOffset = 0;
+        }
+    }
+
+    return visitOffset;
+}
+
+const noSubscription = () => () => {};
+
+function useVisitOffset(): number {
+    return useSyncExternalStore(noSubscription, readVisitOffset, () => 0);
+}
+
 export function StoryStage() {
     const art = useResolvedDark() ? HERO_ART_DARK : HERO_ART;
 
+    const offset = useVisitOffset();
+
     return (
         <div className="story-stage" data-testid="landing-flow">
-            <Scene className="pricing-scene" name="Pricing demo" duration={10}>
-                {(t) => (
+            <Scene
+                className="pricing-scene"
+                name="Pricing demo"
+                duration={heroDuration}
+                loop
+            >
+                {(t, cycle) => (
                     <div
                         className="story-art"
                         role="img"
@@ -832,7 +1096,7 @@ export function StoryStage() {
                                 decoding="async"
                             />
                         ))}
-                        <PricingJourney t={t} />
+                        <PricingJourney t={t} cycle={cycle + offset} />
                     </div>
                 )}
             </Scene>
@@ -893,12 +1157,22 @@ export function StorySteps() {
                 >
                     <div className={i % 2 ? 'fs-in left' : 'fs-in'}>
                         <div className="fs-text">
+                            <div className="step-owner">
+                                {
+                                    [
+                                        'Claude · Marketing',
+                                        'Artfct · Marketing',
+                                        'Artfct · Product',
+                                        'Cursor · Product',
+                                    ][i]
+                                }
+                            </div>
                             <h2>{label}</h2>
                             <p>{caption[i]}</p>
                         </div>
                         <Scene
                             name={label}
-                            duration={9 * beat}
+                            duration={7 * beat}
                             className="pricing-step"
                         >
                             {(t) => {
@@ -932,7 +1206,7 @@ export function StorySteps() {
                                             <div className="fs-view">
                                                 {view(
                                                     i,
-                                                    progress(t, 0, beat * 8),
+                                                    progress(t, 0, beat * 5.5),
                                                 )}
                                             </div>
                                         </div>

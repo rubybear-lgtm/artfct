@@ -1,14 +1,8 @@
-import {
-    ArrowUpRight,
-    Check,
-    FileText,
-    Search,
-    ShoppingBag,
-} from 'lucide-react';
+import { ArrowUpRight, Check, FileText, Search, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { Scene, beat, progress } from './scene';
 
-const finding = 'Shoppers first saw shipping fees at the last step.';
+const finding = 'Teams finished setup faster when they started together.';
 
 function rise(t: number, start: number) {
     const p = progress(t, start, beat);
@@ -21,7 +15,7 @@ function Dashboard({ t }: { t: number }) {
 
     return (
         <>
-            <strong>Checkout funnel</strong>
+            <strong>Signup funnel</strong>
             <div className="sc-filter">
                 <span data-selected={!mobile}>All</span>
                 <span data-selected={!!mobile}>Mobile</span>
@@ -35,27 +29,27 @@ function Dashboard({ t }: { t: number }) {
     );
 }
 
-function Cart({ t }: { t: number }) {
+function Invite({ t }: { t: number }) {
     const [complete, setComplete] = useState(false);
 
     return (
         <>
             <strong>
-                <ShoppingBag size={17} /> Your cart
+                <UserPlus size={17} /> Prototype
             </strong>
             <div className="sc-cost">
-                Subtotal <b>$42</b>
+                Team <b>Design</b>
             </div>
             <div className="sc-cost" style={rise(t, 5 * beat)}>
-                Shipping <b>$6</b>
+                Role <b>Editor</b>
             </div>
             <button
                 type="button"
                 onClick={() => setComplete(!complete)}
                 aria-label={
                     complete
-                        ? 'Done. Reset checkout prototype'
-                        : 'Checkout · $48. Try prototype'
+                        ? 'Reset invitation prototype'
+                        : 'Invite teammate. Try prototype'
                 }
                 className="sc-action"
             >
@@ -64,7 +58,7 @@ function Cart({ t }: { t: number }) {
                         <Check size={16} /> Done
                     </>
                 ) : (
-                    'Checkout · $48'
+                    'Send invite'
                 )}
             </button>
         </>
@@ -76,7 +70,7 @@ function Slide({ t }: { t: number }) {
 
     return (
         <>
-            <small>Checkout review · 0{advance > 0.5 ? 2 : 1}</small>
+            <small>Launch deck · 0{advance > 0.5 ? 2 : 1}</small>
             <div className="sc-slide">
                 <svg
                     viewBox="-50 -50 100 100"
@@ -96,22 +90,22 @@ function Slide({ t }: { t: number }) {
                 </svg>
                 <em style={{ opacity: Math.abs(2 * advance - 1) }}>
                     {advance > 0.5
-                        ? 'Show the total first.'
-                        : 'One last surprise.'}
+                        ? 'Invite the team first.'
+                        : 'Working alone.'}
                 </em>
             </div>
         </>
     );
 }
 
-function Checkout({ t }: { t: number }) {
+function ProjectGallery({ t }: { t: number }) {
     const collect = progress(t, 10 * beat, beat * 1.5);
     const panels = [
         <Dashboard key="dashboard" t={t} />,
-        <Cart key="cart" t={t} />,
+        <Invite key="invite" t={t} />,
         <Slide key="slides" t={t} />,
         <div key="report" className="sc-report" data-cited={t >= beat * 12}>
-            <strong>Checkout research</strong>
+            <strong>User research</strong>
             <p>{finding}</p>
             <small>Research · v3</small>
         </div>,
@@ -140,13 +134,13 @@ function Checkout({ t }: { t: number }) {
             <div className="sc-answer" style={rise(t, beat * 10)}>
                 <strong>
                     <Search size={18} />
-                    Why did we move shipping costs into the cart?
+                    Why add invites during setup?
                 </strong>
                 <p style={rise(t, beat * 11)}>
-                    Shoppers were surprised by fees at the last step.
+                    Teams finished setup faster together.
                 </p>
                 <span style={rise(t, beat * 12)}>
-                    <FileText size={16} /> Source · Checkout research · v3
+                    <FileText size={16} /> Source · User research · v3
                 </span>
             </div>
         </>
@@ -159,27 +153,27 @@ export function ArtifactsDemo() {
             <header>
                 <div className="eyebrow">Artifacts</div>
                 <h2>
-                    One checkout. <em>Four artifacts.</em>
+                    One project. <em>Four ways to share it.</em>
                 </h2>
                 <p className="lede">
-                    Share a dashboard, a working prototype, a slide deck or a
-                    report. Search your team’s artifacts and see the exact
-                    version behind an answer.
+                    Turn research into a dashboard, a clickable prototype or a
+                    presentation. Search across them and check the exact report
+                    behind a decision.
                 </p>
             </header>
             <Scene
-                name="Checkout artifacts"
+                name="Project artifacts"
                 duration={8}
                 className="sc-checkout"
             >
-                {(t) => <Checkout t={t} />}
+                {(t) => <ProjectGallery t={t} />}
             </Scene>
         </section>
     );
 }
 
 function Library({ t }: { t: number }) {
-    const query = 'checkout'.slice(
+    const query = 'research'.slice(
         0,
         Math.floor(progress(t, 3 * beat, 2 * beat) * 8),
     );
@@ -201,13 +195,13 @@ function Library({ t }: { t: number }) {
             </div>
             <small className={added ? 'sc-added' : ''}>
                 {added
-                    ? 'Added Checkout research to this chat.'
+                    ? 'Added User research to this chat.'
                     : found
                       ? '1 result'
                       : 'Recently updated'}
             </small>
             <div className="sc-row">
-                <strong>Checkout research</strong>
+                <strong>User research</strong>
                 <div className="sc-actions">
                     <u>Open in Artfct</u>
                     <span>{preview ? 'Hide preview' : 'Preview text'}</span>
@@ -218,7 +212,7 @@ function Library({ t }: { t: number }) {
             </div>
             <div className="sc-excerpt">
                 <p style={rise(t, 8 * beat)}>
-                    {finding} Show shipping costs in the cart.
+                    {finding} Invite teammates during setup.
                 </p>
                 <div
                     className="sc-row"
@@ -239,7 +233,7 @@ function Chat({ t }: { t: number }) {
         <div
             className="sc-dialog"
             role="img"
-            aria-label="A teammate previews checkout research, adds its reference to the chat, then asks their AI to read it and publish a slide deck."
+            aria-label="A teammate previews user research, adds its reference to the chat, then asks their AI to read it and publish a slide deck."
         >
             <div
                 style={{
@@ -254,7 +248,7 @@ function Chat({ t }: { t: number }) {
             <div style={rise(t, switchAt)}>
                 <div className="sc-reference">
                     <FileText size={17} />
-                    Checkout research · v3
+                    User research · v3
                 </div>
                 <div className="sc-prompt">
                     Read the report. Make a slide deck and share it with the
@@ -263,7 +257,7 @@ function Chat({ t }: { t: number }) {
                 <div className="sc-window" style={rise(t, 16 * beat)}>
                     <strong>
                         <img src="/favicon.svg" alt="" width={25} height={25} />
-                        Checkout review
+                        Launch deck
                     </strong>
                     <small>Version 1</small>
                     <div className="sc-cover">

@@ -18,11 +18,21 @@ type Phase = 'idle' | 'playing' | 'paused' | 'finished';
 type Props = {
     name: string;
     duration: number;
+    loop?: boolean;
+    /** Wait until the visitor has scrolled before the first play. */
+    afterScroll?: boolean;
     className?: string;
-    children: (elapsed: number) => ReactNode;
+    children: (elapsed: number, cycle: number) => ReactNode;
 };
 
-export function Scene({ name, duration, className = '', children }: Props) {
+export function Scene({
+    name,
+    duration,
+    loop = false,
+    afterScroll = false,
+    className = '',
+    children,
+}: Props) {
     const root = useRef<HTMLDivElement>(null);
     const enabled = useSyncExternalStore(
         subscribeMotion,
@@ -38,7 +48,10 @@ export function Scene({ name, duration, className = '', children }: Props) {
         const node = root.current!;
         let inView = false;
         const update = () => {
-            const active = inView && !document.hidden;
+            const active =
+                inView &&
+                !document.hidden &&
+                (!afterScroll || window.scrollY > 80);
             setVisible(active);
 
             if (active && enabled) {
@@ -74,7 +87,15 @@ export function Scene({ name, duration, className = '', children }: Props) {
         );
         nearby.observe(node);
         document.addEventListener('visibilitychange', update);
-        const animation = node.animate([], duration * 1000);
+
+        if (afterScroll) {
+            window.addEventListener('scroll', update, { passive: true });
+        }
+
+        const animation = node.animate([], {
+            duration: duration * 1000,
+            iterations: loop ? Infinity : 1,
+        });
         animation.pause();
         clock.current = animation;
 
@@ -83,8 +104,9 @@ export function Scene({ name, duration, className = '', children }: Props) {
             observer.disconnect();
             nearby.disconnect();
             document.removeEventListener('visibilitychange', update);
+            window.removeEventListener('scroll', update);
         };
-    }, [duration, enabled]);
+    }, [duration, enabled, loop, afterScroll]);
 
     useEffect(() => {
         const animation = clock.current!;
@@ -98,7 +120,10 @@ export function Scene({ name, duration, className = '', children }: Props) {
         const tick = () => {
             const seconds = Number(animation.currentTime) / 1000;
 
-            if (seconds >= duration || animation.playState === 'finished') {
+            if (
+                !loop &&
+                (seconds >= duration || animation.playState === 'finished')
+            ) {
                 setTime(duration);
                 setPhase('finished');
 
@@ -114,15 +139,21 @@ export function Scene({ name, duration, className = '', children }: Props) {
             cancelAnimationFrame(frame);
             animation.pause();
         };
-    }, [phase, duration, enabled, visible]);
+    }, [phase, duration, enabled, visible, loop]);
 
     const playing = phase === 'playing';
     const action = playing ? 'Pause' : phase === 'paused' ? 'Resume' : 'Replay';
     const Icon = playing ? Pause : phase === 'paused' ? Play : RotateCcw;
+    function restart() {
+        clock.current!.currentTime = 0;
+        setTime(0);
+        setPhase('playing');
+    }
     function toggle() {
         if (phase === 'finished' || phase === 'idle') {
-            clock.current!.currentTime = 0;
-            setTime(0);
+            restart();
+
+            return;
         }
 
         setPhase(playing ? 'paused' : 'playing');
@@ -132,7 +163,11 @@ export function Scene({ name, duration, className = '', children }: Props) {
         <div
             ref={root}
             onFocus={(event) => {
-                if (playing && !event.target.closest('.scene-control')) {
+                if (
+                    !loop &&
+                    playing &&
+                    !event.target.closest('.scene-control')
+                ) {
                     clock.current?.finish();
                 }
             }}
@@ -141,7 +176,21 @@ export function Scene({ name, duration, className = '', children }: Props) {
                 !enabled ? 'finished' : playing && !visible ? 'paused' : phase
             }
         >
-            {children(enabled ? time : duration)}
+            {children(
+                enabled ? (loop ? time % duration : time) : duration,
+                enabled && loop ? Math.floor(time / duration) : 0,
+            )}
+            {enabled && loop && phase !== 'idle' && (
+                <button
+                    type="button"
+                    className="scene-control scene-restart"
+                    aria-label={'Replay ' + name}
+                    title={'Replay ' + name}
+                    onClick={restart}
+                >
+                    <RotateCcw size={15} aria-hidden="true" />
+                </button>
+            )}
             {enabled && (
                 <button
                     type="button"

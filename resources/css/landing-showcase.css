@@ -116,8 +116,8 @@
         border-radius: 16px;
     }
     & [data-selected='true'] {
-        background: var(--ok-tint);
-        color: var(--ok);
+        background: var(--ox-tint);
+        color: var(--ox);
     }
 }
 .sc-chart {
@@ -128,7 +128,7 @@
     align-items: end;
     & i {
         flex: 1;
-        background: var(--ok);
+        background: var(--ox);
         border-radius: 4px 4px 0 0;
     }
     & i:nth-child(n + 4) {
@@ -232,10 +232,9 @@
     grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
 }
 .sc-plugin {
-    background:
-        radial-gradient(ellipse at 20% 20%, var(--ok-tint), transparent 73%),
-        var(--well);
-    border-radius: 16px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    border-radius: 10px;
     container-type: inline-size;
 }
 .sc-dialog {
@@ -294,9 +293,9 @@
         color: var(--ox);
     }
     & .sc-selected {
-        background: var(--ok-tint);
-        color: var(--ok);
-        border-color: var(--ok);
+        background: var(--ox-tint);
+        color: var(--ox);
+        border-color: var(--ox);
     }
 }
 .sc-row {
@@ -319,9 +318,14 @@
         background: var(--ox-tint);
     }
 }
+.sc-success {
+    color: var(--ok);
+}
+.sc-reference {
+    color: var(--ox);
+}
 .sc-success,
 .sc-reference {
-    color: var(--ok);
     font-weight: 600;
     margin-top: 12px;
 }
@@ -375,7 +379,7 @@
     font-weight: 700;
 }
 .landing .sc-added {
-    color: var(--ok);
+    color: var(--ox);
     font-weight: 600;
 }
 .landing #plugin a {

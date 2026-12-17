@@ -12,7 +12,7 @@
         place-items: center;
         width: 36px;
         height: 36px;
-        border-radius: 50%;
+        border-radius: 6px;
         border: 1px solid var(--line);
         color: var(--ink);
         background: var(--paper);
@@ -27,9 +27,135 @@
         display: grid;
         grid-template-columns: minmax(230px, 30%) 1fr;
         align-items: center;
-        height: 150px;
+        height: var(--orbit-height);
         background: var(--paper);
         gap: 2vw;
+    }
+    & .strip.wheel {
+        display: block;
+        height: 170svh;
+        padding-block: 0;
+        background: transparent;
+    }
+    & .wheel-pin {
+        position: sticky;
+        top: 68px;
+        height: calc(100svh - 68px);
+        background: var(--paper);
+        overflow: hidden;
+    }
+    & .wheel-stage {
+        position: relative;
+        height: 100%;
+    }
+    & .orbit-caption {
+        max-width: 34ch;
+        margin: 18px auto 0;
+        font-size: clamp(14px, 1.1vw, 17px);
+        line-height: 1.45;
+        color: var(--ink-2);
+        text-wrap: balance;
+    }
+    & .orbit-links {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: visible;
+        fill: none;
+        stroke: var(--line-strong);
+        stroke-width: 1;
+    }
+    & .orbit-links path {
+        stroke-linecap: round;
+    }
+    & .orbit-links .spoke {
+        stroke: var(--ox);
+        stroke-opacity: 0.4;
+    }
+    & .wheel-copy {
+        position: absolute;
+        z-index: 2;
+        translate: -50% 0;
+        width: max-content;
+        max-width: 92%;
+        text-align: center;
+    }
+    & .strip .wheel-copy h2 {
+        max-width: none;
+        font-size: inherit;
+        line-height: 1;
+    }
+    & .wordmark {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.05em;
+        padding: 0 0.22em;
+        border-radius: 0.3em;
+        background: var(--paper);
+        font: 400 1em/1 var(--serif);
+        letter-spacing: -0.03em;
+        color: var(--ink);
+    }
+    & .wordmark .campaign-mark {
+        position: static;
+        translate: none;
+        display: block;
+        width: 0.86em;
+        height: 0.86em;
+        border-radius: 0.2em;
+    }
+    & .wheel-sub {
+        display: block;
+        margin-top: 0.3em;
+        font: 400 0.42em/1.15 var(--serif);
+        letter-spacing: -0.02em;
+        color: var(--ink);
+    }
+    & .wheel-stage .names a {
+        position: absolute;
+        z-index: 1;
+        translate: -50% -50%;
+        display: block;
+        width: 40px;
+        height: 40px;
+        color: var(--ink-2);
+    }
+    & .wheel-stage .tile {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        box-shadow: 0 6px 16px -8px #26262440;
+        transition:
+            border-color 0.2s,
+            box-shadow 0.2s;
+    }
+    & .wheel-stage .tile .orbit-icon {
+        width: 22px;
+        height: 22px;
+    }
+    & .wheel-stage .tile-label {
+        position: absolute;
+        left: calc(50% + var(--dx) * 32px);
+        top: calc(50% + var(--dy) * 32px);
+        translate: calc(-50% + var(--dx) * 50%) calc(-50% + var(--dy) * 50%);
+        white-space: nowrap;
+        font: 600 14px/1 var(--sans);
+        letter-spacing: -0.01em;
+    }
+    & .wheel-stage .names a:is(:hover, :focus-visible) {
+        color: var(--ox);
+        z-index: 3;
+    }
+    & .wheel-stage .names a:is(:hover, :focus-visible) .tile {
+        border-color: var(--ox);
+        box-shadow: 0 8px 20px -8px #701a2466;
+    }
+    & .wheel-stage[data-portrait='true'] .tile-label {
+        display: none;
     }
     & .strip h2 {
         font-size: clamp(26px, 2.4vw, 40px);
@@ -42,60 +168,6 @@
     & .campaign-close em {
         color: var(--ox);
         font-style: italic;
-    }
-    & .orbit {
-        height: 100%;
-        display: grid;
-        align-items: center;
-        padding-right: 32px;
-    }
-    & .orbit-track {
-        container-type: size;
-        position: relative;
-        height: 138px;
-    }
-    & .orbit-ring {
-        position: absolute;
-        inset: 14% 8%;
-        border: 1px solid var(--line-strong);
-        border-radius: 50%;
-    }
-    & .orbit-track .campaign-mark,
-    & .names a {
-        position: absolute;
-        translate: -50% -50%;
-    }
-    & .orbit-track .campaign-mark {
-        top: 50%;
-        left: 50%;
-        width: 42px;
-    }
-    & .orbit .scene-control {
-        right: -20px;
-        bottom: calc(50% - 18px);
-    }
-    & .names a {
-        left: 50%;
-        top: 50%;
-        width: max-content;
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        background: var(--paper);
-        padding: 7px 9px;
-        white-space: nowrap;
-        font-weight: 650;
-        font-size: 14px;
-        border-radius: 12px;
-    }
-    & .names a:hover,
-    & .names a:focus-visible {
-        color: var(--ox);
-        background: var(--ox-tint);
-        z-index: 3;
-    }
-    & .names a:focus-visible span {
-        opacity: 1 !important;
     }
     & .problem {
         text-align: center;
@@ -118,13 +190,7 @@
         gap: 4%;
         position: relative;
         padding: 28px 8% 68px;
-        background:
-            radial-gradient(
-                ellipse at 50% 120%,
-                var(--ox-tint),
-                transparent 75%
-            ),
-            var(--well);
+        background: var(--well);
         border-radius: 14px;
         isolation: isolate;
         text-align: left;
@@ -169,7 +235,7 @@
         border-radius: 6px;
     }
     & .spec-row svg {
-        color: var(--ok);
+        color: var(--ox);
     }
     & .spec-row span {
         position: relative;
@@ -200,7 +266,7 @@
         margin-top: 16px;
     }
     & .spec-note[data-current='true'] {
-        color: var(--ok);
+        color: var(--ox);
     }
     & .spec-bridge {
         position: absolute;
@@ -218,7 +284,7 @@
     & .spec-bridge span {
         display: block;
         font-size: 13px;
-        color: var(--ok);
+        color: var(--ox);
     }
     & .problem p {
         margin: auto;
@@ -246,7 +312,7 @@
         border-radius: 10px;
         color: var(--ox);
     }
-    & .campaign-close h2 span {
+    & .campaign-close :is(h2, .hero-tagline) span {
         display: block;
         padding: 0.13em 0;
         margin: -0.13em 0;
@@ -268,42 +334,18 @@
         & .strip {
             grid-template-columns: 25% 1fr;
         }
-        & .names a {
-            flex-direction: column;
-            gap: 2px;
-            font-size: 12px;
-            padding: 2px 5px;
-        }
     }
     @media (max-width: 800px) {
         & .strip {
             display: block;
-            height: 280px;
+            height: 410px;
             text-align: center;
-            padding-top: 26px;
         }
         & .strip h2 {
             max-width: none;
         }
-        & .orbit {
-            height: 198px;
-            padding: 0;
-        }
-        & .orbit-track {
-            height: 178px;
-            width: min(98%, 460px);
-            margin: auto;
-        }
-        & .orbit-ring {
-            inset: 14% 8%;
-        }
-        & .orbit .scene-control {
-            right: -8px;
-            bottom: 0;
-        }
-        & .names a {
-            padding: 4px;
-            font-size: 12px;
+        & .strip.wheel {
+            height: 160svh;
         }
         & .spec-stage {
             padding-inline: 5%;
@@ -360,7 +402,11 @@
 
 :root[data-theme='dark']
     .landing
-    :is(.orbit-icon, .pricing-header svg, .fs-win svg)[viewBox='0 0 24 24'] {
+    :is(
+        .orbit-icon,
+        .pricing-header svg,
+        .fs-win:not(.pricing-window) svg
+    )[viewBox='0 0 24 24'] {
     background: #fbfaf8;
     border-radius: 5px;
     padding: 2px;
@@ -372,7 +418,7 @@
         :is(
             .orbit-icon,
             .pricing-header svg,
-            .fs-win svg
+            .fs-win:not(.pricing-window) svg
         )[viewBox='0 0 24 24'] {
         background: #fbfaf8;
         border-radius: 5px;
@@ -383,13 +429,6 @@
 
 .landing .motion-scene:not([data-near]) :is(.workflow-stage, .fs-frame) {
     background-image: none !important;
-}
-
-.landing .orbit:is([data-state='paused'], :focus-within) .names a {
-    filter: none !important;
-}
-.landing .orbit:is([data-state='paused'], :focus-within) .names a span {
-    opacity: 1 !important;
 }
 
 .landing .landing-questions {
@@ -430,6 +469,44 @@
     }
 }
 
-.landing .orbit[data-state='playing'] .names[data-rotating='true'] a {
-    pointer-events: none;
+.landing .workflow-change {
+    margin: 0 auto 1.5rem;
+    text-align: center;
+    max-width: 54ch;
+    font: 400 clamp(19px, 2vw, 28px)/1.22 var(--serif);
+    text-wrap: balance;
+}
+.landing .workflow-result {
+    border-left: 3px solid var(--ox);
+    padding: 8px 12px;
+    background: var(--ox-tint);
+}
+.landing .spec-row[data-conflict='true'][data-removed='false'] {
+    box-shadow: inset 3px 0 var(--ox);
+    font-weight: 700;
+}
+.landing .spec-row[data-conflict='true'][data-removed='true'] {
+    background: var(--well);
+}
+
+.landing .pricing-scene .scene-restart {
+    right: 56px;
+}
+.landing .hero-signoff {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 5cqh;
+    background: var(--paper);
+}
+.landing .hero-signoff .pricing-logo {
+    width: clamp(38px, 10cqw, 72px);
+    height: clamp(38px, 10cqw, 72px);
+}
+.landing .hero-tagline {
+    text-align: center;
+    font: 400 min(9.6cqw, 15cqh)/1.08 var(--serif);
+    letter-spacing: -0.025em;
 }
