@@ -44,9 +44,18 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 final class AuthorizationServerController extends Controller
 {
+    private const ACCESS_TOKEN_TTL_SECONDS = 3600;
+
     private const REFRESH_TOKEN_TTL_DAYS = 30;
 
-    private const REFRESH_GRACE_WINDOW_SECONDS = 10;
+    private const REFRESH_GRACE_WINDOW_SECONDS = 30;
+
+    /**
+     * Keep the cached grace payload slightly longer than the authoritative
+     * grace window so DB second-precision truncation and cache >= expiry
+     * checks never cause a cache miss inside the 30-second window.
+     */
+    private const REFRESH_GRACE_CACHE_BUFFER_SECONDS = 5;
 
     /**
      * Exact custom-scheme redirect URI Grok Bot / Cursor MCP clients register
@@ -181,6 +190,10 @@ final class AuthorizationServerController extends Controller
             return response()->json(['error' => 'invalid_token'], 401);
         }
 
+        if ($orgToken instanceof OrgToken) {
+            $orgToken->forceFill(['last_used_at' => now()])->saveQuietly();
+        }
+
         return response()->json([
             'organizations' => $user->teams()->get(['teams.id', 'teams.name', 'teams.slug'])->map(function (Team $team) use ($user, $claims): array {
                 return [
@@ -216,6 +229,8 @@ final class AuthorizationServerController extends Controller
         if ($orgToken === null || $orgToken->revoked_at !== null || ! $user instanceof User) {
             return $this->userinfoTokenError();
         }
+
+        $orgToken->forceFill(['last_used_at' => now()])->saveQuietly();
 
         $scopes = $this->scopesFromClaims($claims, $orgToken);
         if (! in_array(OAuthIdentityScope::OpenId->value, $scopes, true)) {
@@ -555,7 +570,7 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $actor, $role, 300, $requestedScopes, $resource);
+            $minted = OrgJwtService::default()->mint($team, $actor, $role, self::ACCESS_TOKEN_TTL_SECONDS, $requestedScopes, $resource);
         } catch (\Throwable) {
             return $this->tokenError('server_error', 'The authorization server is not configured.');
         }
@@ -579,7 +594,7 @@ final class AuthorizationServerController extends Controller
                 'consented_by_user_id' => $consenter->id,
             ])->save();
         }
-        $refreshToken = $this->createRefreshToken($team, $actor, $validated['client_id'], $requestedScopes, $connection, $polisProven, $resource);
+        $refreshToken = $this->createRefreshToken($team, $actor, $validated['client_id'], $requestedScopes, $connection, $polisProven, $resource)['raw'];
         $auditLogger->recordForRequest(
             $request,
             AuditEventType::TokenCreated,
@@ -634,8 +649,15 @@ final class AuthorizationServerController extends Controller
             ->first();
 
         if ($refreshToken instanceof OAuthRefreshToken) {
-            $connection = $refreshToken->mcpConnection;
-            if ($refreshToken->revoked_at === null) {
+            $replacedByRefresh = $refreshToken->replacedByRefreshToken;
+            $replacedByOrg = $refreshToken->replacedByOrgToken;
+            $connection = $refreshToken->mcpConnection ?? $replacedByRefresh?->mcpConnection;
+            $hasActiveGrant = $refreshToken->revoked_at === null
+                || ($connection instanceof McpConnection && $connection->revoked_at === null)
+                || ($replacedByRefresh instanceof OAuthRefreshToken && $replacedByRefresh->revoked_at === null)
+                || ($replacedByOrg instanceof OrgToken && $replacedByOrg->revoked_at === null);
+
+            if ($hasActiveGrant) {
                 if ($connection instanceof McpConnection) {
                     $tokens = $connection->orgTokens()->where('expires_at', '>', now())->get();
                     if (! $tokenRevoker->denylistTokens($tokens)) {
@@ -651,6 +673,7 @@ final class AuthorizationServerController extends Controller
 
                     $this->revokeLegacyOAuthCredentials($refreshToken, $tokens);
                 }
+                Cache::forget($this->refreshGraceKey($refreshToken->token_hash));
                 $auditLogger->recordForRequest(
                     $request,
                     AuditEventType::TokenRevoked,
@@ -821,7 +844,29 @@ final class AuthorizationServerController extends Controller
         }
 
         if ($outcome['status'] !== 'rotated' || ! $outcome['audit_team'] instanceof Team || $outcome['audit_user_id'] === null || $outcome['audit_org_token_id'] === null || $outcome['response'] === null) {
+            if ($outcome['reject_reason'] !== null) {
+                Log::warning('oauth.token_rejected', [
+                    'reason' => $outcome['reject_reason'],
+                    ...$outcome['reject_context'],
+                ]);
+            }
+
             return $this->tokenError('invalid_grant', 'The refresh token is invalid, expired, revoked, or issued to another client.');
+        }
+
+        if ($outcome['orphaned_org_token'] instanceof OrgToken) {
+            if (! $outcome['orphaned_org_token']->expires_at->isPast()) {
+                $workerTokensDenied = $tokenRevoker->denylistTokens([$outcome['orphaned_org_token']]);
+                if (! $workerTokensDenied) {
+                    $revocationRetry->persist([$outcome['orphaned_org_token']]);
+                }
+            }
+
+            Log::info('oauth.refresh_unacknowledged_rotated', [
+                'client_id' => $validated['client_id'],
+                'team_id' => $outcome['audit_team']->id,
+                'mcp_connection_id' => $outcome['orphaned_org_token']->mcp_connection_id,
+            ]);
         }
 
         $auditLogger->recordForRequest(
@@ -847,6 +892,9 @@ final class AuthorizationServerController extends Controller
      *     polis_rejected_token: OAuthRefreshToken|null,
      *     polis_rejected_connection: McpConnection|null,
      *     grace_token: OAuthRefreshToken|null,
+     *     orphaned_org_token: OrgToken|null,
+     *     reject_reason: string|null,
+     *     reject_context: array<string, mixed>,
      *     audit_team: Team|null,
      *     audit_user_id: int|null,
      *     audit_org_token_id: int|null,
@@ -863,6 +911,9 @@ final class AuthorizationServerController extends Controller
             'polis_rejected_token' => null,
             'polis_rejected_connection' => null,
             'grace_token' => null,
+            'orphaned_org_token' => null,
+            'reject_reason' => null,
+            'reject_context' => [],
             'audit_team' => null,
             'audit_user_id' => null,
             'audit_org_token_id' => null,
@@ -874,67 +925,119 @@ final class AuthorizationServerController extends Controller
             ->first();
 
         if (! $stored instanceof OAuthRefreshToken) {
-            return $base;
+            return [
+                ...$base,
+                'reject_reason' => 'refresh_token_unknown',
+                'reject_context' => ['client_id' => $clientId],
+            ];
         }
 
         if ($stored->client_id === $clientId && ! $this->matchesGrantResource($resource, $stored->resource)) {
             return [...$base, 'status' => 'resource_mismatch'];
         }
 
+        $unacknowledgedRecovery = false;
+        $successorRefreshToken = null;
+        $successorOrgToken = null;
+
         if ($stored->revoked_at !== null) {
             $connection = $stored->mcpConnection()->lockForUpdate()->first();
+            $successorRefreshToken = $stored->replaced_by_refresh_token_id !== null
+                ? OAuthRefreshToken::query()->whereKey($stored->replaced_by_refresh_token_id)->lockForUpdate()->first()
+                : null;
+            $successorOrgToken = $stored->replaced_by_org_token_id !== null
+                ? OrgToken::query()->whereKey($stored->replaced_by_org_token_id)->lockForUpdate()->first()
+                : null;
+            $effectiveConnection = $connection ?? $successorRefreshToken?->mcpConnection()->lockForUpdate()->first();
 
-            if ($this->isEligibleForRefreshGrace($stored, $connection, $clientId)) {
+            if ($this->isEligibleForRefreshGrace($stored, $effectiveConnection, $clientId, $successorRefreshToken, $successorOrgToken)) {
                 $cached = $this->readRefreshGracePayload($stored->token_hash);
-                if ($cached === null) {
-                    return $base;
+                if ($cached !== null) {
+                    if (! $effectiveConnection instanceof McpConnection && ! OrgToken::query()->where('jti', $cached['jti'])->whereNull('revoked_at')->exists()) {
+                        return [
+                            ...$base,
+                            'reject_reason' => 'refresh_grace_token_revoked',
+                            'reject_context' => [
+                                'client_id' => $clientId,
+                                'team_id' => $stored->team_id,
+                                'mcp_connection_id' => $stored->mcp_connection_id,
+                            ],
+                        ];
+                    }
+
+                    return [
+                        ...$base,
+                        'status' => 'grace_reused',
+                        'grace_token' => $stored,
+                        'response' => [
+                            'access_token' => $cached['access_token'],
+                            'token_type' => 'Bearer',
+                            'expires_in' => max(0, $cached['expires_at'] - now()->timestamp),
+                            'scope' => $cached['scope'],
+                            'organization' => $cached['organization'],
+                            'organization_name' => $cached['organization_name'],
+                            'refresh_token' => $cached['refresh_token'],
+                            'refresh_token_expires_in' => $cached['refresh_token_expires_in'],
+                        ],
+                    ];
                 }
 
-                if (! $connection instanceof McpConnection && ! OrgToken::query()->where('jti', $cached['jti'])->whereNull('revoked_at')->exists()) {
-                    return $base;
+                if (! $this->hasUnacknowledgedSuccessor($stored, $effectiveConnection, $clientId, $successorRefreshToken, $successorOrgToken)) {
+                    return [
+                        ...$base,
+                        'reject_reason' => 'refresh_grace_cache_miss',
+                        'reject_context' => [
+                            'client_id' => $clientId,
+                            'team_id' => $stored->team_id,
+                            'mcp_connection_id' => $stored->mcp_connection_id,
+                        ],
+                    ];
                 }
-
-                return [
-                    ...$base,
-                    'status' => 'grace_reused',
-                    'grace_token' => $stored,
-                    'response' => [
-                        'access_token' => $cached['access_token'],
-                        'token_type' => 'Bearer',
-                        'expires_in' => max(0, $cached['expires_at'] - now()->timestamp),
-                        'scope' => $cached['scope'],
-                        'organization' => $cached['organization'],
-                        'organization_name' => $cached['organization_name'],
-                        'refresh_token' => $cached['refresh_token'],
-                        'refresh_token_expires_in' => $cached['refresh_token_expires_in'],
-                    ],
-                ];
             }
 
-            if ($connection instanceof McpConnection) {
+            if ($this->hasUnacknowledgedSuccessor($stored, $effectiveConnection, $clientId, $successorRefreshToken, $successorOrgToken)) {
+                $unacknowledgedRecovery = true;
+                $connection = $effectiveConnection;
+            } elseif ($connection instanceof McpConnection) {
                 return [
                     ...$base,
                     'status' => 'replay',
                     'replayed_connection' => $connection,
                     'replayed_token' => $stored,
                 ];
+            } else {
+                return [
+                    ...$base,
+                    'status' => 'replay',
+                    'replayed_legacy_token' => $stored,
+                    'replayed_token' => $stored,
+                ];
+            }
+        } else {
+            if ($stored->client_id !== $clientId || $stored->isExpired()) {
+                return [
+                    ...$base,
+                    'reject_reason' => $stored->client_id !== $clientId ? 'refresh_client_mismatch' : 'refresh_token_expired',
+                    'reject_context' => [
+                        'client_id' => $clientId,
+                        'team_id' => $stored->team_id,
+                        'mcp_connection_id' => $stored->mcp_connection_id,
+                    ],
+                ];
             }
 
-            return [
-                ...$base,
-                'status' => 'replay',
-                'replayed_legacy_token' => $stored,
-                'replayed_token' => $stored,
-            ];
-        }
-
-        if ($stored->client_id !== $clientId || $stored->isExpired()) {
-            return $base;
-        }
-
-        $connection = $stored->mcpConnection()->lockForUpdate()->first();
-        if ($connection instanceof McpConnection && ($connection->isRevoked() || $connection->isExpired())) {
-            return $base;
+            $connection = $stored->mcpConnection()->lockForUpdate()->first();
+            if ($connection instanceof McpConnection && ($connection->isRevoked() || $connection->isExpired())) {
+                return [
+                    ...$base,
+                    'reject_reason' => $connection->isRevoked() ? 'mcp_connection_revoked' : 'mcp_connection_expired',
+                    'reject_context' => [
+                        'client_id' => $clientId,
+                        'team_id' => $stored->team_id,
+                        'mcp_connection_id' => $connection->id,
+                    ],
+                ];
+            }
         }
 
         $user = $stored->user;
@@ -945,7 +1048,7 @@ final class AuthorizationServerController extends Controller
         }
 
         if ($team->auth_mode === AuthMode::Polis && ! $stored->polis_proven) {
-            $stored->forceFill(['revoked_at' => now()])->save();
+            $stored->forceFill(['revoked_at' => $stored->revoked_at ?? now()])->save();
 
             return [
                 ...$base,
@@ -961,12 +1064,17 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $user, $role, 300, $scopes, $stored->resource);
+            $minted = OrgJwtService::default()->mint($team, $user, $role, self::ACCESS_TOKEN_TTL_SECONDS, $scopes, $stored->resource);
         } catch (\Throwable) {
             return [...$base, 'status' => 'server_error'];
         }
 
-        $stored->forceFill(['revoked_at' => now(), 'last_used_at' => now()])->save();
+        $orphanedOrgToken = null;
+        if ($unacknowledgedRecovery && $successorRefreshToken instanceof OAuthRefreshToken && $successorOrgToken instanceof OrgToken) {
+            $successorRefreshToken->forceFill(['revoked_at' => now()])->save();
+            $successorOrgToken->forceFill(['revoked_at' => now()])->saveQuietly();
+            $orphanedOrgToken = $successorOrgToken;
+        }
 
         $isBotActor = $user->isBot();
         $orgToken = OrgToken::query()->create([
@@ -994,6 +1102,13 @@ final class AuthorizationServerController extends Controller
         $orgToken->forceFill(['mcp_connection_id' => $connection->id])->saveQuietly();
         $newRefreshToken = $this->createRefreshToken($team, $user, $clientId, $scopes, $connection, $stored->polis_proven, $stored->resource);
 
+        $stored->forceFill([
+            'revoked_at' => $stored->revoked_at ?? now(),
+            'last_used_at' => now(),
+            'replaced_by_refresh_token_id' => $newRefreshToken['model']->id,
+            'replaced_by_org_token_id' => $orgToken->id,
+        ])->save();
+
         $refreshTokenExpiresIn = self::REFRESH_TOKEN_TTL_DAYS * 86400;
         $scopeString = implode(' ', $scopes);
 
@@ -1006,15 +1121,16 @@ final class AuthorizationServerController extends Controller
                 'scope' => $scopeString,
                 'organization' => $team->slug,
                 'organization_name' => $team->name,
-                'refresh_token' => $newRefreshToken,
+                'refresh_token' => $newRefreshToken['raw'],
                 'refresh_token_expires_in' => $refreshTokenExpiresIn,
             ], JSON_THROW_ON_ERROR)),
-            now()->addSeconds(self::REFRESH_GRACE_WINDOW_SECONDS),
+            now()->addSeconds(self::REFRESH_GRACE_WINDOW_SECONDS + self::REFRESH_GRACE_CACHE_BUFFER_SECONDS),
         );
 
         return [
             ...$base,
             'status' => 'rotated',
+            'orphaned_org_token' => $orphanedOrgToken,
             'audit_team' => $team,
             'audit_user_id' => $user->id,
             'audit_org_token_id' => $orgToken->id,
@@ -1025,23 +1141,39 @@ final class AuthorizationServerController extends Controller
                 'scope' => $scopeString,
                 'organization' => $team->slug,
                 'organization_name' => $team->name,
-                'refresh_token' => $newRefreshToken,
+                'refresh_token' => $newRefreshToken['raw'],
                 'refresh_token_expires_in' => $refreshTokenExpiresIn,
             ],
         ];
     }
 
-    private function isEligibleForRefreshGrace(OAuthRefreshToken $stored, ?McpConnection $connection, string $clientId): bool
-    {
+    private function isEligibleForRefreshGrace(
+        OAuthRefreshToken $stored,
+        ?McpConnection $connection,
+        string $clientId,
+        ?OAuthRefreshToken $successorRefreshToken = null,
+        ?OrgToken $successorOrgToken = null,
+    ): bool {
         if ($stored->client_id !== $clientId || $stored->last_used_at === null || $stored->isExpired()) {
             return false;
         }
 
-        if (now()->greaterThan($stored->last_used_at->copy()->addSeconds(self::REFRESH_GRACE_WINDOW_SECONDS))) {
+        if (now()->timestamp > $stored->last_used_at->timestamp + self::REFRESH_GRACE_WINDOW_SECONDS) {
             return false;
         }
 
         if ($connection instanceof McpConnection && ($connection->isRevoked() || $connection->isExpired())) {
+            return false;
+        }
+
+        // Once the successor refresh token has been used or revoked (for
+        // example, rotated to RT_3 or explicitly revoked), stop serving the
+        // old cached pair so replaying RT_1 triggers replay revocation.
+        if ($successorRefreshToken instanceof OAuthRefreshToken && ($successorRefreshToken->revoked_at !== null || $successorRefreshToken->last_used_at !== null)) {
+            return false;
+        }
+
+        if ($successorOrgToken instanceof OrgToken && $successorOrgToken->revoked_at !== null) {
             return false;
         }
 
@@ -1052,6 +1184,39 @@ final class AuthorizationServerController extends Controller
         }
 
         return ! ($team->auth_mode === AuthMode::Polis && ! $stored->polis_proven);
+    }
+
+    /**
+     * Determine whether a previously rotated refresh token's successor pair
+     * (`RT_new` and `AT_new`) was never used by the client (for example, the
+     * client disconnected before reading the refresh response). When true, the
+     * server can safely revoke the orphaned pair and issue a fresh one instead
+     * of permanently revoking the MCP connection.
+     */
+    private function hasUnacknowledgedSuccessor(
+        OAuthRefreshToken $stored,
+        ?McpConnection $connection,
+        string $clientId,
+        ?OAuthRefreshToken $successorRefreshToken,
+        ?OrgToken $successorOrgToken,
+    ): bool {
+        if ($stored->client_id !== $clientId || $stored->last_used_at === null || $stored->isExpired()) {
+            return false;
+        }
+
+        if ($connection instanceof McpConnection && ($connection->isRevoked() || $connection->isExpired())) {
+            return false;
+        }
+
+        if (! $successorRefreshToken instanceof OAuthRefreshToken || ! $successorOrgToken instanceof OrgToken) {
+            return false;
+        }
+
+        if ($successorRefreshToken->revoked_at !== null || $successorRefreshToken->last_used_at !== null || $successorRefreshToken->isExpired()) {
+            return false;
+        }
+
+        return $successorOrgToken->revoked_at === null && $successorOrgToken->last_used_at === null;
     }
 
     /**
@@ -1101,12 +1266,15 @@ final class AuthorizationServerController extends Controller
         return 'oauth:refresh-grace:'.$tokenHash;
     }
 
-    /** @param list<string> $scopes */
-    private function createRefreshToken(Team $team, User $user, string $clientId, array $scopes, ?McpConnection $connection = null, bool $polisProven = false, ?string $resource = null): string
+    /**
+     * @param  list<string>  $scopes
+     * @return array{raw: string, model: OAuthRefreshToken}
+     */
+    private function createRefreshToken(Team $team, User $user, string $clientId, array $scopes, ?McpConnection $connection = null, bool $polisProven = false, ?string $resource = null): array
     {
         $rawToken = Str::random(96);
 
-        OAuthRefreshToken::query()->create([
+        $model = OAuthRefreshToken::query()->create([
             'team_id' => $team->id,
             'user_id' => $user->id,
             'mcp_connection_id' => $connection?->id,
@@ -1118,7 +1286,10 @@ final class AuthorizationServerController extends Controller
             'expires_at' => now()->addDays(self::REFRESH_TOKEN_TTL_DAYS),
         ]);
 
-        return $rawToken;
+        return [
+            'raw' => $rawToken,
+            'model' => $model,
+        ];
     }
 
     /** @param list<string> $scopes */

@@ -11,7 +11,8 @@ use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
-use WorkOS\UserManagement;
+use WorkOS\Resource\RadarStandaloneAssessRequestAction;
+use WorkOS\Resource\UserManagementAuthenticationProvider;
 use WorkOS\WorkOS as WorkOSSdk;
 
 class AuthKitLoginController extends Controller
@@ -49,25 +50,27 @@ class AuthKitLoginController extends Controller
             throw new RuntimeException('WorkOS AuthKit is not configured.');
         }
 
-        WorkOSSdk::setClientId($clientId);
-        WorkOSSdk::setApiKey(config('services.workos.secret'));
+        $workos = new WorkOSSdk(
+            apiKey: (string) config('services.workos.secret'),
+            clientId: (string) $clientId,
+        );
 
-        $state = ['state' => Str::random(20)];
-        // The SDK JSON-encodes the state it sends, and WorkOS returns it verbatim,
-        // so the session must hold the encoded form for the callback to match.
-        $request->session()->put('authkit_state', json_encode($state));
+        $encodedState = json_encode(['state' => Str::random(20)], JSON_THROW_ON_ERROR);
+        // The SDK passes state as a string, and WorkOS returns it verbatim,
+        // so the session holds the encoded form for the callback to match.
+        $request->session()->put('authkit_state', $encodedState);
 
         if ($staffOrganizationId !== null) {
             $request->session()->put('url.intended', route('ops.tenants.index'));
         }
 
-        $url = (new UserManagement)->getAuthorizationUrl(
-            config('services.workos.redirect_url'),
-            $state,
-            'authkit',
-            organizationId: $staffOrganizationId,
+        $url = $workos->userManagement()->getAuthorizationUrl(
+            redirectUri: (string) config('services.workos.redirect_url'),
+            screenHint: $screenHint !== null ? RadarStandaloneAssessRequestAction::from($screenHint) : null,
             loginHint: $loginHint,
-            screenHint: $screenHint,
+            provider: UserManagementAuthenticationProvider::Authkit,
+            state: $encodedState,
+            organizationId: $staffOrganizationId,
         );
 
         return Inertia::location($url);
