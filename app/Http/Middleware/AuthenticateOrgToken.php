@@ -73,9 +73,7 @@ class AuthenticateOrgToken
         }
 
         if ($request->is('mcp', 'mcp/chatgpt')) {
-            $connection = McpConnection::query()
-                ->where('credential_jti', $claims['jti'])
-                ->first();
+            $connection = $this->resolveHostedConnection($claims, $orgToken);
 
             if ($connection?->revoked_at !== null) {
                 return response()->json(['error' => 'MCP connection revoked'], 401);
@@ -272,7 +270,7 @@ class AuthenticateOrgToken
             100,
         );
         $clientVersion = $this->boundedString($clientInfo['version'] ?? $request->header('MCP-Client-Version'), 50);
-        $connection = McpConnection::query()->where('credential_jti', $claims['jti'])->first();
+        $connection = $this->resolveHostedConnection($claims, $orgToken);
         $isNew = $connection === null;
 
         if ($isNew) {
@@ -314,6 +312,28 @@ class AuthenticateOrgToken
         if ($orgToken !== null && $orgToken->mcp_connection_id === null) {
             $orgToken->forceFill(['mcp_connection_id' => $connection->id])->saveQuietly();
         }
+    }
+
+    /**
+     * Resolve the hosted MCP connection by the token's stable `mcp_connection_id`
+     * first so in-flight requests carrying the previous unexpired JWT right after
+     * an OAuth refresh still attach to the same connection instead of spawning a
+     * duplicate row and triggering 404 session_expired.
+     *
+     * @param  array{jti: string}  $claims
+     */
+    private function resolveHostedConnection(array $claims, ?OrgToken $orgToken): ?McpConnection
+    {
+        if ($orgToken !== null && $orgToken->mcp_connection_id !== null) {
+            $connection = McpConnection::query()->find($orgToken->mcp_connection_id);
+            if ($connection instanceof McpConnection) {
+                return $connection;
+            }
+        }
+
+        return McpConnection::query()
+            ->where('credential_jti', $claims['jti'])
+            ->first();
     }
 
     private function boundedString(mixed $value, int $length): ?string

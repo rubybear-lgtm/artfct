@@ -17,6 +17,9 @@ use Illuminate\Support\Carbon;
  * @property int $team_id
  * @property int $user_id
  * @property int|null $mcp_connection_id
+ * @property int|null $replaced_by_refresh_token_id
+ * @property int|null $replaced_by_org_token_id
+ * @property int $unacknowledged_recovery_count
  * @property string $client_id
  * @property string $token_hash
  * @property list<string> $scopes
@@ -26,7 +29,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $last_used_at
  * @property Carbon|null $revoked_at
  */
-#[Fillable(['team_id', 'user_id', 'mcp_connection_id', 'client_id', 'token_hash', 'scopes', 'resource', 'polis_proven', 'expires_at', 'last_used_at', 'revoked_at'])]
+#[Fillable(['team_id', 'user_id', 'mcp_connection_id', 'replaced_by_refresh_token_id', 'replaced_by_org_token_id', 'unacknowledged_recovery_count', 'client_id', 'token_hash', 'scopes', 'resource', 'polis_proven', 'expires_at', 'last_used_at', 'revoked_at'])]
 class OAuthRefreshToken extends Model
 {
     protected $table = 'oauth_refresh_tokens';
@@ -52,6 +55,18 @@ class OAuthRefreshToken extends Model
         return $this->belongsTo(McpConnection::class);
     }
 
+    /** @return BelongsTo<self, $this> */
+    public function replacedByRefreshToken(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'replaced_by_refresh_token_id');
+    }
+
+    /** @return BelongsTo<OrgToken, $this> */
+    public function replacedByOrgToken(): BelongsTo
+    {
+        return $this->belongsTo(OrgToken::class, 'replaced_by_org_token_id');
+    }
+
     public function isExpired(): bool
     {
         return $this->expires_at->isPast();
@@ -62,6 +77,7 @@ class OAuthRefreshToken extends Model
         return [
             'scopes' => 'array',
             'polis_proven' => 'boolean',
+            'unacknowledged_recovery_count' => 'integer',
             'expires_at' => 'datetime',
             'last_used_at' => 'datetime',
             'revoked_at' => 'datetime',
