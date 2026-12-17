@@ -41,12 +41,7 @@
         position: sticky;
         top: 68px;
         height: calc(100svh - 68px);
-        background: linear-gradient(
-            180deg,
-            var(--bone) 0%,
-            var(--paper) 55%,
-            var(--paper) 100%
-        );
+        background: var(--paper);
         overflow: hidden;
     }
     & .wheel-stage {
@@ -145,21 +140,18 @@
         place-items: center;
         width: 54px;
         height: 54px;
-        border-radius: 15px;
-        background: var(--white);
+        border-radius: 10px;
+        background: var(--paper);
         border: 1px solid var(--line);
-        box-shadow:
-            0 8px 20px -10px #26262438,
-            inset 0 1px 0 #ffffffe6;
         transition:
             transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
             border-color 0.2s,
-            box-shadow 0.2s;
+            background 0.2s;
     }
     & .wheel-stage[data-portrait='true'] .tile {
         width: 44px;
         height: 44px;
-        border-radius: 12px;
+        border-radius: 8px;
     }
     & .wheel-stage .tile .orbit-icon {
         width: 24px;
@@ -174,10 +166,10 @@
         font: 600 12px/1 var(--sans);
         letter-spacing: -0.01em;
         color: var(--ink-2);
-        background: var(--paper);
+        background: var(--well);
         border: 1px solid var(--line-soft);
-        padding: 4px 9px;
-        border-radius: 999px;
+        padding: 4px 8px;
+        border-radius: 5px;
         transition:
             color 0.2s,
             border-color 0.2s,
@@ -188,9 +180,9 @@
         z-index: 3;
     }
     & .wheel-stage .names a:is(:hover, :focus-visible, .is-active) .tile {
-        transform: translateY(-3px) scale(1.06);
+        transform: translateY(-1px);
         border-color: var(--ox);
-        box-shadow: 0 12px 24px -10px #701a2457;
+        background: var(--ox-tint);
     }
     & .wheel-stage .names a:is(:hover, :focus-visible, .is-active) .tile-label {
         color: var(--ox);

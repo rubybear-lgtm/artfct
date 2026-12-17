@@ -18,37 +18,37 @@ const tools = [
         'claude',
         'Claude',
         'claude',
-        'Publish reports, decks, and specs straight to Artfct with source links.',
+        'Share reports, decks and documents to your team, with sources.',
     ],
     [
         'chatgpt',
         'ChatGPT',
         'chatgpt',
-        'Pull team decisions and published briefs into any ChatGPT thread with citations.',
+        'Read and cite what your team published in any conversation.',
     ],
     [
         'githubcopilot',
         'GitHub Copilot',
         'copilot',
-        'Ground PRs and code generation in the latest architecture specs from Artfct.',
+        "Reference your team's specs and decisions while you work.",
     ],
     [
         'cursor',
         'Cursor',
         'cursor',
-        'Search and cite design handoffs, pricing decisions, and runbooks right inside Cursor.',
+        'Find and cite earlier reports, plans and designs without leaving your editor.',
     ],
     [
         'hermes',
         'Hermes Agent',
         'hermes',
-        'Let autonomous research and ops agents read prior team work and publish updates.',
+        'Read prior team work and publish new updates for everyone.',
     ],
     [
         'openclaw',
         'OpenClaw',
         'openclaw',
-        'Share OpenClaw outputs as versioned, browsable team artifacts in one tool call.',
+        'Share finished work with your team so every other tool can cite it.',
     ],
 ] as const;
 
@@ -280,11 +280,7 @@ export function ToolOrbit() {
                                 const isHovered = activeTool === tools[i][0];
                                 const isDimmed =
                                     activeTool !== null && !isHovered;
-                                const endOpacity = isHovered
-                                    ? 0.9
-                                    : isDimmed
-                                      ? 0.14
-                                      : 0.55;
+                                const endOpacity = isDimmed ? 0.14 : 0.55;
 
                                 return (
                                     <linearGradient
@@ -298,29 +294,17 @@ export function ToolOrbit() {
                                     >
                                         <stop
                                             offset="0%"
-                                            stopColor={
-                                                isHovered
-                                                    ? 'var(--ox)'
-                                                    : 'var(--ink-ghost)'
-                                            }
-                                            stopOpacity={isHovered ? 0.08 : 0}
+                                            stopColor="var(--ink-ghost)"
+                                            stopOpacity={0}
                                         />
                                         <stop
                                             offset="55%"
-                                            stopColor={
-                                                isHovered
-                                                    ? 'var(--ox)'
-                                                    : 'var(--ink-ghost)'
-                                            }
+                                            stopColor="var(--ink-ghost)"
                                             stopOpacity={endOpacity * 0.65}
                                         />
                                         <stop
                                             offset="100%"
-                                            stopColor={
-                                                isHovered
-                                                    ? 'var(--ox)'
-                                                    : 'var(--ink-ghost)'
-                                            }
+                                            stopColor="var(--ink-ghost)"
                                             stopOpacity={endOpacity}
                                         />
                                     </linearGradient>
@@ -373,8 +357,12 @@ export function ToolOrbit() {
                                     y1={hubY + uy * inset}
                                     x2={x - ux * out}
                                     y2={y - uy * out}
-                                    stroke={`url(#orbit-spoke-${uid}-${i})`}
-                                    strokeWidth={isHovered ? 2 : 1.15}
+                                    stroke={
+                                        isHovered
+                                            ? 'var(--ox)'
+                                            : `url(#orbit-spoke-${uid}-${i})`
+                                    }
+                                    strokeWidth={isHovered ? 1.5 : 1.15}
                                     style={{ opacity: slide }}
                                 />
                             );
@@ -492,7 +480,7 @@ export function ToolOrbit() {
                                     {focusedTool[3]}
                                 </>
                             ) : (
-                                'Hover any tool to preview its workflow'
+                                'Select any tool to see how to connect it.'
                             )}
                         </p>
                     </div>
