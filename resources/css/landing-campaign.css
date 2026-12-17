@@ -238,10 +238,11 @@
         gap: clamp(20px, 3vw, 48px);
     }
     .landing .sticky-track > section.problem h2 {
-        font-size: clamp(36px, 4.2vw, 68px);
+        font-size: clamp(40px, 5vw, 84px);
     }
     .landing .sticky-track > section.problem .spec-demo {
-        margin: 22px auto 18px;
+        width: 100%;
+        margin: 28px auto 20px;
     }
 }
 
