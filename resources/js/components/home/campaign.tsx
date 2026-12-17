@@ -155,7 +155,7 @@ export function ToolOrbit() {
         ease(progress(p, 0, 0.5)),
     );
     const reach = Math.min(wheelR, Math.max(0, hubY - 78));
-    const radius = reach * grow;
+    const radius = reach * lerp(0.58, 1, grow);
     const [from, to] = [-166, -14];
     const at = (deg: number, r = radius) => ({
         x: hubX + r * Math.cos((deg * Math.PI) / 180),
@@ -189,7 +189,8 @@ export function ToolOrbit() {
     const focusedTool = tools.find(([id]) => id === activeTool);
     const horizonGradId = `orbit-hfade-${uid}`;
     const horizonMaskId = `orbit-hmask-${uid}`;
-    const ringReveal = ease(progress(p, 0.12, 0.7));
+    const ringReveal = lerp(0.28, 1, ease(progress(p, 0.12, 0.7)));
+    const copyReveal = ease(progress(p, 0.5, 0.25));
 
     return (
         <section
@@ -458,13 +459,16 @@ export function ToolOrbit() {
                                 <Mark />
                                 <span aria-hidden="true">rtfct</span>
                             </span>
-                            <span className="wheel-sub">
+                            <span
+                                className="wheel-sub"
+                                style={{ opacity: copyReveal }}
+                            >
                                 works where <em>you already work.</em>
                             </span>
                         </h2>
                         <p
                             className="orbit-caption"
-                            style={{ opacity: ease(progress(p, 0.55, 0.25)) }}
+                            style={{ opacity: copyReveal }}
                         >
                             Connect each tool once. They all read, write, and
                             cite the same work.
