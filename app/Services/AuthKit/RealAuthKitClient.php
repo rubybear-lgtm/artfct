@@ -3,7 +3,6 @@
 namespace App\Services\AuthKit;
 
 use RuntimeException;
-use WorkOS\UserManagement;
 use WorkOS\WorkOS as WorkOSSdk;
 
 /**
@@ -22,26 +21,26 @@ final class RealAuthKitClient implements AuthKitClientContract
             throw new RuntimeException('WorkOS AuthKit is not configured (WORKOS_CLIENT_ID / WORKOS_API_KEY / WORKOS_REDIRECT_URL).');
         }
 
-        WorkOSSdk::setClientId($clientId);
-        WorkOSSdk::setApiKey(config('services.workos.secret'));
+        $workos = new WorkOSSdk(
+            apiKey: (string) config('services.workos.secret'),
+            clientId: (string) $clientId,
+        );
 
-        $result = (new UserManagement)->authenticateWithCode($clientId, $code);
+        $result = $workos->userManagement()->authenticateWithCode(code: $code);
 
-        /** @var object{id: string, email: string, emailVerified: bool|null, firstName: string|null, lastName: string|null, profilePictureUrl: string|null} $user */
         $user = $result->user;
-        $rawMethod = $result->raw['authentication_method'] ?? ($result->raw['authenticationMethod'] ?? null);
-        $provider = is_string($rawMethod) && $rawMethod !== '' ? $rawMethod : 'authkit';
+        $provider = $result->authenticationMethod->value ?? 'authkit';
 
         return new AuthKitProfile(
             externalId: $user->id,
             provider: $provider,
             email: $user->email,
-            emailVerified: (bool) $user->emailVerified,
+            emailVerified: $user->emailVerified,
             firstName: $user->firstName,
             lastName: $user->lastName,
             avatar: $user->profilePictureUrl,
             sessionId: self::sessionIdFrom($result->accessToken),
-            organizationId: is_string($result->organizationId ?? null) && $result->organizationId !== '' ? $result->organizationId : null,
+            organizationId: is_string($result->organizationId) && $result->organizationId !== '' ? $result->organizationId : null,
         );
     }
 

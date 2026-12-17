@@ -7,7 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
-use WorkOS\UserManagement;
+use WorkOS\WorkOS as WorkOSSdk;
 
 class LogoutController extends Controller
 {
@@ -26,7 +26,10 @@ class LogoutController extends Controller
         $request->session()->regenerateToken();
 
         if (is_string($workosSessionId) && $workosSessionId !== '') {
-            return Inertia::location((new UserManagement)->getLogoutUrl($workosSessionId, route('home')));
+            return Inertia::location((new WorkOSSdk)->userManagement()->getLogoutUrl(
+                sessionId: $workosSessionId,
+                returnTo: route('home'),
+            ));
         }
 
         return redirect()->route('home');
