@@ -58,7 +58,7 @@ A page shared as a free link is encrypted, protected by a passcode, and expires 
 
 Permanent artifacts work differently. They are held under the organization's keys, they do not expire, and they carry a record of how the artifact was published: the model when the caller supplied one, the tool that published it, and the session it came from.
 
-Permanent artifacts are what a team keeps. Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
+Permanent artifacts are what a team keeps—see [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact) for what belongs in that library. Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
 
 ## What this does not do
 

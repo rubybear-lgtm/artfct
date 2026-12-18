@@ -1,8 +1,8 @@
 ---
 slug: what-is-an-ai-artifact
-title: What is an AI artifact, and what is not?
-description: An AI artifact is finished work an AI tool made that a person can open: a report, dashboard, table or document. How it differs from chat scrollback.
-date: 2026-10-01
+title: What is an AI artifact? Meaning and examples
+description: An AI artifact is finished work an AI tool made that someone else can open: a report, table or dashboard. Meaning, examples, and how teams share them.
+date: 2026-12-17
 tag: explainers
 published: true
 surface: explainer
@@ -10,119 +10,94 @@ register: glean-formal
 target: AI artifact
 ---
 
-An AI artifact is a finished work product that an AI tool produced and that a person can open: a report, a dashboard, a table, a document, or an interactive page. It is the output, not the conversation that produced it. That distinction matters, because most AI work today disappears into a chat window when the session ends.
+An AI artifact is a finished piece of work an AI tool produced that a person can open and use without the chat that made it: a report, a table, a dashboard, a document or an interactive page. Chat transcripts, memory notes and build outputs are not AI artifacts in this sense. Whether spelled "AI artifact" or "AI artefact" in British English, the idea is the same: it is the finished deliverable, not the conversation that produced it.
 
-## What counts as an artifact?
+## What are examples of AI artifacts?
 
-This page holds one definition and applies it throughout. An artifact is a finished work product that an AI tool made and that a reader can open unaided — rendered at its link when the entrypoint is a page, downloaded when it is a file such as a table or a document. A revenue report, a dashboard of pipeline numbers, a comparison table, a short written document and an interactive page all qualify, and the form varies while the test does not.
+The test is whether a colleague can use the work without reading the prompts that created it. A finished report passes because its numbers and conclusions arrive together. A rough brainstorm fails because a reader cannot tell what was decided from what was only explored.
 
-The test is whether a colleague can use the thing without the conversation that produced it. A finished report passes, because its numbers and its reasoning arrive together and stand on their own. A half-finished outline fails, because the reader cannot separate what was decided from what was merely considered. An artifact sits at the finished end of that spectrum, which is why the word carries the weight it does.
+| Example | How it passes the standalone test |
+| --- | --- |
+| **Quarterly or pipeline report** | Numbers, context, and takeaways sit in one readable page a stakeholder can open and cite directly. |
+| **Interactive dashboard** | Charts, filters, and key metrics open in a browser at one link without anyone re-running a prompt. |
+| **Comparison table** | Vendors, pricing tiers, or launch options sit in one structured view a team can scan in seconds. |
+| **Decision brief or memo** | A short document states what was decided and why, without forcing readers through chat scrollback. |
+| **Clickable mockup or prototype** | A working HTML page lets product, design, and engineering review a layout together before building it. |
 
-The same word appears elsewhere in software, and those other senses cause much of the confusion this explainer addresses. In a build pipeline an artifact is a compiled file, a package or a signed manifest. In a design tool it is a mock-up handed between stages. Both senses are legitimate, and neither is the one used here.
+Some AI apps use the same word for a narrower in-app feature: Anthropic's [Claude Artifacts](https://support.anthropic.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them), for example, show standalone documents, diagrams, and interactive previews in a side panel beside a Claude chat. In software engineering, "artifact" can also refer to compiled build packages, which is a different category altogether.
 
-## How is an artifact different from a chat transcript?
+## How is an AI artifact different from a chat transcript?
 
-A conversation with an AI tool is reasoning made visible. The transcript holds the question, the false starts, the corrections and the final answer, and it is genuinely valuable to the person who was present for it. It is much less valuable to anyone else, because a reader has to reconstruct which turn ended up mattering.
+A conversation with an AI assistant is thinking out loud. The transcript holds the original question, the false starts, the follow-up edits, and the final answer—useful to the person who ran the session, and exhausting for anyone else who has to figure out which message ended up mattering.
 
-Scrollback is also bound to the tool that produced it. It lives inside one account, it belongs to one session, and it was never designed for a second person to open later. The unit of memory is the tool, while the unit of work is the team, and that mismatch is the reason finished work goes missing. The problem is described in more detail in [finding the report a team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made).
+Chat history is also locked inside one person's account and one AI app. It was never built for a colleague—or another AI tool—to find three weeks later. That mismatch is why finished team work keeps getting lost and rebuilt, as explained in [finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made).
 
-A second difference matters more than tidiness. A transcript cannot be cited. A decision document can link to a report at a stable address, and a reader follows that link to the same table the decision rested on. Nobody links to a middle turn of a session, and a record that cannot be cited does not survive a review.
+A finished artifact can also be cited. A launch plan or board deck can link to a single stable address, and every reader lands on the exact same numbers the decision rested on.
 
-## How is an artifact different from a memory note?
+## How is an AI artifact different from AI memory?
 
-A memory note is an input. Assistants increasingly keep a small store of facts, preferences and terminology, and they read that store at the beginning of a session so that later answers fit the organization. The note is never the deliverable itself; it shapes the deliverable, quietly and continuously.
+AI memory is an input. Many assistants store a short list of facts, preferences, or house terminology so future replies sound closer to your team's style. Memory shapes how the assistant writes, quietly in the background, and is never the deliverable you hand to a stakeholder.
 
-An artifact is an output. It is the thing that was asked for, finished, and handed to a reader who may never know which tool made it. The distinction is not cosmetic, because the two stores change different behavior in different places. Editing a memory note changes what a model generates next, while keeping an artifact changes what a team can find long afterwards.
+An AI artifact is an output. It is the finished report, table, or mockup created for a human reader who may never know which AI tool made it. Memory is addressed to a future model call; an artifact is addressed to a person. Relying on memory alone leaves a team with on-brand replies and nothing concrete to share, review, or link back to.
 
-A useful way to hold the difference is to look at the intended audience. A memory note is written to influence a future model call, while an artifact is written to inform a future reader. The first is addressed to a model and the second to a person, and those two audiences make very different demands of the same words.
+## How does managing AI artifacts across tools work?
 
-Treating the two as substitutes produces a predictable disappointment. A team that relies on memory alone gets answers phrased in house language and very little it can hand to a client or an auditor. A team that keeps artifacts gets a record of the work itself, and that record outlives the session which produced it.
+Most teams do not use just one AI product. A marketer drafts a campaign brief in Claude, a product manager builds a pricing comparison in ChatGPT, and an engineer generates a technical spec in Cursor or Claude Code. Work created across four or five tools ends up impossible to find a week later.
 
-## Why is artfct not an “artifact store”?
+Practical AI artifact management comes down to three habits:
 
-The phrase is common in platform conversations, and it is not the description this category needs. To a platform lead, an artifact store is Artifactory or Harness, not a record of what a team's agents built. That category holds build outputs, binaries, packages and signed manifests, and it sits inside a continuous integration pipeline beside the code it was compiled from.
+- **One stable link with version history.** Publishing the same content twice resolves to one artifact rather than duplicates, and publishing an update refreshes the same link while keeping earlier versions available to inspect or restore ([one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
+- **Clear team access and isolation.** Every artifact starts visible to the team by default, or can be set to private or public (when team policy allows public links). View access and edit access stay separate, and each permanent page opens in its own isolated browser origin so one interactive page cannot read another ([who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes)).
+- **Shared search for people and AI tools.** Search combines meaning and exact keywords, then ranks results by recency, how often a team opens them, and whether they sit in a pinned collection. A canonical report outranks an unread draft, and both teammates and connected AI tools reach the same library.
 
-That job is real, mature and well served by the tools built for it, and it is a different job from the one this page describes. A build artifact is consumed by a deployment process and rarely read by a person. A work artifact is read by a person, linked in a document and searched by whoever needs the same answer again.
+Artfct is one way teams keep those finished deliverables together across ChatGPT, Claude, Cursor, Codex, and other connected tools. A single HTML page can be up to 1 MB, and a multi-file artifact can hold up to 500 files and 8 MB (or the plan limit where lower). Teams splitting work across chat apps can read [how to share work between ChatGPT and Claude](https://artfct.dev/blog/share-work-between-chatgpt-and-claude), and engineering teams can see [how to share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team).
 
-artfct is a record of what your agents built. Publishing a page or a document produces a link, keeps the content at that address, and makes the artifact findable by any connected tool and by any colleague who has access. The category is deliberately narrower than file storage and deliberately broader than one vendor's chat history.
+## How does a team start keeping AI artifacts?
 
-## What makes an artifact durable?
+Testing the workflow takes a few minutes. Each teammate connects the AI tools they already use—such as ChatGPT, Claude, Cursor, or Codex—to one shared Artfct workspace through a normal browser sign-in, with no API keys to copy and nothing to host yourself. Step-by-step setup guides for every supported tool live on the [setup hub](https://artfct.dev/connect) and in the [documentation](https://artfct.dev/docs).
 
-Durability here means that a reader can open the same thing long after it was published and reach the same content. Three mechanisms carry that weight. The first is content-addressed identity: publishing identical content twice yields one artifact rather than two, so a team does not accumulate near-copies that differ only in the hour they were made.
+Once connected, publishing or finding a deliverable is a plain-English request inside the tool you already have open:
 
-The second is versioning under a stable address. A corrected report is published as a new version of the same artifact, and a link already pasted into a document keeps working. Earlier versions stay listed and can be restored, which turns a mistake into a reversible event rather than a lost afternoon. The mechanism is set out in [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
-
-The third is the provenance record attached to each artifact. On the supported connection it holds the model when the caller supplies one, the session identifier, the publishing tool, and the client name and version. It does not hold the repository, the branch or the commit on that path, and the limits section below explains what that omission means for search.
-
-Size has a shape as well. A single self-contained page is one file of up to 1 MB, while a multi-file artifact can carry up to 500 files to a total of 8 MB. Plan limits are lower still. Those bounds are generous for a report and tight enough that a shared link stays a page rather than an application.
-
-## How does a team find an artifact later?
-
-Storage without retrieval produces a tidier version of the original problem. The retrieval difficulty is specific and worth naming: the right report and a plausible near-copy often share most of their vocabulary, and the near-copy is frequently the one nobody actually uses. Matching on text alone therefore ranks the wrong answer first, with confidence.
-
-Search fuses two signals before it ranks anything. Semantic similarity finds work about the same subject in different words, and keyword matching finds the exact term when the exact term is the whole point. The fused result is then ordered by recency, by how often an artifact has been opened, and by whether it sits in a pinned collection. A canonical report therefore outranks a semantically closer draft that nobody reads.
-
-People and agents reach the same index. A colleague describes what they need and receives matching artifacts with their sources attached, and a connected tool asks the same question in ordinary language and gets back summaries, short excerpts and a link. The same search runs from a console page or from a Slack command, where results return privately to the person who asked rather than to the channel. The [documentation](https://artfct.dev/docs) lists the filters and sorts each surface accepts.
-
-## Who can see an artifact, and who can change it?
-
-Sharing has three levels: private, team and public. A private artifact is visible to its owner, a team artifact to the members of that team, and a public artifact to anyone holding the link. Visibility and edit rights are separate grants, so a colleague can be given the ability to publish the next version of something they did not create.
-
-One route serves every level. A signed-out visitor who opens a team artifact is sent to sign in and returned to the page, and the route never confirms whether a particular identifier exists. Each artifact is served from its own hostname with a cookieless token and a content security policy derived from what that artifact declared, so the scripts inside one artifact cannot read the scripts inside another. The access model is covered in [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes).
-
-Administrators see the same objects through a governance surface. An audit log records creation, viewing, sharing and revocation, and its export is available on Enterprise. Retention policy and legal hold are Enterprise-tier features, so a record is kept deliberately or released on a schedule rather than by habit.
-
-## What does a team do first?
-
-The concept is separable from any product, and a team can test the concept in a single sitting. One person connects a tool once, and every member of the team then publishes and searches through the tools they already use, with nothing further to install on their own machines.
-
-The connection is a hosted OAuth server reached over HTTP ([MCP specification, authorization section](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)). A single command registers it, and the same setup text appears in the [docs](https://artfct.dev/docs) and in the machine-readable reference at [llms-full.txt](https://artfct.dev/llms-full.txt), because both render from one source and cannot drift apart.
-
-```
-npx add-mcp@latest <mcp-url> --name artfct --global
+```text
+Publish this Q4 pricing comparison to our team's Artfct library so everyone can open and comment on it.
 ```
 
-Readiness varies by tool, and the distinction is worth keeping straight. Claude Code, Codex, OpenCode and Antigravity have been verified against staging. ChatGPT, Cursor, VS Code, Windsurf and Zed have documented paths rather than tested ones, and any other client that can reach a remote server can connect. A publishing skill for agents exists as well, installable with a single command.
-
-For the sharing half alone, one page can be published from a connected AI tool as a public link that opens without an account, which is the shortest route to seeing what an artifact is. The same link then opens for a colleague, a client or a connected agent.
+The assistant saves the finished page and returns one link. Teammates open it in any browser, leave threaded comments, and ask their own AI tools to search the library before starting related work.
 
 ## What this does not do
 
-- It is not a memory layer for a model. It moves finished artifacts rather than reasoning, and it does not change what a model knows or how it writes.
-- It is not a wiki. There is no authoring surface and no editing surface; a record of finished work is kept and found, not written.
-- Notebooks, PDFs and video are not in scope, and neither are arbitrary office files or archives kept for their own sake. An artifact is something an AI made that a person can open — rendered at its link when it is a page, downloaded when it is not.
-- It is not static site hosting and it is not a content delivery network, and it is not offered as self-hosted or on-prem software. Pages are shared with tens of people rather than millions.
-- There is no per-person sharing. Access is private, team or public, plus the owner and the team's administrators.
-- On the hosted connection the provenance record does not include the repository, the branch or the commit, so a repository filter in search matches only the artifacts that carry one.
-- Indexing is not instantaneous. Re-indexing is limited to once per ten minutes for a given artifact, and an administrator can switch indexing off for a deployment.
-- Turning a pasted link into a preview card inside Slack is not shipped. The search command returns results privately to the person who asked; the unfurl does not follow.
+- It is not a memory feature for an AI model and not a collaborative word processor. It stores and retrieves finished work rather than editing drafts live or changing how a model reasons.
+- Arbitrary office files and general file archives are out of scope. An artifact is something an AI created that a person can open at its link or download as a structured file such as CSV, TSV, or JSON.
+- It is not a public content delivery network or self-hosted software; links are built for teams sharing work with colleagues and stakeholders rather than public websites at million-visitor scale.
+- Sharing is private, team, or public—there is no individual per-person permission list on a single artifact.
+- Team search requires workspace indexing to be enabled (re-indexing is capped at once every ten minutes per artifact), and Slack link preview cards are not shipped.
 
 ## Questions
 
-### Is a chat transcript an artifact?
+### What does artifact mean in AI?
 
-No. A transcript records the reasoning that produced an answer, and it stays inside the tool that held the session. An artifact is the finished output, published at an address that another person or another tool can open.
+In AI, an artifact is a finished, standalone output an AI tool created—such as a report, dashboard, table, document, or interactive page—that a person can open and use without reading the chat transcript that produced it. It differs from raw chat scrollback, AI memory notes, and software build outputs.
 
-### Can a single table or document be an artifact?
+### Is a chat transcript an AI artifact?
 
-Yes. A table or a document is an artifact, and it opens the way its format allows: served as a page when the entrypoint is HTML, downloaded when it is a comma- or tab-separated table or a JSON file. What does not qualify is a file with no artifact entrypoint — an office document, an image or an archive kept for its own sake.
+No. A transcript records the back-and-forth conversation that produced an answer and stays inside the tool where the chat happened. An artifact is the finished output, published at a link another person or tool can open directly.
 
-### Does an artifact record which repository it came from?
+### Can a table or written document be an AI artifact?
 
-On the hosted connection, no. The provenance record holds the model when the caller supplies it, the session, the publishing tool and the client, and it leaves the repository, branch and commit empty. A repository filter in search therefore matches only artifacts that carry those fields.
+Yes. A table or written document qualifies as an artifact and opens the way its format allows: rendered as a web page when it is HTML, or downloaded when it is a structured data file such as CSV, TSV, or JSON. Arbitrary office attachments or general file backups do not qualify.
 
 ### Can one artifact be shared with a single named person?
 
-Not today. Access is private, team or public, together with the owner and the team's administrators. Edit rights are a separate grant on the same artifact, so a colleague can be allowed to publish the next version without widening who can see it.
+Not today. Access is private (owner and team administrators), team (every member of the workspace), or public (anyone with the link, when allowed by team policy). Edit access is a separate grant so a teammate can publish the next version without widening who can see it.
 
 ### What happens when the same content is published twice?
 
-It resolves to one artifact rather than two, because identity is derived from the content itself. That keeps a team from accumulating near-identical copies that differ only in when they were made.
+It resolves to one artifact rather than two, because identity is based on the content itself. That keeps a team from piling up identical copies of the same report.
 
-### Can a report be corrected without breaking a link already shared?
+### Can a report be updated without breaking a link already shared?
 
-Yes. The correction is published as a new version at the same address, and the earlier versions stay listed, and any of them can be opened or restored, so a document that already cites the report keeps pointing at the current one.
+Yes. Publishing an update creates a new version at the exact same address while keeping earlier versions listed and restorable, so links already pasted into Slack, slides, or project docs stay current.
 
 ### Which AI tools can publish and search artifacts?
 
-Claude Code, Codex, OpenCode and Antigravity are verified against staging. ChatGPT, Cursor, VS Code, Windsurf and Zed have documented paths that have not been tested against staging, and any other client that can reach a remote server can connect.
+Claude, ChatGPT, Cursor, Claude Code, Codex, VS Code (Copilot), Antigravity, and other remote MCP clients can connect to the same workspace. Full step-by-step setup guides are listed on the [setup hub](https://artfct.dev/connect).

@@ -109,7 +109,10 @@ test('a guide page carries the setup prompt and only its own troubleshooting sen
     $this->get(route('connect.show', ['tool' => 'connect-chatgpt']))
         ->assertInertia(fn (Assert $page) => $page
             ->missing('guide.fallback')
-            ->where('guide.kind', 'chat'));
+            ->where('guide.kind', 'chat')
+            ->where('guide.method', 'Custom MCP server')
+            ->where('guide.steps.0.text', fn (string $text): bool => str_contains($text, 'Add custom MCP server') && ! str_contains($text, 'Developer mode'))
+            ->where('guide.steps.2.text', fn (string $text): bool => str_contains($text, 'Create as a plugin')));
 });
 
 test('the MausBot guide renders on /connect from the hosted server address', function () {
