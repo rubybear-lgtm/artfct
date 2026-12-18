@@ -159,17 +159,18 @@
 
         @if ($blogPost)
             @php
-                $blogPostingJson = json_encode([
+                $blogPostingJson = json_encode(array_filter([
                     '@context' => 'https://schema.org',
                     '@type' => 'BlogPosting',
                     'headline' => $blogPost['title'],
                     'description' => $blogPost['description'],
                     'datePublished' => $blogPost['date'],
+                    'dateModified' => $blogPost['updated'] ?? null,
                     'image' => asset('og-image.png'),
                     'mainEntityOfPage' => $canonicalUrl,
                     'author' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
                     'publisher' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
-                ], $jsonFlags);
+                ], fn ($value): bool => $value !== null), $jsonFlags);
             @endphp
             <script type="application/ld+json">{!! $blogPostingJson !!}</script>
         @endif

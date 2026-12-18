@@ -26,7 +26,7 @@ test('the review document carries what the linter and the gate read', function (
         ->toContain('<meta name="description"')
         ->toContain('<details class="q">')
         ->toContain('<p class="lead">')
-        ->toContain('Last updated 2026-10-01');
+        ->toContain('Last updated '.($post->updated ?? $post->date));
 });
 
 test('the lint opt-out reaches the document as the gate reads it', function () {

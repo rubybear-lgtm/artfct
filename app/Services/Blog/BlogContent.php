@@ -314,6 +314,7 @@ final class BlogContent
             lead: $lead,
             sections: $sections,
             path: $path,
+            updated: $meta['updated'] ?? null,
         );
     }
 

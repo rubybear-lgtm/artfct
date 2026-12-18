@@ -85,6 +85,7 @@ test('the hub lists every guide by kind with the one setup prompt', function () 
         ->assertInertia(fn (Assert $page) => $page
             ->component('connect-index')
             ->where('meta.title', fn (string $title): bool => str_contains($title, 'Agent setup'))
+            ->where('meta.description', fn (string $description): bool => str_contains($description, 'Artfct plugin') && str_contains($description, 'ChatGPT'))
             ->where('guides', fn ($cards): bool => collect($cards)->pluck('id')->all() === $guides->pluck('id')->all())
             ->where('guides.0.kind', 'terminal')
             ->where('prompt', $setup->agentSetupPrompt())
@@ -102,6 +103,7 @@ test('a guide page carries the setup prompt and only its own troubleshooting sen
             ->where('prompt', $setup->agentSetupPrompt())
             ->missing('guide.initHost')
             ->where('guide.method', 'Plugin')
+            ->where('meta.description', fn (string $description): bool => str_contains($description, 'Install the Artfct plugin in Codex'))
             ->has('guide.fallback.steps')
             ->where('troubleshooting.0.note', 'Codex: run codex mcp login artfct.')
             ->where('related.0.kind', 'terminal'));
@@ -109,7 +111,11 @@ test('a guide page carries the setup prompt and only its own troubleshooting sen
     $this->get(route('connect.show', ['tool' => 'connect-chatgpt']))
         ->assertInertia(fn (Assert $page) => $page
             ->missing('guide.fallback')
-            ->where('guide.kind', 'chat'));
+            ->where('guide.kind', 'chat')
+            ->where('guide.method', 'Custom MCP server')
+            ->where('meta.description', fn (string $description): bool => str_contains($description, 'Custom MCP server') && str_contains($description, 'browser OAuth'))
+            ->where('guide.steps.0.text', fn (string $text): bool => str_contains($text, 'Add custom MCP server') && ! str_contains($text, 'Developer mode'))
+            ->where('guide.steps.2.text', fn (string $text): bool => str_contains($text, 'Create as a plugin')));
 });
 
 test('the MausBot guide renders on /connect from the hosted server address', function () {

@@ -52,7 +52,7 @@ Sharing belongs to the artifact rather than to a version. Publishing a new versi
 
 The separation is deliberate. A refresh to a dashboard should not be able to widen its audience, and a team that has restricted an artifact should not have to check the setting again after every update.
 
-Who may open an artifact, and who may change that, is covered in [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes). Finding an artifact without its link is covered in [finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made).
+Who may open an artifact, and who may change that, is covered in [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes). Finding an artifact without its link is covered in [finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made), and what counts as a finished deliverable is set out in [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact).
 
 ## What this does not do
 

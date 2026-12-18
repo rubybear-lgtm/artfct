@@ -40,6 +40,7 @@ interface BlogShowProps {
         title: string;
         description: string;
         date: string;
+        updated?: string | null;
         tag: string;
         blocks: Block[];
     };
@@ -108,6 +109,19 @@ export default function BlogShow({ post, relatedPosts = [] }: BlogShowProps) {
                                     year: 'numeric',
                                 })}
                             </time>
+                            {post.updated && (
+                                <time
+                                    dateTime={post.updated}
+                                    className="font-semibold tracking-[0.08em] text-[var(--ink-quiet)] uppercase"
+                                >
+                                    Last updated{' '}
+                                    {formatCalendarDay(post.updated, 'en-GB', {
+                                        day: 'numeric',
+                                        month: 'long',
+                                        year: 'numeric',
+                                    })}
+                                </time>
+                            )}
                             <span className="rounded-[5px] bg-primary/10 px-2 py-0.5 font-semibold text-primary">
                                 {post.tag}
                             </span>

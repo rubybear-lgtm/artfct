@@ -20,7 +20,7 @@
   <header>
     <p class="kicker">{{ $post->kicker() }}</p>
     <h1>{{ $post->title }}</h1>
-    <p class="meta"><b>The artfct team</b> &middot; Last updated {{ $post->date }} &middot; {{ $readMinutes }} min</p>
+    <p class="meta"><b>The artfct team</b> &middot; Last updated {{ $post->updated ?? $post->date }} &middot; {{ $readMinutes }} min</p>
     {!! $lead !!}
   </header>
 
