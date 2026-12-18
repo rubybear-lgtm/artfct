@@ -132,10 +132,11 @@
                     ],
                     [
                         '@type' => 'SoftwareApplication',
+                        'publisher' => ['@id' => 'https://artfct.dev/#organization'],
                         'name' => 'Artfct',
                         'alternateName' => 'Artfct AI artifacts',
                         'url' => 'https://artfct.dev',
-                        'description' => $pageDescription,
+                        'description' => \App\Support\LandingAnswers::DESCRIPTION,
                         'applicationCategory' => 'DeveloperApplication',
                         'operatingSystem' => 'Web',
                         'offers' => [
