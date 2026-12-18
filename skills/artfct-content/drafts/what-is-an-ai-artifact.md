@@ -48,7 +48,7 @@ Practical AI artifact management comes down to three habits:
 
 - **One stable link with version history.** Publishing the same content twice resolves to one artifact rather than duplicates, and publishing an update refreshes the same link while keeping earlier versions available to inspect or restore ([one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
 - **Clear team access and isolation.** Every artifact starts visible to the team by default, or can be set to private or public (when team policy allows public links). View access and edit access stay separate, and each permanent page opens in its own isolated browser origin so one interactive page cannot read another ([who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes)).
-- **Shared search for people and AI tools.** Search combines meaning and exact keywords, then ranks results by recency, how often a team opens them, and whether they sit in a pinned collection. A canonical report outranks an unread draft, and both teammates and connected AI tools reach the same library.
+- **Shared search for people and AI tools.** When workspace search is enabled, search combines meaning and exact keywords, then ranks results by recency, how often a team opens them, and whether they sit in a pinned collection. A canonical report outranks an unread draft, and both teammates and connected AI tools reach the same library.
 
 Artfct is one way teams keep those finished deliverables together across ChatGPT, Claude, Cursor, Codex, and other connected tools. A single HTML page can be up to 1 MB, and a multi-file artifact can hold up to 500 files and 8 MB (or the plan limit where lower). Teams splitting work across chat apps can read [how to share work between ChatGPT and Claude](https://artfct.dev/blog/share-work-between-chatgpt-and-claude), and engineering teams can see [how to share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team).
 
@@ -100,4 +100,4 @@ Yes. Publishing an update creates a new version at the exact same address while 
 
 ### Which AI tools can publish and search artifacts?
 
-Claude, ChatGPT, Cursor, Claude Code, Codex, VS Code (Copilot), Antigravity, and other remote MCP clients can connect to the same workspace. Full step-by-step setup guides are listed on the [setup hub](https://artfct.dev/connect).
+Claude, ChatGPT, Cursor, Claude Code, Codex, VS Code (Copilot), Antigravity, and other supported AI tools can connect to the same workspace. Full step-by-step setup guides are listed on the [setup hub](https://artfct.dev/connect).

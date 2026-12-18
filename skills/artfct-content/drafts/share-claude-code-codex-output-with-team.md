@@ -56,7 +56,7 @@ Most teams do not stop at terminal agents. Every tool on the [agent setup hub](h
 | **Cursor** | Local Artfct plugin or one-click MCP install | [Connect Cursor](https://artfct.dev/connect/connect-cursor) |
 | **ChatGPT** | Custom MCP server in ChatGPT Plugins (OAuth) | [Connect ChatGPT](https://artfct.dev/connect/connect-chatgpt) |
 | **Claude app & Cowork** | Artfct plugin from `artfct-dev/artfct-plugin` | [Connect Claude app](https://artfct.dev/connect/connect-claude) |
-| **VS Code (Copilot)** | Install plugin from source (`artfct-dev/artfct-plugin`) | [Connect VS Code](https://artfct.dev/connect/connect-vscode) |
+| **VS Code (Copilot)** | Install plugin from source (`https://github.com/artfct-dev/artfct-plugin`) | [Connect VS Code](https://artfct.dev/connect/connect-vscode) |
 | **Antigravity** | `agy plugin install https://github.com/artfct-dev/artfct-plugin` | [Connect Antigravity](https://artfct.dev/connect/connect-antigravity) |
 
 ## Which other cross-tool workflows use the same pattern?

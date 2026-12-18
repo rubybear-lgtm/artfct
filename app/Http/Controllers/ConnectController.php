@@ -37,10 +37,11 @@ class ConnectController extends Controller
 
         abort_if($guide === null, 404);
 
-        $isPlugin = str_starts_with($guide['method'], 'Plugin');
-        $description = $isPlugin
-            ? "Install the Artfct plugin in {$guide['label']} from {$setup->pluginRepo()} with one browser sign-in so it can publish to and search your team's workspace."
-            : "Step-by-step guide to connect {$guide['label']} to Artfct ({$guide['method']}) with browser OAuth so it can search and publish to your team's workspace.";
+        $description = match (true) {
+            $guide['id'] === 'connect-other' => "Install the Artfct plugin from {$setup->pluginRepo()} or connect any remote MCP client with browser OAuth to share and search your team's workspace.",
+            str_starts_with($guide['method'], 'Plugin') => "Install the Artfct plugin in {$guide['label']} from {$setup->pluginRepo()} with one browser sign-in so it can publish to and search your team's workspace.",
+            default => "Step-by-step guide to connect {$guide['label']} to Artfct ({$guide['method']}) with browser OAuth so it can search and publish to your team's workspace.",
+        };
 
         return Inertia::render('connect-show', [
             'meta' => [

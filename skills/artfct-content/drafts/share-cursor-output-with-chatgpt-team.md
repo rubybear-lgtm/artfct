@@ -25,7 +25,7 @@ Each common workaround solves one part of the handoff while leaving another brok
 - **Pull requests and repository files.** Ideal for code, tests, and long-lived repository documentation, but out of reach for non-engineering reviewers and invisible to ChatGPT unless someone copies the text out by hand.
 - **Copy-pasting into Slack or a shared document.** Fast for a two-paragraph update, but breaks interactive dashboards and mockups, separates the copy from later revisions, and forces teammates to paste the text back into ChatGPT to ask follow-up questions.
 - **Uploading a file directly to a ChatGPT chat.** Lets one person ask questions about a snapshot, but the upload lives inside a single conversation, cannot be updated in place from Cursor, and is not shared across the rest of the team.
-- **Publishing to a shared team library (Artfct).** Cursor publishes the finished HTML page, Markdown document, or multi-file deliverable and returns one stable team link. Teammates open the page directly in any browser, and once ChatGPT is connected to the same Artfct workspace, ChatGPT can search and read the current version directly.
+- **Publishing to a shared team library (Artfct).** Cursor publishes the finished HTML page, Markdown document, or multi-file deliverable and returns one stable team link. Teammates open HTML pages directly in any browser (or download structured files when the entrypoint is not HTML), and once ChatGPT is connected to the same Artfct workspace, ChatGPT can search and read the current version directly.
 
 | Sharing method | Opens without Git or an editor | Stays current on edits | Searchable from ChatGPT |
 | --- | --- | --- | --- |
@@ -81,4 +81,4 @@ Publishing the update creates a new version at the same URL while checking the c
 
 ### Can non-HTML files from Cursor be shared this way?
 
-Structured outputs such as Markdown documents, CSV/TSV tables, JSON files, and multi-file HTML deliverables are supported within the 8 MB / 500-file limit. Arbitrary office files and general file archives kept for their own sake are out of scope.
+Structured outputs such as Markdown documents, CSV/TSV tables, JSON files, and multi-file HTML deliverables are supported within the 8 MB / 500-file limit: HTML entrypoints render in the browser, while non-HTML files open as downloads. Arbitrary office files and general file archives kept for their own sake are out of scope.
