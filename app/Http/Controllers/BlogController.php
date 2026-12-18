@@ -49,6 +49,11 @@ class BlogController extends Controller
                 ...$post->toIndexArray(),
                 'blocks' => $this->content->blocks($post),
             ],
+            'faqs' => $this->content->faqSchemaItems($post),
+            'relatedPosts' => array_map(
+                fn (BlogPost $related): array => $related->toIndexArray(),
+                $this->content->related($post),
+            ),
         ]);
     }
 }

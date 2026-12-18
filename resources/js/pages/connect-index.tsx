@@ -6,7 +6,29 @@ import { CopyPrompt } from '@/components/connect/copy-prompt';
 import { AGENT_GROUPS, agentName } from '@/components/connect/types';
 import type { AgentCard } from '@/components/connect/types';
 import { SitePage } from '@/components/site-chrome';
+import blogRoutes from '@/routes/blog';
 import connectRoutes from '@/routes/connect';
+
+const PSTACK_GUIDES = [
+    {
+        slug: 'artfct-pstack',
+        title: 'artfct-pstack: pstack proof your whole team can see',
+        summary:
+            'Publish pstack decision logs, feature maps and browser proof to your team’s Artfct library.',
+    },
+    {
+        slug: 'pstack-without-cursor',
+        title: 'Using pstack without Cursor: Claude Code and ports',
+        summary:
+            'Where official pstack runs, what gets skipped outside Cursor, and the community ports for Codex and OMP.',
+    },
+    {
+        slug: 'where-pstack-artifacts-live',
+        title: 'pstack verification skills: where the proof lives',
+        summary:
+            'Where pstack writes decision logs, verification skills and captures—and how teammates’ agents find them.',
+    },
+] as const;
 
 interface ConnectIndexProps {
     meta: { title: string; description: string };
@@ -156,6 +178,43 @@ export default function ConnectIndex({
                         </p>
                     </div>
                     <CodeBlock code={pluginRepoUrl} />
+                </section>
+
+                <section
+                    aria-labelledby="pstack-workflows-title"
+                    className="mt-16 border-t border-border pt-12"
+                >
+                    <h2
+                        id="pstack-workflows-title"
+                        className="font-serif text-[28px] leading-tight font-normal"
+                    >
+                        Verification workflows with pstack
+                    </h2>
+                    <p className="mt-2 max-w-[46em] text-[15px] text-muted-foreground">
+                        Using pstack to verify agent work? Publish each run’s
+                        decision log, feature maps and browser proof to your
+                        team’s Artfct library.
+                    </p>
+                    <ul className="mt-6 grid gap-4 md:grid-cols-3">
+                        {PSTACK_GUIDES.map((post) => (
+                            <li
+                                key={post.slug}
+                                className="rounded-xl border border-border bg-paper p-5 transition-colors hover:border-primary/40"
+                            >
+                                <Link
+                                    href={blogRoutes.show(post.slug).url}
+                                    className="group block"
+                                >
+                                    <span className="font-serif text-[19px] leading-snug text-foreground transition-colors group-hover:text-primary">
+                                        {post.title}
+                                    </span>
+                                    <p className="mt-2 text-sm text-muted-foreground">
+                                        {post.summary}
+                                    </p>
+                                </Link>
+                            </li>
+                        ))}
+                    </ul>
                 </section>
             </main>
         </SitePage>

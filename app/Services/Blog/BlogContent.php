@@ -108,6 +108,65 @@ final class BlogContent
     }
 
     /**
+     * Plain-text question/answer pairs from the post's FAQ section, for
+     * FAQPage structured data.
+     *
+     * @return list<array{question: string, answer: string}>
+     */
+    public function faqSchemaItems(BlogPost $post): array
+    {
+        $items = [];
+
+        foreach ($post->sections as $section) {
+            if (! $section->isFaq) {
+                continue;
+            }
+
+            foreach ($this->faqItems($section) as $item) {
+                $question = self::plainText($this->renderer->document($item['question']));
+                $answer = self::plainText($item['answer']);
+
+                if ($question === '' || $answer === '') {
+                    continue;
+                }
+
+                $items[] = [
+                    'question' => $question,
+                    'answer' => $answer,
+                ];
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Related published posts for internal linking, prioritizing the same topic
+     * cluster and tag before falling back to the newest posts.
+     *
+     * @return list<BlogPost>
+     */
+    public function related(BlogPost $post, int $limit = 3): array
+    {
+        $isPstack = str_contains($post->slug, 'pstack');
+        $candidates = array_values(array_filter(
+            $this->all(),
+            fn (BlogPost $candidate): bool => $candidate->slug !== $post->slug,
+        ));
+
+        usort($candidates, function (BlogPost $a, BlogPost $b) use ($post, $isPstack): int {
+            $scoreA = ($isPstack && str_contains($a->slug, 'pstack') ? 2 : 0)
+                + ($a->tag === $post->tag ? 1 : 0);
+            $scoreB = ($isPstack && str_contains($b->slug, 'pstack') ? 2 : 0)
+                + ($b->tag === $post->tag ? 1 : 0);
+
+            return [$scoreB, $b->date, $a->slug] <=> [$scoreA, $a->date, $b->slug];
+        });
+
+        return array_slice($candidates, 0, $limit);
+    }
+
+    /**
      * @return list<array{type: 'html', html: string}|array{type: 'figure', name: string}>
      */
     public function blocks(BlogPost $post): array
@@ -323,6 +382,15 @@ final class BlogContent
         }
 
         return [trim(implode("\n", $lead)), $parsed];
+    }
+
+    private static function plainText(string $html): string
+    {
+        return trim((string) preg_replace(
+            '/\s+/',
+            ' ',
+            html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+        ));
     }
 
     private static function name(string $path): string

@@ -44,7 +44,7 @@ Within the first week, code review felt completely different. Pull requests stop
 
 Running pstack across a multi-agent team exposed one gap in the default setup: **pstack treats its most valuable output as local files.**
 
-By default, `decisions.tsv` stays out of git to keep history clean, feature maps sit inside one tool's folder, and captures stay on whichever laptop ran the session. That works fine when one engineer works in one tool.
+By default, `decisions.tsv` stays out of git to keep history clean, feature maps sit inside one tool's folder, and captures stay on whichever laptop ran the session (see [where pstack artifacts live](https://artfct.dev/blog/where-pstack-artifacts-live) for the full path map). That works fine when one engineer works in one tool.
 
 For an agent-first team, it throws away the compounding half of that 70% verification investment. The next morning, a teammate's Codex session cannot see yesterday's proof from Claude Code. A reviewer cannot inspect behavioral evidence without asking whose laptop still has the screenshot.
 
@@ -105,7 +105,7 @@ Sharing defaults stay conservative:
 
 Screenshots and binary captures ship as-is after the denylist—a terminal screenshot can show a token, so the skill flags when one is included.
 
-Because `artfct-pstack` is built as a portable plugin, the same 62 skills work across Claude Code, Codex, Antigravity, OMP, OpenClaw, Hermes, GitHub Copilot, and Cursor. In Codex, the add-on loads skills while `artfct-plugin` provides the Artfct connection; in Cursor, `artfct-pstack` loads locally alongside the native `artfct-plugin` package. For the full per-client breakdown across all 15 tracked tools, see the [supported-clients matrix](https://github.com/artfct-dev/artfct-pstack/blob/fb1f017bf685aaf90579796c94a24befb6839a6d/skills/setup-artfct/references/supported-clients.md).
+Because `artfct-pstack` is built as a portable plugin, the same 62 skills work across Claude Code, Codex, Antigravity, OMP, OpenClaw, Hermes, GitHub Copilot, and Cursor (for running upstream pstack outside Cursor, see [using pstack without Cursor](https://artfct.dev/blog/pstack-without-cursor)). In Codex, the add-on loads skills while `artfct-plugin` provides the Artfct connection; in Cursor, `artfct-pstack` loads locally alongside the native `artfct-plugin` package. For the full per-client breakdown across all 15 tracked tools, see the [supported-clients matrix](https://github.com/artfct-dev/artfct-pstack/blob/fb1f017bf685aaf90579796c94a24befb6839a6d/skills/setup-artfct/references/supported-clients.md).
 
 ## What this does not do
 

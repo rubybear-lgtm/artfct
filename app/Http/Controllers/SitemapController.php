@@ -19,7 +19,7 @@ class SitemapController extends Controller
     public function __invoke(): Response
     {
         $urls = [
-            ['loc' => url('/'), 'priority' => '1.0', 'changefreq' => 'weekly'],
+            ['loc' => rtrim(url('/'), '/').'/', 'priority' => '1.0', 'changefreq' => 'weekly'],
             ['loc' => url('/docs'), 'priority' => '0.8', 'changefreq' => 'weekly'],
             ['loc' => url('/blog'), 'priority' => '0.6', 'changefreq' => 'weekly'],
             ['loc' => url('/terms'), 'priority' => '0.3', 'changefreq' => 'yearly'],
@@ -32,6 +32,7 @@ class SitemapController extends Controller
                 'loc' => route('blog.show', ['slug' => $post->slug]),
                 'priority' => '0.7',
                 'changefreq' => 'monthly',
+                'lastmod' => $post->date,
             ];
         }
 

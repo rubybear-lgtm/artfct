@@ -1,20 +1,31 @@
 <?php
 
-use App\Http\Controllers\RobotsController;
 use App\Services\Blog\BlogContent;
 use App\Support\AiToolSetup;
+use App\Support\LandingAnswers;
 use Inertia\Ssr\Gateway;
 use Inertia\Ssr\Response as SsrResponse;
 use Inertia\Testing\AssertableInertia;
+
+/**
+ * @return list<array<string, mixed>>
+ */
+function allStructuredData(string $html): array
+{
+    preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $html, $matches);
+
+    return array_map(
+        fn (string $json): array => json_decode($json, true, flags: JSON_THROW_ON_ERROR),
+        $matches[1] ?? [],
+    );
+}
 
 /**
  * @return array<string, mixed>
  */
 function siteStructuredData(string $html): array
 {
-    preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $html, $match);
-
-    return json_decode($match[1] ?? '', true, flags: JSON_THROW_ON_ERROR);
+    return allStructuredData($html)[0] ?? [];
 }
 
 test('the homepage meta names AI artifacts and shared context for agents', function () {
@@ -39,14 +50,73 @@ test('the homepage links every setup guide and the three newest posts', function
     expect($newestSlugs)->toHaveCount(3);
 });
 
-test('structured data names Artfct with an artifact alternate name and an organization', function () {
-    $data = siteStructuredData(test()->get(route('home'))->getContent());
+test('structured data names Artfct with WebApplication, SoftwareApplication and Organization', function () {
+    $html = test()->get(route('home'))->getContent();
+    $data = siteStructuredData($html);
     $byType = collect($data['@graph'])->keyBy('@type');
 
     expect($byType['WebApplication']['name'])->toBe('Artfct')
         ->and($byType['WebApplication']['alternateName'])->toBe('Artfct AI artifacts')
         ->and($byType['WebApplication']['description'])->toContain('each other’s work')
+        ->and($byType['SoftwareApplication']['name'])->toBe('Artfct')
+        ->and($byType['SoftwareApplication']['applicationCategory'])->toBe('DeveloperApplication')
+        ->and($byType['SoftwareApplication']['offers']['price'])->toBe('0')
         ->and($byType['Organization']['name'])->toBe('Artfct');
+
+    $schemas = collect(allStructuredData($html))->keyBy(fn (array $item): string => $item['@type'] ?? 'graph');
+    expect($schemas->has('BreadcrumbList'))->toBeFalse()
+        ->and($schemas->has('FAQPage'))->toBeTrue()
+        ->and($schemas['FAQPage']['mainEntity'])->toHaveCount(count(LandingAnswers::ITEMS))
+        ->and($schemas['FAQPage']['mainEntity'][0]['name'])->toBe('What is Artfct?');
+});
+
+test('blog posts emit FAQPage and BreadcrumbList structured data alongside BlogPosting', function () {
+    $html = test()->get(route('blog.show', ['slug' => 'artfct-pstack']))->getContent();
+    $schemas = collect(allStructuredData($html))->keyBy(fn (array $item): string => $item['@type'] ?? 'graph');
+
+    expect($schemas->has('BlogPosting'))->toBeTrue()
+        ->and($schemas->has('FAQPage'))->toBeTrue()
+        ->and($schemas->has('BreadcrumbList'))->toBeTrue();
+
+    $faq = $schemas['FAQPage'];
+    expect($faq['mainEntity'])->not->toBeEmpty()
+        ->and($faq['mainEntity'][0]['@type'])->toBe('Question')
+        ->and($faq['mainEntity'][0]['name'])->toBe('Why do artifacts matter so much in pstack?')
+        ->and($faq['mainEntity'][0]['acceptedAnswer']['@type'])->toBe('Answer')
+        ->and($faq['mainEntity'][0]['acceptedAnswer']['text'])->not->toContain('<p>');
+
+    $breadcrumbs = $schemas['BreadcrumbList']['itemListElement'];
+    expect($breadcrumbs)->toHaveCount(3)
+        ->and($breadcrumbs[0])->toMatchArray(['position' => 1, 'name' => 'Home', 'item' => rtrim(url('/'), '/').'/'])
+        ->and($breadcrumbs[1])->toMatchArray(['position' => 2, 'name' => 'Blog', 'item' => route('blog')])
+        ->and($breadcrumbs[2]['position'])->toBe(3)
+        ->and($breadcrumbs[2]['name'])->toBe('artfct-pstack: pstack proof your whole team can see');
+});
+
+test('inner pages emit BreadcrumbList structured data matching their hierarchy', function (string $url, array $expectedNames) {
+    $html = test()->get($url)->getContent();
+    $schemas = collect(allStructuredData($html))->keyBy(fn (array $item): string => $item['@type'] ?? 'graph');
+
+    expect($schemas->has('BreadcrumbList'))->toBeTrue();
+
+    $names = collect($schemas['BreadcrumbList']['itemListElement'])->pluck('name')->all();
+    expect($names)->toBe($expectedNames);
+})->with([
+    'docs' => ['/docs', ['Home', 'Documentation']],
+    'connect index' => ['/connect', ['Home', 'Connect']],
+    'connect claude code' => ['/connect/connect-claude-code', ['Home', 'Connect', 'Claude Code']],
+    'blog index' => ['/blog', ['Home', 'Blog']],
+    'terms' => ['/terms', ['Home', 'Terms']],
+    'privacy' => ['/privacy', ['Home', 'Privacy']],
+    'support' => ['/support', ['Home', 'Support']],
+]);
+
+test('homepage canonical and og:url include a trailing slash matching the sitemap', function () {
+    $html = test()->get(route('home'))->getContent();
+    $expectedHome = rtrim(url('/'), '/').'/';
+
+    expect($html)->toContain('<link rel="canonical" href="'.$expectedHome.'" />')
+        ->and($html)->toContain('<meta property="og:url" content="'.$expectedHome.'" />');
 });
 
 test('without server rendering the crawler fallback carries the one headline', function () {
@@ -85,7 +155,7 @@ test('current posts are not caught by the retired post redirect', function () {
     test()->get("/blog/{$slug}")->assertOk();
 });
 
-test('production robots lets Google-Extended read the site but not artifacts', function () {
+test('production robots allows AI and search crawlers on the public site while keeping private paths closed', function () {
     app()->detectEnvironment(fn (): string => 'production');
 
     $robots = test()->get(route('robots'))
@@ -94,12 +164,12 @@ test('production robots lets Google-Extended read the site but not artifacts', f
         ->getContent();
 
     expect($robots)->toContain("User-agent: *\nContent-Signal: search=yes,ai-train=no,use=reference\nAllow: /\nDisallow: /a/\nDisallow: /p/\nDisallow: /v1/\nDisallow: /login\n")
-        ->and($robots)->toContain("User-agent: Google-Extended\nAllow: /\nDisallow: /a/\nDisallow: /p/\nDisallow: /v1/\nDisallow: /login\n")
-        ->and($robots)->toContain('Content-Signal: search=yes,ai-train=no,use=reference')
         ->and($robots)->toContain('Sitemap: '.url('/sitemap.xml'))
-        ->and($robots)->toMatch('#User-agent: GPTBot\n(User-agent: [^\n]+\n)*Disallow: /\n#')
-        ->and($robots)->toMatch('#User-agent: ClaudeBot\n(User-agent: [^\n]+\n)*Disallow: /\n#')
-        ->and(RobotsController::TRAINING_CRAWLERS)->not->toContain('Google-Extended');
+        ->and($robots)->not->toContain("Disallow: /\n");
+
+    foreach (['GPTBot', 'ClaudeBot', 'anthropic-ai', 'Claude-Web', 'CCBot'] as $crawler) {
+        expect($robots)->not->toContain("User-agent: {$crawler}");
+    }
 });
 
 test('robots outside production asks every crawler to stay out', function () {
@@ -132,10 +202,12 @@ test('answers and source links survive without client javascript', function () {
 test('the production homepage permits indexing and advertises the canonical source', function () {
     app()->detectEnvironment(fn (): string => 'production');
 
+    $expectedHome = rtrim(url('/'), '/').'/';
+
     $this->get(route('home'))
         ->assertOk()
         ->assertHeaderMissing('X-Robots-Tag')
-        ->assertSee('<link rel="canonical" href="'.url('/').'"', false);
+        ->assertSee('<link rel="canonical" href="'.$expectedHome.'"', false);
 
-    $this->get(route('sitemap'))->assertOk()->assertSee(url('/'), false);
+    $this->get(route('sitemap'))->assertOk()->assertSee('<loc>'.$expectedHome.'</loc>', false);
 });
