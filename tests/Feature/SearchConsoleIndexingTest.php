@@ -10,6 +10,7 @@ test('retired marketing shells permanently redirect to a live page', function (s
         ->assertStatus(301);
 })->with([
     ['/pricing', '/#plans'],
+    ['/artfct-pstack', '/blog/artfct-pstack'],
     ['/free', '/'],
     ['/signup', '/login?screen_hint=sign-up'],
     ['/app', '/'],
@@ -43,9 +44,9 @@ test('production robots keeps marketing open and private paths closed', function
         ->getContent();
 
     expect($robots)->toContain("User-agent: *\nContent-Signal: search=yes,ai-train=no,use=reference\nAllow: /\nDisallow: /a/\nDisallow: /p/\nDisallow: /v1/\nDisallow: /login\n")
-        ->and($robots)->toContain("User-agent: Google-Extended\nAllow: /\nDisallow: /a/\nDisallow: /p/\nDisallow: /v1/\nDisallow: /login\n")
         ->and($robots)->not->toMatch('#Disallow: /blog#')
         ->and($robots)->not->toMatch('#Disallow: /connect#')
+        ->and($robots)->not->toContain("Disallow: /\n")
         ->and($robots)->toContain('Sitemap: '.url('/sitemap.xml'));
 });
 

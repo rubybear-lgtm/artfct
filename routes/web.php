@@ -80,6 +80,8 @@ Route::get('/blog', [BlogController::class, 'index'])->name('blog');
 Route::get('/blog/{retired}', fn () => redirect('/blog', 301))
     ->whereIn('retired', ['ai-presentations', 'developer-tools', 'mermaid-diagrams']);
 
+Route::get('/artfct-pstack', fn () => redirect('/blog/artfct-pstack', 301));
+
 Route::get('/blog/{slug}', [BlogController::class, 'show'])
     ->where('slug', '[a-z0-9-]+')
     ->name('blog.show');

@@ -27,6 +27,7 @@
         "POST api/mcp/connections/heartbeat": "token",
         "POST api/search": "token",
         "POST api/slack/commands": "signed",
+        "GET artfct-pstack": "public",
         "GET authenticate": "guest",
         "POST authkit/dev-login": "guest",
         "GET blog": "public",

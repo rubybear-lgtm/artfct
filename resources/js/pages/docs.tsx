@@ -6,6 +6,7 @@ import { CodeBlock } from '@/components/code-block';
 import { GITHUB, SitePage } from '@/components/site-chrome';
 import { Button } from '@/components/ui/button';
 import { login, privacy, terms } from '@/routes';
+import blogRoutes from '@/routes/blog';
 
 // ── AI tool setup (from App\\Support\\AiToolSetup) ─────────────────────────
 type SetupStep = { text: string; code?: string };
@@ -1022,6 +1023,50 @@ export default function Docs({ contract, setup }: DocsProps) {
                             format, so any compatible tool installs it with its
                             own plugin install.
                         </Prose>
+                        <SubHeading id="skills-pstack">
+                            Verification proof with artfct-pstack
+                        </SubHeading>
+                        <Prose>
+                            If your team uses pstack to verify agent changes,
+                            read how to share decision logs, feature maps and
+                            runtime evidence across agents:
+                        </Prose>
+                        <ul className="flex flex-col gap-2 text-sm">
+                            <li>
+                                <Link
+                                    href={blogRoutes.show('artfct-pstack').url}
+                                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                                >
+                                    artfct-pstack: pstack proof your whole team
+                                    can see
+                                </Link>
+                            </li>
+                            <li>
+                                <Link
+                                    href={
+                                        blogRoutes.show('pstack-without-cursor')
+                                            .url
+                                    }
+                                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                                >
+                                    Using pstack without Cursor: Claude Code and
+                                    ports
+                                </Link>
+                            </li>
+                            <li>
+                                <Link
+                                    href={
+                                        blogRoutes.show(
+                                            'where-pstack-artifacts-live',
+                                        ).url
+                                    }
+                                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                                >
+                                    pstack verification skills: where the proof
+                                    lives
+                                </Link>
+                            </li>
+                        </ul>
                     </Section>
 
                     <Section

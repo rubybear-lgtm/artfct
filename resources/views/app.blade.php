@@ -39,15 +39,60 @@
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:image" content="{{ asset('og-image.png') }}" />
 
-        {{-- canonical --}}
-        <link rel="canonical" href="{{ url()->current() }}" />
-
         @php
+            $canonicalUrl = request()->path() === '/' ? rtrim(url('/'), '/').'/' : url()->current();
+            $homeUrl = rtrim(url('/'), '/').'/';
             $meta = $page['props']['meta'] ?? [];
             $pageTitle = $meta['title'] ?? 'artfct';
             $pageDescription = $meta['description'] ?? 'Artfct indexes the reports, specs, tables and mockups your agents make, so Claude, Cursor, Codex and ChatGPT can search, read and cite each other’s work.';
-            $blogPost = ($page['component'] ?? null) === 'blog-show' ? ($page['props']['post'] ?? null) : null;
+            $component = $page['component'] ?? null;
+            $blogPost = $component === 'blog-show' ? ($page['props']['post'] ?? null) : null;
+            $faqItems = array_values(is_array($page['props']['faqs'] ?? null)
+                ? $page['props']['faqs']
+                : ($component === 'landing' && is_array($page['props']['answers'] ?? null) ? $page['props']['answers'] : []));
+            $connectGuide = $component === 'connect-show' ? ($page['props']['guide'] ?? null) : null;
+
+            $breadcrumbs = match ($component) {
+                'docs' => [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Documentation', 'item' => url('/docs')],
+                ],
+                'connect-index' => [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Connect', 'item' => route('connect.index')],
+                ],
+                'connect-show' => $connectGuide ? [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Connect', 'item' => route('connect.index')],
+                    ['name' => $connectGuide['label'], 'item' => $canonicalUrl],
+                ] : [],
+                'blog' => [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Blog', 'item' => route('blog')],
+                ],
+                'blog-show' => $blogPost ? [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Blog', 'item' => route('blog')],
+                    ['name' => $blogPost['title'], 'item' => $canonicalUrl],
+                ] : [],
+                'legal/terms' => [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Terms', 'item' => route('terms')],
+                ],
+                'legal/privacy' => [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Privacy', 'item' => route('privacy')],
+                ],
+                'legal/support' => [
+                    ['name' => 'Home', 'item' => $homeUrl],
+                    ['name' => 'Support', 'item' => route('support')],
+                ],
+                default => [],
+            };
         @endphp
+
+        {{-- canonical --}}
+        <link rel="canonical" href="{{ $canonicalUrl }}" />
 
         <x-inertia::head>
             <title>{{ $pageTitle }}</title>
@@ -57,11 +102,12 @@
             <meta name="twitter:title" content="{{ $pageTitle }}" />
             <meta name="twitter:description" content="{{ $pageDescription }}" />
         </x-inertia::head>
-        <meta property="og:url" content="{{ url()->current() }}" />
+        <meta property="og:url" content="{{ $canonicalUrl }}" />
         <meta property="og:type" content="{{ $blogPost ? 'article' : 'website' }}" />
 
         {{-- structured data --}}
         @php
+            $jsonFlags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG;
             $siteJson = json_encode([
                 '@context' => 'https://schema.org',
                 '@graph' => [
@@ -85,6 +131,21 @@
                         'operatingSystem' => 'Web',
                     ],
                     [
+                        '@type' => 'SoftwareApplication',
+                        'publisher' => ['@id' => 'https://artfct.dev/#organization'],
+                        'name' => 'Artfct',
+                        'alternateName' => 'Artfct AI artifacts',
+                        'url' => 'https://artfct.dev',
+                        'description' => \App\Support\LandingAnswers::DESCRIPTION,
+                        'applicationCategory' => 'DeveloperApplication',
+                        'operatingSystem' => 'Web',
+                        'offers' => [
+                            '@type' => 'Offer',
+                            'price' => '0',
+                            'priceCurrency' => 'USD',
+                        ],
+                    ],
+                    [
                         '@type' => 'Organization',
                         '@id' => 'https://artfct.dev/#organization',
                         'name' => 'Artfct',
@@ -92,7 +153,7 @@
                         'logo' => asset('apple-touch-icon.png'),
                     ],
                 ],
-            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+            ], $jsonFlags);
         @endphp
         <script type="application/ld+json">{!! $siteJson !!}</script>
 
@@ -106,12 +167,50 @@
                     'datePublished' => $blogPost['date'],
                     'dateModified' => $blogPost['updated'] ?? null,
                     'image' => asset('og-image.png'),
-                    'mainEntityOfPage' => url()->current(),
+                    'mainEntityOfPage' => $canonicalUrl,
                     'author' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
                     'publisher' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
-                ], fn ($value): bool => $value !== null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+                ], fn ($value): bool => $value !== null), $jsonFlags);
             @endphp
             <script type="application/ld+json">{!! $blogPostingJson !!}</script>
+        @endif
+
+        @if ($faqItems !== [])
+            @php
+                $faqPageJson = json_encode([
+                    '@context' => 'https://schema.org',
+                    '@type' => 'FAQPage',
+                    'mainEntity' => array_map(fn (array $item): array => [
+                        '@type' => 'Question',
+                        'name' => $item['question'],
+                        'acceptedAnswer' => [
+                            '@type' => 'Answer',
+                            'text' => $item['answer'],
+                        ],
+                    ], $faqItems),
+                ], $jsonFlags);
+            @endphp
+            <script type="application/ld+json">{!! $faqPageJson !!}</script>
+        @endif
+
+        @if ($breadcrumbs !== [])
+            @php
+                $breadcrumbJson = json_encode([
+                    '@context' => 'https://schema.org',
+                    '@type' => 'BreadcrumbList',
+                    'itemListElement' => array_values(array_map(
+                        fn (array $crumb, int $index): array => [
+                            '@type' => 'ListItem',
+                            'position' => $index + 1,
+                            'name' => $crumb['name'],
+                            'item' => $crumb['item'],
+                        ],
+                        $breadcrumbs,
+                        array_keys($breadcrumbs),
+                    )),
+                ], $jsonFlags);
+            @endphp
+            <script type="application/ld+json">{!! $breadcrumbJson !!}</script>
         @endif
 
         @if (($page['component'] ?? null) === 'landing')

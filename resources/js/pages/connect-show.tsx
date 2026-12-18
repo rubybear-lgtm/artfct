@@ -9,7 +9,29 @@ import { agentName } from '@/components/connect/types';
 import type { AgentCard, AgentKind } from '@/components/connect/types';
 import { SitePage } from '@/components/site-chrome';
 import { cn } from '@/lib/utils';
+import blogRoutes from '@/routes/blog';
 import connectRoutes from '@/routes/connect';
+
+const PSTACK_GUIDES = [
+    {
+        slug: 'artfct-pstack',
+        title: 'artfct-pstack: pstack proof your whole team can see',
+        summary:
+            'Publish pstack decision logs, feature maps and browser proof to your shared Artfct library.',
+    },
+    {
+        slug: 'pstack-without-cursor',
+        title: 'Using pstack without Cursor: Claude Code and ports',
+        summary:
+            'Official Claude Code support, skipped steps outside Cursor, and ports for Codex, OpenCode, Copilot and OMP.',
+    },
+    {
+        slug: 'where-pstack-artifacts-live',
+        title: 'pstack verification skills: where the proof lives',
+        summary:
+            'Where pstack stores decision logs, verification skills and evidence across Cursor and Claude Code.',
+    },
+] as const;
 
 interface GuideStep {
     text: string;
@@ -563,6 +585,35 @@ export default function ConnectShow({
                                     </details>
                                 ))}
                             </div>
+                        </Section>
+
+                        <Section
+                            id="pstack"
+                            title="Verification workflows with pstack"
+                            lede="Running pstack with this agent? Publish decision logs, feature maps and browser evidence to your shared Artfct library."
+                        >
+                            <ul className="grid gap-3">
+                                {PSTACK_GUIDES.map((post) => (
+                                    <li
+                                        key={post.slug}
+                                        className="rounded-xl border border-border bg-paper p-4 transition-colors hover:border-primary/40"
+                                    >
+                                        <Link
+                                            href={
+                                                blogRoutes.show(post.slug).url
+                                            }
+                                            className="group block"
+                                        >
+                                            <span className="font-semibold text-foreground transition-colors group-hover:text-primary">
+                                                {post.title}
+                                            </span>
+                                            <p className="mt-1 text-sm text-muted-foreground">
+                                                {post.summary}
+                                            </p>
+                                        </Link>
+                                    </li>
+                                ))}
+                            </ul>
                         </Section>
 
                         <Section

@@ -72,6 +72,16 @@ dataset('blog articles', [
         'artfct-pstack: pstack proof your whole team can see',
         'Your Agent makes it, Artfct keeps it.',
     ],
+    'pstack-without-cursor' => [
+        'pstack-without-cursor',
+        'Using pstack without Cursor: Claude Code and ports',
+        'officially, in Cursor and in Claude Code',
+    ],
+    'where-pstack-artifacts-live' => [
+        'where-pstack-artifacts-live',
+        'pstack verification skills: where the proof lives',
+        'Run a pstack verification and you end up with three things',
+    ],
 ]);
 
 test('each blog article renders without javascript errors', function (string $slug, string $title, string $body) {
@@ -100,5 +110,36 @@ test('posts whose files carry figures render them cleanly', function () {
 
     visit(route('blog.show', ['slug' => 'what-is-an-ai-artifact']))
         ->assertMissing('figure[aria-labelledby="fig1-cap"]')
+        ->assertNoJavaScriptErrors();
+});
+
+test('pstack internal linking sections render cleanly on blog, connect, and docs pages', function () {
+    visit(route('blog.show', ['slug' => 'artfct-pstack']))
+        ->assertSee('Related reading')
+        ->assertSee('Using pstack without Cursor: Claude Code and ports')
+        ->assertSee('pstack verification skills: where the proof lives')
+        ->assertSee('Connect your AI tools')
+        ->assertSee('Documentation')
+        ->assertNoJavaScriptErrors();
+
+    visit(route('connect.index'))
+        ->assertSee('Verification workflows with pstack')
+        ->assertSee('artfct-pstack: pstack proof your whole team can see')
+        ->assertSee('Using pstack without Cursor: Claude Code and ports')
+        ->assertSee('pstack verification skills: where the proof lives')
+        ->assertNoJavaScriptErrors();
+
+    visit(route('connect.show', ['tool' => 'connect-claude-code']))
+        ->assertSee('Verification workflows with pstack')
+        ->assertSee('artfct-pstack: pstack proof your whole team can see')
+        ->assertSee('Using pstack without Cursor: Claude Code and ports')
+        ->assertSee('pstack verification skills: where the proof lives')
+        ->assertNoJavaScriptErrors();
+
+    visit(route('docs'))
+        ->assertSee('Verification proof with artfct-pstack')
+        ->assertSee('artfct-pstack: pstack proof your whole team can see')
+        ->assertSee('Using pstack without Cursor: Claude Code and ports')
+        ->assertSee('pstack verification skills: where the proof lives')
         ->assertNoJavaScriptErrors();
 });

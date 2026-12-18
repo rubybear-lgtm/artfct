@@ -4,7 +4,7 @@ title: Using pstack without Cursor: Claude Code and ports
 description: Official pstack runs in Cursor and Claude Code. On Codex, OpenCode, Copilot or OMP you need a community port, and Cursor-only steps are skipped.
 date: 2026-11-27
 tag: workflows
-published: false
+published: true
 surface: explainer
 register: artfct-human
 target: pstack without cursor

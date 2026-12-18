@@ -10,7 +10,9 @@ import {
 } from '@/components/launch-figures';
 import { SitePage } from '@/components/site-chrome';
 import { formatCalendarDay } from '@/lib/local-date';
-import { blog } from '@/routes';
+import { blog, docs } from '@/routes';
+import blogRoutes from '@/routes/blog';
+import connectRoutes from '@/routes/connect';
 
 /** The closed set the renderer emits; a name outside it is a server bug. */
 const FIGURES: Record<string, ComponentType> = {
@@ -24,6 +26,14 @@ const FIGURES: Record<string, ComponentType> = {
 
 type Block = { type: 'html'; html: string } | { type: 'figure'; name: string };
 
+interface RelatedPost {
+    slug: string;
+    title: string;
+    description: string;
+    date: string;
+    tag: string;
+}
+
 interface BlogShowProps {
     post: {
         slug: string;
@@ -34,6 +44,7 @@ interface BlogShowProps {
         tag: string;
         blocks: Block[];
     };
+    relatedPosts?: RelatedPost[];
 }
 
 /**
@@ -68,7 +79,7 @@ function ArticleBody({ blocks, slug }: { blocks: Block[]; slug: string }) {
     );
 }
 
-export default function BlogShow({ post }: BlogShowProps) {
+export default function BlogShow({ post, relatedPosts = [] }: BlogShowProps) {
     return (
         <SitePage active="blog">
             <main className="mx-auto max-w-[680px] px-5 py-14">
@@ -126,10 +137,41 @@ export default function BlogShow({ post }: BlogShowProps) {
                     </div>
                 </article>
 
-                <div className="mt-16 border-t border-border pt-8">
+                {relatedPosts.length > 0 && (
+                    <nav
+                        aria-label="Related posts"
+                        className="mt-16 border-t border-border pt-10"
+                    >
+                        <h2 className="font-serif text-2xl font-normal">
+                            Related reading
+                        </h2>
+                        <ul className="mt-5 grid gap-4">
+                            {relatedPosts.map((related) => (
+                                <li
+                                    key={related.slug}
+                                    className="rounded-xl border border-border bg-paper p-4 transition-colors hover:border-primary/40"
+                                >
+                                    <Link
+                                        href={blogRoutes.show(related.slug).url}
+                                        className="group block"
+                                    >
+                                        <span className="font-semibold text-foreground transition-colors group-hover:text-primary">
+                                            {related.title}
+                                        </span>
+                                        <p className="mt-1 text-sm text-muted-foreground">
+                                            {related.description}
+                                        </p>
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                    </nav>
+                )}
+
+                <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-8 text-sm font-semibold">
                     <Link
                         href={blog.url()}
-                        className="group inline-flex gap-2 text-sm font-semibold text-primary"
+                        className="group inline-flex gap-2 text-primary"
                     >
                         <span
                             aria-hidden="true"
@@ -139,6 +181,20 @@ export default function BlogShow({ post }: BlogShowProps) {
                         </span>
                         All posts
                     </Link>
+                    <div className="flex flex-wrap gap-5">
+                        <Link
+                            href={connectRoutes.index().url}
+                            className="text-muted-foreground transition-colors hover:text-primary"
+                        >
+                            Connect your AI tools
+                        </Link>
+                        <Link
+                            href={docs.url()}
+                            className="text-muted-foreground transition-colors hover:text-primary"
+                        >
+                            Documentation
+                        </Link>
+                    </div>
                 </div>
             </main>
         </SitePage>

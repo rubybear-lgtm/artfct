@@ -4,7 +4,7 @@ title: pstack verification skills: where the proof lives
 description: pstack writes decision logs, verification skills and evidence to local paths, mostly outside git. Where each lives, and how a teammate's agent finds it.
 date: 2026-11-27
 tag: workflows
-published: false
+published: true
 surface: explainer
 register: artfct-human
 target: pstack verification skill

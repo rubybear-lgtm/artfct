@@ -26,7 +26,7 @@ break
 
 ## Why Claude and Cursor contradict each other
 
-Every AI tool works from what it can see right now. The active conversation, recently opened files, maybe a local rules file. Cursor cannot query a closed Claude Desktop thread. Claude cannot inspect your IDE state. Close the tab and the decision is gone. Start a new agent run and it starts from zero.
+Every AI tool works from what it can see right now. The active conversation, recently opened files, maybe a local rules file. Cursor cannot query a closed Claude Desktop thread. Claude cannot inspect your IDE state (see [why your AI tools cannot see each other’s work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work)). Close the tab and the decision is gone. Start a new agent run and it starts from zero.
 
 So positioning gets refined at 10am in one tool and shipped at 2pm in another, and the second tool has no idea the first one changed anything.
 
@@ -40,7 +40,7 @@ The standard fix is stuffing guidelines into a rules file. It breaks down quickl
 
 ## How we share context between Claude and Cursor
 
-We connect both tools to the same artfct team library over MCP, the Model Context Protocol, an open standard that lets AI tools reach external data instead of relying only on whatever sits in the prompt. Both tools can search the same library on demand.
+We connect both [Claude](https://artfct.dev/connect/connect-claude) and [Cursor](https://artfct.dev/connect/connect-cursor) to the same artfct team library over MCP, the Model Context Protocol, an open standard that lets AI tools reach external data instead of relying only on whatever sits in the prompt. Both tools can search the same library on demand.
 
 **Publish the decision where it gets made.** When a positioning session wraps up, we tell Claude: share this brief to our artfct library. Title it clearly. Include approved phrases, banned terms, interview quotes. File it in the Messaging collection.
 
@@ -48,7 +48,7 @@ We connect both tools to the same artfct team library over MCP, the Model Contex
 
 > Before writing public copy, UI components, or documentation, search the artfct library for recent guidance in the Messaging collection. Cite the source link.
 
-**Cursor searches before it writes.** When it scaffolds the comparison section, it calls `search_artifacts` for “feature comparison messaging.” It gets back the approved wording, the banned-phrase warning, and a link to the original brief. It uses the approved copy and drops the source link in the file header.
+**Cursor searches before it writes.** When it scaffolds the comparison section, it calls `search_artifacts` for “feature comparison messaging” (here is how [finding what your AI already made](https://artfct.dev/blog/finding-what-your-ai-already-made) works in practice). It gets back the approved wording, the banned-phrase warning, and a link to the original brief. It uses the approved copy and drops the source link in the file header.
 
 The next time someone asked Cursor to draft comparison copy, it pulled the brief, used the approved language, and cited the link. The phrase did not come back.
 
