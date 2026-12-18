@@ -17,7 +17,7 @@ An AI artifact is a finished piece of work an AI tool produced that a person can
 
 The test is whether a colleague can use the work without reading the prompts that created it. A finished report passes because its numbers and conclusions arrive together. A rough brainstorm fails because a reader cannot tell what was decided from what was only explored.
 
-For a live example, open this public [Team digest preview](https://artfct.dev/a/wlaukevcd36wv) dashboard. It passes the test because a reader can filter six weeks of team work, inspect the charts, and read the digest preview directly in a browser without ever seeing the chat that built it.
+For an example, open this public [Team digest preview](https://artfct.dev/a/wlaukevcd36wv), a demo dashboard with sample data. It passes the test because a reader can filter the six weeks of activity, inspect the charts and read the digest preview in a browser without seeing the chat that built it.
 
 | Example | How it passes the standalone test |
 | --- | --- |
@@ -53,7 +53,7 @@ Practical AI artifact management comes down to three habits:
 - **Decide who can see it.** In Artfct, an artifact is visible to the team by default and can be made private or, where the team allows it, public. Permission to view and permission to edit are separate ([who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes)).
 - **Search before starting something new.** Check whether the work already exists, and ask AI tools to check too. In Artfct, people and connected AI tools search the same library, by meaning as well as by exact words.
 
-Artfct is one way to keep finished work from ChatGPT, Claude, Cursor, Codex and other connected tools in one library. Teams that use Cursor and ChatGPT can read [how to share Cursor output with teammates in ChatGPT](https://artfct.dev/blog/share-cursor-output-with-chatgpt-team), and engineering teams can read [how to share Claude Code or Codex output](https://artfct.dev/blog/share-claude-code-codex-output-with-team).
+Artfct is one way to keep finished work from ChatGPT, Claude, Cursor, Codex and other connected tools in one library. Engineering teams can read [how to share Claude Code or Codex output](https://artfct.dev/blog/share-claude-code-codex-output-with-team) or [how to share GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team).
 
 ## How does a team start keeping AI artifacts?
 

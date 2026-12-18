@@ -52,7 +52,7 @@ Later, an engineer in VS Code or Claude Code asks their agent to check the prior
 
 ## What other tool pairings share the same library?
 
-Because Artfct sits outside any single editor or model vendor, every pairing uses the same workspace. See [how to share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team) and [how to share Cursor output with teammates in ChatGPT](https://artfct.dev/blog/share-cursor-output-with-chatgpt-team). For the line between raw transcripts and finished deliverables, read [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact).
+Because Artfct sits outside any single editor or model vendor, every pairing uses the same workspace. See [how to share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team). For the line between raw transcripts and finished deliverables, read [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact).
 
 ## What this does not do
 

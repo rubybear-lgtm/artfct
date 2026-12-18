@@ -65,7 +65,7 @@ Many teams do not stop at terminal agents. Every tool on the [agent setup hub](h
 
 ## Which other cross-tool workflows use the same pattern?
 
-For teams working across other tool pairings, see the dedicated guides for [sharing Cursor output with teammates in ChatGPT](https://artfct.dev/blog/share-cursor-output-with-chatgpt-team) and [sharing GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team).
+For teams working across editor and autonomous coding agents, see [sharing GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team).
 
 ## What this does not do
 

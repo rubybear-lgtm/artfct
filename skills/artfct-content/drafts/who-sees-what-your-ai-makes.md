@@ -16,7 +16,7 @@ Who sees what your AI makes is settled by a default rather than a decision: an a
 
 An artifact arrives with a sharing level already set. Three levels exist, and a publisher can name one or leave the default in place.
 
-Team is the default. Every member of the workspace can open the artifact, and where indexing is enabled, every connected AI tool can find it through search. Private restricts it to the owner and to team administrators. Public means anyone holding the link can open it, with no account required.
+Team is the default. Every member of the workspace can open the artifact, and every connected AI tool can find it through search. Private restricts it to the owner and to team administrators. Public means anyone holding the link can open it, with no account required.
 
 A team can also turn public links off entirely. An organization with a standing rule against open links sets that once, and a publish that asks for public is refused rather than quietly downgraded to something else. The [documentation](https://artfct.dev/docs) lists what a publish can ask for.
 

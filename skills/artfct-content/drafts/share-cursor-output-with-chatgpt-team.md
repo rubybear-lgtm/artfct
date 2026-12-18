@@ -4,7 +4,7 @@ title: Share Cursor output with teammates in ChatGPT
 description: Engineers build specs, tables, and mockups in Cursor while teammates work in ChatGPT. Share finished output across both tools on one versioned link.
 date: 2026-12-17
 tag: workflows
-published: true
+published: false
 surface: feature-showcase
 register: glean-formal
 target: share cursor output with chatgpt
@@ -47,7 +47,7 @@ Both tools connect to the same Artfct workspace with a normal browser sign-in an
 
 Work changes after the first review. When an engineer revises a dashboard or spec in Cursor, they can publish the update to the same link, and earlier versions stay in the history ([one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
 
-Anyone opening the link in Slack, a ticket or a meeting agenda sees the updated page. The next time someone asks ChatGPT to search the library, it reads the updated text once the new version has been indexed.
+Anyone opening the link in Slack, a ticket or a meeting agenda sees the updated page. ChatGPT reads the current version too, although search results can take a short while to reflect a change.
 
 ## What other tool combinations work on the same workspace?
 

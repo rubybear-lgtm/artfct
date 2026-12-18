@@ -57,11 +57,6 @@ dataset('blog articles', [
         'Share Claude Code or Codex output with your team',
         'match the method to the output',
     ],
-    'share-cursor-output-with-chatgpt-team' => [
-        'share-cursor-output-with-chatgpt-team',
-        'Share Cursor output with teammates in ChatGPT',
-        'publish the finished spec, table or mockup',
-    ],
     'share-github-copilot-output-with-team' => [
         'share-github-copilot-output-with-team',
         'Share GitHub Copilot output with your team',

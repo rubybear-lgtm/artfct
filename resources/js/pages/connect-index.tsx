@@ -197,18 +197,6 @@ export default function ConnectIndex({
                             <Link
                                 href={
                                     blogRoutes.show(
-                                        'share-cursor-output-with-chatgpt-team',
-                                    ).url
-                                }
-                                className="font-semibold text-primary underline-offset-4 hover:underline"
-                            >
-                                Share Cursor output with teammates in ChatGPT
-                            </Link>
-                        </li>
-                        <li>
-                            <Link
-                                href={
-                                    blogRoutes.show(
                                         'share-github-copilot-output-with-team',
                                     ).url
                                 }
