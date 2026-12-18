@@ -27,6 +27,7 @@ final readonly class BlogPost
         public string $lead,
         public array $sections,
         public string $path,
+        public ?string $updated = null,
     ) {}
 
     /**
@@ -44,15 +45,16 @@ final readonly class BlogPost
     }
 
     /**
-     * The index, the sitemap and the structured data all read these five fields.
+     * The index, the sitemap and the structured data all read these fields.
      *
-     * @return array{slug: string, date: string, title: string, tag: string, description: string}
+     * @return array{slug: string, date: string, updated: ?string, title: string, tag: string, description: string}
      */
     public function toIndexArray(): array
     {
         return [
             'slug' => $this->slug,
             'date' => $this->date,
+            'updated' => $this->updated,
             'title' => $this->title,
             'tag' => $this->tag,
             'description' => $this->description,

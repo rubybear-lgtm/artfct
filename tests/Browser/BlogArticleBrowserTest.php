@@ -49,8 +49,18 @@ dataset('blog articles', [
     ],
     'what-is-an-ai-artifact' => [
         'what-is-an-ai-artifact',
-        'What is an AI artifact, and what is not?',
-        'It is the output, not the conversation that produced it',
+        'What is an AI artifact? Meaning and examples',
+        'The British spelling is "AI artefact", with the same meaning.',
+    ],
+    'share-claude-code-codex-output-with-team' => [
+        'share-claude-code-codex-output-with-team',
+        'Share Claude Code or Codex output with your team',
+        'match the method to the output',
+    ],
+    'share-github-copilot-output-with-team' => [
+        'share-github-copilot-output-with-team',
+        'Share GitHub Copilot output with your team',
+        'keep code in pull requests and publish everything else',
     ],
     'artfct-plugin-v1-5' => [
         'artfct-plugin-v1-5',

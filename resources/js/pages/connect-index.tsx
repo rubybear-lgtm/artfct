@@ -6,6 +6,7 @@ import { CopyPrompt } from '@/components/connect/copy-prompt';
 import { AGENT_GROUPS, agentName } from '@/components/connect/types';
 import type { AgentCard } from '@/components/connect/types';
 import { SitePage } from '@/components/site-chrome';
+import blogRoutes from '@/routes/blog';
 import connectRoutes from '@/routes/connect';
 
 interface ConnectIndexProps {
@@ -156,6 +157,55 @@ export default function ConnectIndex({
                         </p>
                     </div>
                     <CodeBlock code={pluginRepoUrl} />
+                </section>
+
+                <section
+                    aria-labelledby="connect-guides-title"
+                    className="mt-12 border-t border-border pt-8"
+                >
+                    <h2
+                        id="connect-guides-title"
+                        className="font-serif text-[22px] leading-tight font-normal"
+                    >
+                        Further reading
+                    </h2>
+                    <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
+                        <li>
+                            <Link
+                                href={
+                                    blogRoutes.show('what-is-an-ai-artifact')
+                                        .url
+                                }
+                                className="font-semibold text-primary underline-offset-4 hover:underline"
+                            >
+                                What is an AI artifact?
+                            </Link>
+                        </li>
+                        <li>
+                            <Link
+                                href={
+                                    blogRoutes.show(
+                                        'share-claude-code-codex-output-with-team',
+                                    ).url
+                                }
+                                className="font-semibold text-primary underline-offset-4 hover:underline"
+                            >
+                                Share Claude Code or Codex output with your team
+                            </Link>
+                        </li>
+                        <li>
+                            <Link
+                                href={
+                                    blogRoutes.show(
+                                        'share-github-copilot-output-with-team',
+                                    ).url
+                                }
+                                className="font-semibold text-primary underline-offset-4 hover:underline"
+                            >
+                                Share GitHub Copilot output with your team
+                            </Link>
+                        </li>
+                    </ul>
                 </section>
             </main>
         </SitePage>

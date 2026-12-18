@@ -20,8 +20,8 @@ class ConnectController extends Controller
 
         return Inertia::render('connect-index', [
             'meta' => [
-                'title' => 'Agent setup: connect Claude, Cursor, Codex and ChatGPT to Artfct',
-                'description' => 'Install the Artfct plugin in every AI agent your team uses, on one workspace, so what one agent publishes the others can search, read and cite. One prompt, or step-by-step guides.',
+                'title' => 'Agent setup: connect Claude, ChatGPT, Codex and Cursor to Artfct',
+                'description' => 'Install the Artfct plugin or hosted MCP server in Claude Code, ChatGPT, Codex, Cursor, and Antigravity. One browser sign-in, no API keys.',
             ],
             'guides' => array_map($this->card(...), $setup->guides()),
             'prompt' => $setup->agentSetupPrompt(),
@@ -37,10 +37,16 @@ class ConnectController extends Controller
 
         abort_if($guide === null, 404);
 
+        $description = match (true) {
+            $guide['id'] === 'connect-other' => "Install the Artfct plugin from {$setup->pluginRepo()} or connect any remote MCP client with browser OAuth to share and search your team's workspace.",
+            str_starts_with($guide['method'], 'Plugin') => "Install the Artfct plugin in {$guide['label']} from {$setup->pluginRepo()} with one browser sign-in so it can publish to and search your team's workspace.",
+            default => "Step-by-step guide to connect {$guide['label']} to Artfct ({$guide['method']}) with browser OAuth so it can search and publish to your team's workspace.",
+        };
+
         return Inertia::render('connect-show', [
             'meta' => [
                 'title' => "Connect {$guide['label']} to Artfct",
-                'description' => "Add Artfct to {$guide['label']} so it can publish to your team's workspace and search what your other AI tools made.",
+                'description' => $description,
             ],
             'guide' => $guide,
             'mcpUrl' => $setup->mcpUrl(),
