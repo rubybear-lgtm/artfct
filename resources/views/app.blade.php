@@ -98,17 +98,18 @@
 
         @if ($blogPost)
             @php
-                $blogPostingJson = json_encode([
+                $blogPostingJson = json_encode(array_filter([
                     '@context' => 'https://schema.org',
                     '@type' => 'BlogPosting',
                     'headline' => $blogPost['title'],
                     'description' => $blogPost['description'],
                     'datePublished' => $blogPost['date'],
+                    'dateModified' => $blogPost['updated'] ?? null,
                     'image' => asset('og-image.png'),
                     'mainEntityOfPage' => url()->current(),
                     'author' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
                     'publisher' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
-                ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+                ], fn ($value): bool => $value !== null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
             @endphp
             <script type="application/ld+json">{!! $blogPostingJson !!}</script>
         @endif

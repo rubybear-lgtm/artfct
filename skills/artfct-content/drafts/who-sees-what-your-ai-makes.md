@@ -10,7 +10,7 @@ register: glean-formal
 target: who sees what your AI makes
 ---
 
-Who sees what your AI makes is settled by a default rather than a decision: an artifact arrives visible to the whole team unless someone says otherwise, and the level can be changed at any time afterwards. Artfct records the choice, records who changed it, and serves each permanent artifact from its own origin so one page cannot read another.
+Who sees what your AI makes is settled by a default rather than a decision: an artifact arrives visible to the whole team unless someone says otherwise, and the level can be changed at any time afterwards. Artfct records the choice, records who changed it, and serves each artifact from its own origin so one page cannot read another.
 
 ## What happens when an artifact is published?
 
@@ -46,26 +46,19 @@ An administrator can also take the whole record out of the product. Exporting a 
 
 ## What stops one artifact from reading another?
 
-An artifact may contain JavaScript, and a page an agent produced is not something a team should have to take on trust. Artfct serves each permanent artifact from its own hostname rather than a shared one, and requests to that hostname carry no session cookie at all.
+An artifact may contain JavaScript, and a page an agent produced is not something a team should have to take on trust. Artfct serves each artifact from its own hostname rather than a shared one, and requests to that hostname carry no session cookie at all.
 
 For a team or private artifact, access instead requires a short-lived signed token scoped to that one artifact. A token minted for one artifact does not verify for another, and an expired token is refused. The content security policy served alongside an artifact is derived from what that artifact declared, so a page naming no external origin is served with a policy that permits none. The [Content Security Policy](https://www.w3.org/TR/CSP3/) specification defines how a document declares those origins.
 
 The practical effect is that one artifact cannot read another, even when both belong to the same team.
 
-## How does a free link differ from a permanent one?
-
-A page shared as a free link is encrypted, protected by a passcode, and expires after five days of inactivity. It needs no account to open, which makes it useful for sending a single page to someone outside the team.
-
-Permanent artifacts work differently. They are held under the organization's keys, they do not expire, and they carry a record of how the artifact was published: the model when the caller supplied one, the tool that published it, and the session it came from.
-
-Permanent artifacts are what a team keeps—see [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact) for what belongs in that library. Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
+For what belongs in a team library versus chat scrollback, see [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact). Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
 
 ## What this does not do
 
 - Sharing is one of three levels. It is not a per-person permission list on a single artifact: a private artifact is visible to its owner and to team administrators, and to nobody else.
 - Public links can be turned off for an entire team. Where that setting is on, no artifact in the workspace can be published publicly.
 - Deletion is permanent. A legal hold prevents an artifact from being deleted rather than delaying the deletion, and it is an Enterprise-tier setting.
-- The free tier expires after five days of inactivity and holds one file of up to one megabyte.
 
 ## Questions
 
@@ -75,7 +68,7 @@ Yes, unless the publisher names another level. Team is the default; private and 
 
 ### Can someone outside the team open an artifact?
 
-Only if it has been published as public, or sent as a free link. Neither requires an account to open, and both can be withdrawn.
+Only if it has been published as public. A public link needs no account to open and can be withdrawn at any time.
 
 ### What happens to a shared link when an artifact is made private?
 

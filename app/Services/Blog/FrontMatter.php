@@ -29,7 +29,7 @@ final class FrontMatter
     ];
 
     /** @var list<string> */
-    public const array OPTIONAL = ['lint'];
+    public const array OPTIONAL = ['lint', 'updated'];
 
     /** @var list<string> */
     public const array SURFACES = ['feature-showcase', 'comparison', 'explainer', 'programmatic'];
@@ -143,6 +143,10 @@ final class FrontMatter
                 self::name($path).' has an unknown register `'.$meta['register'].'`; expected one of '
                 .implode(', ', self::REGISTERS).'.'
             );
+        }
+
+        if (isset($meta['updated']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $meta['updated']) !== 1) {
+            throw new RuntimeException(self::name($path).' has an updated date that is not `YYYY-MM-DD`: '.$meta['updated']);
         }
 
         if (isset($meta['lint']) && ! in_array($meta['lint'], ['run', 'skip'], true)) {

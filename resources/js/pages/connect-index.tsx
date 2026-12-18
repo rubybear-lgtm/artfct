@@ -209,24 +209,12 @@ export default function ConnectIndex({
                             <Link
                                 href={
                                     blogRoutes.show(
-                                        'share-work-between-chatgpt-and-claude',
+                                        'share-github-copilot-output-with-team',
                                     ).url
                                 }
                                 className="font-semibold text-primary underline-offset-4 hover:underline"
                             >
-                                Share work between ChatGPT and Claude
-                            </Link>
-                        </li>
-                        <li>
-                            <Link
-                                href={
-                                    blogRoutes.show(
-                                        'share-copilot-antigravity-agent-output',
-                                    ).url
-                                }
-                                className="font-semibold text-primary underline-offset-4 hover:underline"
-                            >
-                                Share VS Code Copilot and Antigravity output
+                                Share GitHub Copilot output with your team
                             </Link>
                         </li>
                     </ul>

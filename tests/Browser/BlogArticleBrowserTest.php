@@ -50,27 +50,22 @@ dataset('blog articles', [
     'what-is-an-ai-artifact' => [
         'what-is-an-ai-artifact',
         'What is an AI artifact? Meaning and examples',
-        'it is the finished deliverable, not the conversation that produced it',
+        'The British spelling is "AI artefact", with the same meaning.',
     ],
     'share-claude-code-codex-output-with-team' => [
         'share-claude-code-codex-output-with-team',
         'Share Claude Code or Codex output with your team',
-        'It depends on what the output is.',
+        'match the method to the output',
     ],
     'share-cursor-output-with-chatgpt-team' => [
         'share-cursor-output-with-chatgpt-team',
         'Share Cursor output with teammates in ChatGPT',
-        'When engineers work in Cursor and product managers',
+        'publish the finished spec, table or mockup',
     ],
-    'share-work-between-chatgpt-and-claude' => [
-        'share-work-between-chatgpt-and-claude',
-        'How to share work between ChatGPT and Claude',
-        'When part of a team works in ChatGPT and the rest works in Claude',
-    ],
-    'share-copilot-antigravity-agent-output' => [
-        'share-copilot-antigravity-agent-output',
-        'Share VS Code Copilot and Antigravity output',
-        'Engineering teams increasingly mix editor agents',
+    'share-github-copilot-output-with-team' => [
+        'share-github-copilot-output-with-team',
+        'Share GitHub Copilot output with your team',
+        'keep code in pull requests and publish everything else',
     ],
     'artfct-plugin-v1-5' => [
         'artfct-plugin-v1-5',
