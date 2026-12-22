@@ -1,0 +1,223 @@
+/**
+ * Decides what the index watcher does with each page. Pure: no network, no clock.
+ */
+
+/** Days a changed page gets to be recrawled on its own before it is queued. */
+export const GRACE_DAYS = 7;
+
+export const OWNER = 'index-watch';
+
+const DAY_MS = 86_400_000;
+
+const FETCHABLE = new Set(['SUCCESSFUL', 'PAGE_FETCH_STATE_UNSPECIFIED']);
+
+const ENTITIES = {
+    '&amp;': '&',
+    '&lt;': '<',
+    '&gt;': '>',
+    '&quot;': '"',
+    '&apos;': "'",
+};
+
+/**
+ * @typedef {{ loc: string, lastmod: string | null }} SitemapEntry
+ * @typedef {{
+ *   verdict?: string,
+ *   coverageState?: string,
+ *   lastCrawlTime?: string,
+ *   googleCanonical?: string,
+ *   indexingState?: string,
+ *   robotsTxtState?: string,
+ *   pageFetchState?: string,
+ * }} IndexStatus
+ * @typedef {{ state: 'healthy' | 'waiting' | 'request' | 'problem', reason: string }} Finding
+ * @typedef {{ id: string, version: number, data: Record<string, unknown> }} Row
+ */
+
+/**
+ * @param {string} xml
+ * @returns {SitemapEntry[]}
+ */
+export function parseSitemap(xml) {
+    const read = (block, tag) =>
+        block
+            .match(new RegExp(`<${tag}>\\s*([^<]+?)\\s*</${tag}>`))?.[1]
+            .replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => ENTITIES[entity]) ??
+        null;
+
+    const entries = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)]
+        .map(([, block]) => ({
+            loc: read(block, 'loc'),
+            lastmod: read(block, 'lastmod'),
+        }))
+        .filter((entry) => entry.loc !== null);
+
+    if (entries.length === 0) {
+        throw new Error('The sitemap lists no URLs.');
+    }
+
+    return entries;
+}
+
+/**
+ * Submit when Google has never seen this sitemap, holds a different number of
+ * URLs, or a page changed on or after the day it was last submitted.
+ *
+ * @param {SitemapEntry[]} entries
+ * @param {{ lastSubmitted?: string, contents?: Array<{ submitted?: string | number }> } | null} known
+ */
+export function shouldSubmitSitemap(entries, known) {
+    if (!known?.lastSubmitted) {
+        return true;
+    }
+
+    const submitted = (known.contents ?? []).reduce(
+        (total, content) => total + Number(content.submitted ?? 0),
+        0,
+    );
+    const submittedOn = known.lastSubmitted.slice(0, 10);
+
+    return (
+        submitted !== entries.length ||
+        entries.some(({ lastmod }) => lastmod !== null && lastmod.slice(0, 10) >= submittedOn)
+    );
+}
+
+/**
+ * @param {SitemapEntry} entry
+ * @param {IndexStatus} status
+ * @param {Date} now
+ * @returns {Finding}
+ */
+export function classify(entry, status, now) {
+    // None of these is fixed by asking Google to crawl again.
+    if (status.robotsTxtState === 'DISALLOWED') {
+        return { state: 'problem', reason: 'robots.txt blocks this page.' };
+    }
+
+    if (status.indexingState?.startsWith('BLOCKED')) {
+        return { state: 'problem', reason: `Google sees a noindex rule (${status.indexingState}).` };
+    }
+
+    if (status.pageFetchState && !FETCHABLE.has(status.pageFetchState)) {
+        return { state: 'problem', reason: `Google could not fetch the page (${status.pageFetchState}).` };
+    }
+
+    if (status.googleCanonical && status.googleCanonical !== entry.loc) {
+        return { state: 'problem', reason: `Google chose another canonical: ${status.googleCanonical}` };
+    }
+
+    const crawledOn = status.lastCrawlTime?.slice(0, 10) ?? null;
+    const changedOn = entry.lastmod?.slice(0, 10) ?? null;
+    const isIndexed = status.verdict === 'PASS';
+    const isStale = changedOn !== null && (crawledOn === null || crawledOn < changedOn);
+
+    if (isIndexed && !isStale) {
+        return { state: 'healthy', reason: 'Indexed, and crawled since it last changed.' };
+    }
+
+    if (changedOn !== null && now.getTime() - Date.parse(changedOn) < GRACE_DAYS * DAY_MS) {
+        return { state: 'waiting', reason: `Changed ${changedOn}; still inside the ${GRACE_DAYS}-day wait.` };
+    }
+
+    return {
+        state: 'request',
+        reason: isIndexed
+            ? `Indexed, but last crawled ${crawledOn ?? 'never'} and changed ${changedOn}.`
+            : `Not indexed (${status.coverageState ?? 'unknown'}); last crawled ${crawledOn ?? 'never'}.`,
+    };
+}
+
+/** @param {string} loc */
+export function rowId(loc) {
+    const path = new URL(loc).pathname
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+
+    return `idx-${path || 'home'}`.slice(0, 128);
+}
+
+/**
+ * The write a page needs, or null when its row is already right.
+ *
+ * `in_progress` means someone clicked Request indexing. Asking again does not
+ * make Google faster, so that row stays put until the page recovers or changes
+ * again. A row a person closed by hand stays closed for the same change.
+ *
+ * @param {SitemapEntry} entry
+ * @param {Finding} finding
+ * @param {Row | undefined} row
+ * @param {Date} now
+ * @returns {{ type: 'create' | 'update', id: string, version: number, data: Record<string, unknown> } | null}
+ */
+export function planWrite(entry, finding, row, now) {
+    const id = rowId(entry.loc);
+    const today = now.toISOString().slice(0, 10);
+
+    if (finding.state === 'waiting') {
+        return null;
+    }
+
+    if (finding.state === 'healthy') {
+        return row && row.data.status !== 'done' ? close(row, finding.reason, today) : null;
+    }
+
+    const isRequest = finding.state === 'request';
+    const category = isRequest ? 'Indexing queue' : 'Indexing problem';
+    const data = {
+        added_by: OWNER,
+        kind: 'action',
+        category,
+        priority: 'Medium',
+        status: 'open',
+        title: `${isRequest ? 'Request indexing' : 'Fix indexing'}: ${new URL(entry.loc).pathname}`,
+        target_urls: entry.loc,
+        page_lastmod: entry.lastmod,
+        evidence: `${finding.reason} Checked ${today}.`,
+        rationale: isRequest
+            ? 'In Search Console, inspect this URL and click Request indexing once. Then set status to in_progress with the date. Do not repeat it: repeat requests do not speed Google up.'
+            : 'A recrawl request will not fix this. The page or its settings need a change.',
+        closed_by: null,
+    };
+
+    if (!row) {
+        return { type: 'create', id, version: 0, data };
+    }
+
+    const hasChanged =
+        (row.data.page_lastmod ?? null) !== entry.lastmod || row.data.category !== category;
+    const hasRelapsed = row.data.status === 'done' && row.data.closed_by === OWNER;
+
+    return hasChanged || hasRelapsed ? { type: 'update', id, version: row.version, data } : null;
+}
+
+/**
+ * Close rows for pages that left the sitemap.
+ *
+ * @param {Row[]} rows
+ * @param {SitemapEntry[]} entries
+ * @param {Date} now
+ */
+export function planRetired(rows, entries, now) {
+    const live = new Set(entries.map((entry) => rowId(entry.loc)));
+    const today = now.toISOString().slice(0, 10);
+
+    return rows
+        .filter((row) => row.data.added_by === OWNER && row.data.status !== 'done' && !live.has(row.id))
+        .map((row) => close(row, 'The page is no longer in the sitemap.', today));
+}
+
+/**
+ * @param {Row} row
+ * @param {string} reason
+ * @param {string} today
+ */
+function close(row, reason, today) {
+    return {
+        type: /** @type {const} */ ('update'),
+        id: row.id,
+        version: row.version,
+        data: { status: 'done', closed_by: OWNER, evidence: `${reason} Checked ${today}.` },
+    };
+}
