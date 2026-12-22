@@ -163,6 +163,7 @@ reach for it deliberately, not to silence a rule you disagree with.
 | `scripts/lint-content.py` | The linter the gate calls, on the rendered document. `lint-content.py RENDERED [--surface S] [--register R] [--json]`, exit 1 on any error. |
 | `scripts/seo-audit.py` | Scores the rendered documents for on-page search. It reads HTML too, so render a directory first — `php artisan blog:render --all --out=/tmp/blog-rendered` — and pass that directory. |
 | `scripts/test_lint.py` | Tests the linter's rules, one case per rule. `python3 scripts/test_lint.py`. |
+| `scripts/check-changed-drafts.py` | Renders and lints every draft a change touches. CI runs it on each pull request, so a draft written outside the gated extensions is still held to the rules. `--base REF` picks the comparison. |
 | `scripts/test-gate.mjs` | Tests the publish gate end to end, including that it fails closed. `node scripts/test-gate.mjs`. |
 
 The corpus text is third-party marketing copy and is deliberately kept outside this
