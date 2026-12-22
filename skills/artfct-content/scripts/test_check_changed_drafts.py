@@ -49,6 +49,11 @@ class ChangedDraftsTest(unittest.TestCase):
             [f"{gate.DRAFTS}/added.md", f"{gate.DRAFTS}/edited.md"],
         )
 
+    def test_a_draft_git_does_not_track_yet_is_checked(self):
+        (self.drafts / "new.md").write_text("new")
+
+        self.assertEqual(gate.changed_drafts("HEAD", self.repo), [f"{gate.DRAFTS}/new.md"])
+
     def test_a_change_without_drafts_checks_nothing(self):
         (self.repo / "README.md").write_text("not a draft")
         self.commit()

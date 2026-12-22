@@ -28,17 +28,22 @@ DRAFTS = "skills/artfct-content/drafts"
 
 
 def changed_drafts(base: str, repo: Path = REPO) -> list[str]:
-    """Drafts added, modified or renamed since base. Deletions have nothing to lint."""
-    result = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=d", "-z", base, "--", f"{DRAFTS}/*.md"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise SystemExit(f"cannot diff against {base}: {result.stderr.strip()}")
+    """Drafts added, modified or renamed since base, committed or not. Deletions have nothing to lint."""
+    names: set[str] = set()
+    # `git diff` leaves out files git does not track yet, such as a post just written.
+    for command in (
+        ["git", "diff", "--name-only", "--diff-filter=d", "-z", base],
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+    ):
+        result = subprocess.run(
+            [*command, "--", f"{DRAFTS}/*.md"], cwd=repo, capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            raise SystemExit(f"cannot diff against {base}: {result.stderr.strip()}")
 
-    return [name for name in result.stdout.split("\0") if name]
+        names.update(name for name in result.stdout.split("\0") if name)
+
+    return sorted(names)
 
 
 def is_skipped(document: str) -> bool:
