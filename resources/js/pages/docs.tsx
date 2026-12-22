@@ -5,8 +5,12 @@ import type { KeyboardEvent } from 'react';
 import { CodeBlock } from '@/components/code-block';
 import { GITHUB, SitePage } from '@/components/site-chrome';
 import { Button } from '@/components/ui/button';
-import { login, privacy, terms } from '@/routes';
+import { login, privacy, support, terms } from '@/routes';
 import blogRoutes from '@/routes/blog';
+import connectRoutes from '@/routes/connect';
+
+const EDITORIAL_LINK =
+    'font-semibold text-primary underline-offset-4 hover:underline';
 
 // ── AI tool setup (from App\\Support\\AiToolSetup) ─────────────────────────
 type SetupStep = { text: string; code?: string };
@@ -628,6 +632,18 @@ function GuideSteps({ guide }: { guide: ConnectionGuide }) {
                     <SetupPathSteps path={guide.fallback} label={guide.label} />
                 </>
             )}
+            {guide.id !== 'connect-agent-token' && (
+                <Prose>
+                    Prefer a dedicated page? Open the standalone{' '}
+                    <Link
+                        href={connectRoutes.show(guide.id).url}
+                        className={EDITORIAL_LINK}
+                    >
+                        {guide.label} setup guide
+                    </Link>
+                    .
+                </Prose>
+            )}
             <Prose>
                 If these steps do not match what you see, or the tool does not
                 connect,{' '}
@@ -744,6 +760,10 @@ export default function Docs({ contract, setup }: DocsProps) {
             title: 'Get started',
             items: [
                 { id: 'mcp', label: 'Connect your AI tool' },
+                {
+                    id: 'install-artfct-plugin',
+                    label: 'Install the Artfct plugin',
+                },
                 { id: 'connect-check', label: 'Check that it works' },
                 {
                     id: 'connect-agent-token',
@@ -834,6 +854,98 @@ export default function Docs({ contract, setup }: DocsProps) {
                             browser. It takes about a minute.
                         </Prose>
 
+                        <SubHeading id="install-artfct-plugin">
+                            Install the Artfct plugin across Agent Plugins
+                            clients
+                        </SubHeading>
+                        <Prose>
+                            Tools that install Agent Plugins — including{' '}
+                            <Link
+                                href={
+                                    connectRoutes.show('connect-claude-code')
+                                        .url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                Claude Code
+                            </Link>
+                            ,{' '}
+                            <Link
+                                href={connectRoutes.show('connect-codex').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                Codex
+                            </Link>
+                            ,{' '}
+                            <Link
+                                href={connectRoutes.show('connect-cursor').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                Cursor
+                            </Link>
+                            ,{' '}
+                            <Link
+                                href={connectRoutes.show('connect-vscode').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                VS Code
+                            </Link>
+                            ,{' '}
+                            <Link
+                                href={connectRoutes.show('connect-copilot').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                GitHub Copilot
+                            </Link>
+                            , and{' '}
+                            <Link
+                                href={
+                                    connectRoutes.show('connect-antigravity')
+                                        .url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                Antigravity
+                            </Link>{' '}
+                            — add the Artfct skills and hosted connection in one
+                            install. Read the plugin walkthrough in{' '}
+                            <Link
+                                href={blogRoutes.show('artfct-plugin-v1-5').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                The Artfct plugin: when your AI tools share work
+                            </Link>
+                            , or browse{' '}
+                            <Link
+                                href={connectRoutes.index().url}
+                                className={EDITORIAL_LINK}
+                            >
+                                all agent setup guides
+                            </Link>{' '}
+                            (including{' '}
+                            <Link
+                                href={connectRoutes.show('connect-claude').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                Claude app
+                            </Link>
+                            ,{' '}
+                            <Link
+                                href={connectRoutes.show('connect-chatgpt').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                ChatGPT
+                            </Link>
+                            , and{' '}
+                            <Link
+                                href={connectRoutes.show('connect-other').url}
+                                className={EDITORIAL_LINK}
+                            >
+                                any other agent
+                            </Link>
+                            ).
+                        </Prose>
+
                         <SubHeading>1. Copy your Artfct address</SubHeading>
                         <CodeBlock code={setup.mcpUrl} />
                         <Prose>
@@ -860,6 +972,31 @@ export default function Docs({ contract, setup }: DocsProps) {
                             search Artfct for something your team already
                             shared.
                         </Prose>
+                        <Prose>
+                            For team sharing workflows after setup, read{' '}
+                            <Link
+                                href={
+                                    blogRoutes.show(
+                                        'share-claude-code-codex-output-with-team',
+                                    ).url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                Share Claude Code or Codex output with your team
+                            </Link>{' '}
+                            and{' '}
+                            <Link
+                                href={
+                                    blogRoutes.show(
+                                        'share-github-copilot-output-with-team',
+                                    ).url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                Share GitHub Copilot output with your team
+                            </Link>
+                            .
+                        </Prose>
 
                         <SubHeading id="connect-agent-token">
                             {setup.agentTokenSetup.title}
@@ -883,7 +1020,29 @@ export default function Docs({ contract, setup }: DocsProps) {
                         <Prose>
                             Once connected, your AI tool can use these actions.
                             You do not call them yourself: ask in your own words
-                            and the tool picks the right one.
+                            and the tool picks the right one. New to artifacts?
+                            Read{' '}
+                            <Link
+                                href={
+                                    blogRoutes.show('what-is-an-ai-artifact')
+                                        .url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                What is an AI artifact?
+                            </Link>{' '}
+                            or compare cross-tool publishing in{' '}
+                            <Link
+                                href={
+                                    blogRoutes.show(
+                                        'artfct-vs-your-ai-tools-own-sharing',
+                                    ).url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                Artfct vs your AI tool’s own sharing
+                            </Link>
+                            .
                         </Prose>
                         <FieldTable
                             headings={['Action', 'Needs', 'What it does']}
@@ -956,6 +1115,18 @@ export default function Docs({ contract, setup }: DocsProps) {
                             <Code>claude mcp remove artfct</Code> or{' '}
                             <Code>codex mcp remove artfct</Code>. The
                             command-line app has been retired.
+                        </Prose>
+                        <Prose>
+                            Still stuck on a setup step or sign-in issue? Visit
+                            the{' '}
+                            <Link
+                                href={support.url()}
+                                className={EDITORIAL_LINK}
+                            >
+                                Artfct support page
+                            </Link>{' '}
+                            with the AI tool you are connecting and the error
+                            you see.
                         </Prose>
                     </Section>
 

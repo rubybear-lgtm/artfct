@@ -22,14 +22,19 @@ test('every connectable tool renders its own page', function () {
     foreach ($guides as $guide) {
         $response = $this->get(route('connect.show', ['tool' => $guide['id']]));
 
+        $expectedTitle = $guide['id'] === 'connect-other'
+            ? 'Connect any other agent to Artfct'
+            : "Connect {$guide['label']} to Artfct";
+
         $response->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
             ->component('connect-show')
             ->where('guide.id', $guide['id'])
             ->where('guide.label', $guide['label'])
-            ->where('meta.title', "Connect {$guide['label']} to Artfct")
+            ->where('meta.title', $expectedTitle)
             ->has('guide.steps')
             ->has('mcpUrl')
+            ->has('reading')
             ->has('related')
             ->has('troubleshooting'));
     }

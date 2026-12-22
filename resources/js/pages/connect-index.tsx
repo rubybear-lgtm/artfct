@@ -229,6 +229,14 @@ export default function ConnectIndex({
                     <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[15px]">
                         <li>
                             <Link
+                                href={blogRoutes.show('artfct-plugin-v1-5').url}
+                                className="font-semibold text-primary underline-offset-4 hover:underline"
+                            >
+                                The Artfct plugin: when your AI tools share work
+                            </Link>
+                        </li>
+                        <li>
+                            <Link
                                 href={
                                     blogRoutes.show('what-is-an-ai-artifact')
                                         .url
