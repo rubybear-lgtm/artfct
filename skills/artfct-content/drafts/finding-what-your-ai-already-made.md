@@ -34,7 +34,7 @@ A connected tool reaches the store through [one tool call](https://modelcontextp
 
 This is the mechanism the rest of the product rests on. An agent that searches first has the option of not rebuilding a report that already exists, rather than producing a second, slightly different version of a number the team had settled. Whether a team's tools take that option is the design's intent rather than a promise this page can make.
 
-Teams commonly put that expectation in the project instructions an AI tool reads at the start of a session. A single line — search the store before starting research, and name what was used — is enough to make the behavior consistent across tools.
+Teams commonly put that expectation in the project instructions an AI tool reads at the start of a session. A single line — search the store before starting research, and name what was used — is enough to make the behavior consistent across tools. How a shared library keeps one tool from reversing decisions already settled in another is covered in [stopping Claude and Cursor contradicting each other](https://artfct.dev/blog/stop-ai-tools-contradicting-each-other).
 
 ## How is one result ranked above another?
 

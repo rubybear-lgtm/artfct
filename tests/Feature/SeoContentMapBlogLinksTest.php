@@ -23,6 +23,7 @@ function seoContentMapBlogLinks(): array
         'ml-10' => ['finding-what-your-ai-already-made', 'artfct-vs-your-ai-tools-own-sharing'],
         'ml-12' => ['finding-what-your-ai-already-made', 'why-your-ai-tools-cannot-see-each-others-work'],
         'ml-16' => ['finding-what-your-ai-already-made', 'artfct-vs-a-shared-drive-folder'],
+        'rec-05-stop-contradicting' => ['finding-what-your-ai-already-made', 'stop-ai-tools-contradicting-each-other'],
         'ml-13' => ['one-link-that-keeps-its-history', 'artfct-vs-your-ai-tools-own-sharing'],
         'ml-17' => ['one-link-that-keeps-its-history', 'why-your-ai-tools-cannot-see-each-others-work'],
         'ml-14' => ['artfct-vs-a-shared-drive-folder', 'why-your-ai-tools-cannot-see-each-others-work'],
