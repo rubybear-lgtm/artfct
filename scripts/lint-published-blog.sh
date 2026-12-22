@@ -20,19 +20,21 @@ fi
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-slugs=()
-while IFS= read -r slug; do
-    if [ -n "$slug" ]; then
-        slugs+=("$slug")
-    fi
-done < <(php -r '
+slug_output="$(php -r '
 require "vendor/autoload.php";
 $app = require "bootstrap/app.php";
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 foreach (app(App\Services\Blog\BlogContent::class)->all() as $post) {
     echo $post->slug . PHP_EOL;
 }
-')
+')"
+
+slugs=()
+while IFS= read -r slug; do
+    if [ -n "$slug" ]; then
+        slugs+=("$slug")
+    fi
+done <<< "$slug_output"
 
 if [ "${#slugs[@]}" -eq 0 ]; then
     echo "error: BlogContent::all() returned 0 published posts." >&2

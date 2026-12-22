@@ -84,10 +84,78 @@ function loadAppSeoCatalog() {
     return JSON.parse(raw);
 }
 
-async function waitForServer(baseUrl) {
+function sendSignalToChild(child, signal) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+        return;
+    }
+
+    if (process.platform !== 'win32' && typeof child.pid === 'number') {
+        try {
+            process.kill(-child.pid, signal);
+
+            return;
+        } catch {
+            // Process group already exited or unavailable; fall back to direct child kill.
+        }
+    }
+
+    try {
+        child.kill(signal);
+    } catch {
+        // Already exited.
+    }
+}
+
+function createServerStopper(child) {
+    let stopPromise = null;
+
+    return () => {
+        if (stopPromise) {
+            return stopPromise;
+        }
+
+        stopPromise = (async () => {
+            if (child.exitCode !== null || child.signalCode !== null) {
+                return;
+            }
+
+            const closed = new Promise((resolve) => {
+                child.once('close', resolve);
+            });
+
+            sendSignalToChild(child, 'SIGTERM');
+            await Promise.race([
+                closed,
+                new Promise((resolve) => setTimeout(resolve, 3_000)),
+            ]);
+
+            if (child.exitCode === null && child.signalCode === null) {
+                sendSignalToChild(child, 'SIGKILL');
+                await Promise.race([
+                    closed,
+                    new Promise((resolve) => setTimeout(resolve, 1_000)),
+                ]);
+            }
+        })();
+
+        return stopPromise;
+    };
+}
+
+async function waitForServer(baseUrl, child, isAborted) {
     const deadline = Date.now() + SERVER_BOOT_TIMEOUT_MS;
 
     while (Date.now() < deadline) {
+        if (isAborted()) {
+            throw new Error('Server startup aborted by signal.');
+        }
+
+        if (child.exitCode !== null || child.signalCode !== null) {
+            throw new Error(
+                `Local Laravel server exited early (code=${child.exitCode}, signal=${child.signalCode}).`,
+            );
+        }
+
         try {
             const response = await fetch(`${baseUrl}/sitemap.xml`, {
                 redirect: 'manual',
@@ -106,7 +174,7 @@ async function waitForServer(baseUrl) {
     throw new Error(`Timed out waiting for local Laravel server at ${baseUrl}`);
 }
 
-async function startLocalServer() {
+async function startLocalServer({ onStopReady, isAborted }) {
     const port = await findFreePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const stderrChunks = [];
@@ -115,6 +183,7 @@ async function startLocalServer() {
         'php',
         ['artisan', 'serve', '--host=127.0.0.1', `--port=${port}`, '--no-reload'],
         {
+            detached: process.platform !== 'win32',
             env: {
                 ...process.env,
                 APP_ENV: 'testing',
@@ -131,6 +200,9 @@ async function startLocalServer() {
         },
     );
 
+    const stop = createServerStopper(child);
+    onStopReady(stop);
+
     child.stderr.on('data', (chunk) => {
         if (stderrChunks.length < 200) {
             stderrChunks.push(chunk.toString());
@@ -138,9 +210,9 @@ async function startLocalServer() {
     });
 
     try {
-        await waitForServer(baseUrl);
+        await waitForServer(baseUrl, child, isAborted);
     } catch (error) {
-        child.kill('SIGTERM');
+        await stop();
 
         const details = stderrChunks.join('').trim();
 
@@ -149,28 +221,7 @@ async function startLocalServer() {
         );
     }
 
-    return {
-        baseUrl,
-        stop: async () => {
-            if (child.exitCode !== null) {
-                return;
-            }
-
-            const closed = new Promise((resolve) => {
-                child.once('close', resolve);
-            });
-
-            child.kill('SIGTERM');
-            await Promise.race([
-                closed,
-                new Promise((resolve) => setTimeout(resolve, 3_000)),
-            ]);
-
-            if (child.exitCode === null) {
-                child.kill('SIGKILL');
-            }
-        },
-    };
+    return { baseUrl, stop };
 }
 
 async function fetchSitemapPaths(baseUrl) {
@@ -190,7 +241,7 @@ async function fetchSitemapPaths(baseUrl) {
     });
 }
 
-async function crawlPages(browser, baseUrl, sitemapPaths) {
+async function crawlPages(browser, baseUrl, origin, sitemapPaths) {
     const queue = [...sitemapPaths];
     const results = [];
     const context = await browser.newContext();
@@ -200,8 +251,16 @@ async function crawlPages(browser, baseUrl, sitemapPaths) {
     await context.route('**/*', (route) => {
         const url = route.request().url();
 
-        if (url.startsWith(baseUrl) || url.startsWith('data:') || url.startsWith('blob:')) {
+        if (url.startsWith('data:') || url.startsWith('blob:')) {
             return route.continue();
+        }
+
+        try {
+            if (new URL(url).origin === origin) {
+                return route.continue();
+            }
+        } catch {
+            // Abort malformed URLs.
         }
 
         return route.abort();
@@ -336,17 +395,68 @@ async function main() {
     const publishedBlogPaths = catalog.blogSlugs.map((slug) => `/blog/${slug}`);
     const guideIds = catalog.guideIds;
 
-    let server = null;
+    let stopServer = null;
     let browser = null;
+    let aborted = false;
+    let shuttingDown = false;
+
+    const cleanup = async () => {
+        if (browser) {
+            const currentBrowser = browser;
+            browser = null;
+
+            try {
+                await currentBrowser.close();
+            } catch {
+                // Browser already closed or closing during signal teardown.
+            }
+        }
+
+        if (stopServer) {
+            const currentStop = stopServer;
+            stopServer = null;
+            await currentStop();
+        }
+    };
+
+    const handleSignal = (signal) => {
+        if (shuttingDown) {
+            return;
+        }
+
+        shuttingDown = true;
+        aborted = true;
+
+        const exitCode = signal === 'SIGINT' ? 130 : 143;
+
+        cleanup().finally(() => {
+            process.exit(exitCode);
+        });
+    };
+
+    const onSigint = () => handleSignal('SIGINT');
+    const onSigterm = () => handleSignal('SIGTERM');
+
+    process.on('SIGINT', onSigint);
+    process.on('SIGTERM', onSigterm);
 
     try {
-        const baseUrl = suppliedBaseUrl ?? (server = await startLocalServer()).baseUrl;
+        const baseUrl =
+            suppliedBaseUrl ??
+            (
+                await startLocalServer({
+                    onStopReady: (stop) => {
+                        stopServer = stop;
+                    },
+                    isAborted: () => aborted,
+                })
+            ).baseUrl;
         const origin = new URL(baseUrl).origin;
         const sitemapPaths = await fetchSitemapPaths(baseUrl);
 
         browser = await chromium.launch({ headless: true });
 
-        const pages = await crawlPages(browser, baseUrl, sitemapPaths);
+        const pages = await crawlPages(browser, baseUrl, origin, sitemapPaths);
         const checkTargets = collectInternalCheckTargets(pages, origin);
         const statusByTarget = await checkTargetStatuses(baseUrl, checkTargets, pages);
 
@@ -383,12 +493,11 @@ async function main() {
 
         console.log('All rendered-DOM SEO & link-graph invariants passed.');
     } finally {
-        if (browser) {
-            await browser.close();
-        }
+        process.off('SIGINT', onSigint);
+        process.off('SIGTERM', onSigterm);
 
-        if (server) {
-            await server.stop();
+        if (!shuttingDown) {
+            await cleanup();
         }
     }
 }
