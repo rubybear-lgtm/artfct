@@ -63,6 +63,7 @@ test('an unindexed page is queued, at once when it carries no date', () => {
 test('causes a recrawl cannot fix are problems, never requests', () => {
     for (const cause of [
         { googleCanonical: 'https://artfct.dev/blog/other' },
+        { googleCanonical: undefined, userCanonical: 'https://artfct.dev/blog/other' },
         { robotsTxtState: 'DISALLOWED' },
         { indexingState: 'BLOCKED_BY_META_TAG' },
         { pageFetchState: 'SERVER_ERROR' },
@@ -111,6 +112,27 @@ test('a row closes on recovery and reopens for a relapse or a newer change', () 
     );
 });
 
+test('a passing change of cause does not undo what a person did', () => {
+    const { id, data } = planWrite(entry, classify(entry, unknown, now), undefined, now);
+    const broken = classify(entry, { ...unknown, pageFetchState: 'SERVER_ERROR' }, now);
+
+    for (const status of ['in_progress', 'done']) {
+        assert.equal(planWrite(entry, broken, { id, version: 2, data: { ...data, status } }, now), null);
+    }
+
+    const open = { id, version: 2, data };
+
+    assert.equal(planWrite(entry, broken, open, now).data.category, 'Indexing problem');
+});
+
+test('a row someone else created is never touched', () => {
+    const row = { id: rowId(loc), version: 1, data: { added_by: 'Vesper', status: 'open' } };
+
+    for (const status of [indexed, unknown]) {
+        assert.equal(planWrite(entry, classify(entry, status, now), row, now), null);
+    }
+});
+
 test('only the watcher\'s own rows are retired when a page leaves the sitemap', () => {
     const rows = [
         { id: 'idx-blog-gone', version: 1, data: { added_by: 'index-watch', status: 'open' } },
@@ -125,8 +147,10 @@ test('only the watcher\'s own rows are retired when a page leaves the sitemap', 
 });
 
 test('row ids are stable and valid document ids', () => {
-    assert.equal(rowId('https://artfct.dev/'), 'idx-home');
-    assert.equal(rowId('https://artfct.dev/connect/connect-kiro'), 'idx-connect-connect-kiro');
+    assert.match(rowId('https://artfct.dev/'), /^idx-home-[0-9a-f]{8}$/);
+    assert.equal(rowId(loc), rowId(loc));
+    assert.notEqual(rowId('https://artfct.dev/a-b'), rowId('https://artfct.dev/a/b'));
+    assert.ok(rowId(`https://artfct.dev/${'x'.repeat(300)}`).length <= 128);
 });
 
 test('the sitemap is submitted only when Google holds an older one', () => {
@@ -168,12 +192,12 @@ function fakes(statuses) {
                     return status;
                 },
             },
-            map: {
+            openMap: async () => ({
                 rows: async () => [...rows.values()],
                 write: async ({ id, version, data }) => {
                     rows.set(id, { id, version: version + 1, data: { ...rows.get(id)?.data, ...data } });
                 },
-            },
+            }),
         },
     };
 }
@@ -202,6 +226,24 @@ test('a dry run submits nothing, writes nothing and prints no page addresses', a
     assert.equal(calls.submitted, 0);
     assert.equal(rows.size, 0);
     assert.doesNotMatch(JSON.stringify(summary), /artfct\.dev/);
+});
+
+test('a failing sitemap call or content map still reports what Google said', async () => {
+    const { options } = fakes(new Map([[loc, unknown]]));
+    const fail = async () => {
+        throw new Error('HTTP 500');
+    };
+    const summary = await watch({
+        ...options,
+        dryRun: false,
+        google: { ...options.google, sitemap: fail },
+        openMap: fail,
+    });
+
+    assert.equal(summary.request, 1);
+    assert.equal(summary.sitemapFailed, true);
+    assert.equal(summary.mapFailed, true);
+    assert.equal(summary.rowsWritten, 0);
 });
 
 test('service account keys are exchanged through a signed assertion', async () => {

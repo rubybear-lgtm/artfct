@@ -2,6 +2,8 @@
  * Decides what the index watcher does with each page. Pure: no network, no clock.
  */
 
+import { createHash } from 'node:crypto';
+
 /** Days a changed page gets to be recrawled on its own before it is queued. */
 export const GRACE_DAYS = 7;
 
@@ -26,6 +28,7 @@ const ENTITIES = {
  *   coverageState?: string,
  *   lastCrawlTime?: string,
  *   googleCanonical?: string,
+ *   userCanonical?: string,
  *   indexingState?: string,
  *   robotsTxtState?: string,
  *   pageFetchState?: string,
@@ -107,6 +110,10 @@ export function classify(entry, status, now) {
         return { state: 'problem', reason: `Google chose another canonical: ${status.googleCanonical}` };
     }
 
+    if (status.userCanonical && status.userCanonical !== entry.loc) {
+        return { state: 'problem', reason: `The page declares another canonical: ${status.userCanonical}` };
+    }
+
     const crawledOn = status.lastCrawlTime?.slice(0, 10) ?? null;
     const changedOn = entry.lastmod?.slice(0, 10) ?? null;
     const isIndexed = status.verdict === 'PASS';
@@ -116,6 +123,8 @@ export function classify(entry, status, now) {
         return { state: 'healthy', reason: 'Indexed, and crawled since it last changed.' };
     }
 
+    // Only posts carry a date. An unindexed page without one is queued at once:
+    // there is no change to wait out, and one early request is harmless.
     if (changedOn !== null && now.getTime() - Date.parse(changedOn) < GRACE_DAYS * DAY_MS) {
         return { state: 'waiting', reason: `Changed ${changedOn}; still inside the ${GRACE_DAYS}-day wait.` };
     }
@@ -128,22 +137,30 @@ export function classify(entry, status, now) {
     };
 }
 
-/** @param {string} loc */
+/**
+ * Readable, plus a hash so two addresses that slugify alike keep separate rows.
+ *
+ * @param {string} loc
+ */
 export function rowId(loc) {
     const path = new URL(loc).pathname
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
 
-    return `idx-${path || 'home'}`.slice(0, 128);
+    const hash = createHash('sha256').update(loc).digest('hex').slice(0, 8);
+
+    return `idx-${(path || 'home').slice(0, 100)}-${hash}`;
 }
 
 /**
  * The write a page needs, or null when its row is already right.
  *
  * `in_progress` means someone clicked Request indexing. Asking again does not
- * make Google faster, so that row stays put until the page recovers or changes
- * again. A row a person closed by hand stays closed for the same change.
+ * make Google faster, so that row stays put until the page recovers. A row a
+ * person closed stays closed. Only a newer `lastmod` reopens either, because
+ * that is a version nobody has asked Google about. Rows the watcher did not
+ * create are never touched.
  *
  * @param {SitemapEntry} entry
  * @param {Finding} finding
@@ -155,7 +172,7 @@ export function planWrite(entry, finding, row, now) {
     const id = rowId(entry.loc);
     const today = now.toISOString().slice(0, 10);
 
-    if (finding.state === 'waiting') {
+    if (finding.state === 'waiting' || (row && row.data.added_by !== OWNER)) {
         return null;
     }
 
@@ -176,7 +193,7 @@ export function planWrite(entry, finding, row, now) {
         page_lastmod: entry.lastmod,
         evidence: `${finding.reason} Checked ${today}.`,
         rationale: isRequest
-            ? 'In Search Console, inspect this URL and click Request indexing once. Then set status to in_progress with the date. Do not repeat it: repeat requests do not speed Google up.'
+            ? 'In Search Console, inspect this URL and click Request indexing once. Then set status to in_progress and requested_on to the date. Do not repeat it: repeat requests do not speed Google up.'
             : 'A recrawl request will not fix this. The page or its settings need a change.',
         closed_by: null,
     };
@@ -185,11 +202,15 @@ export function planWrite(entry, finding, row, now) {
         return { type: 'create', id, version: 0, data };
     }
 
-    const hasChanged =
-        (row.data.page_lastmod ?? null) !== entry.lastmod || row.data.category !== category;
-    const hasRelapsed = row.data.status === 'done' && row.data.closed_by === OWNER;
+    const isNewVersion = (row.data.page_lastmod ?? null) !== entry.lastmod;
+    const isSettledByPerson =
+        row.data.status === 'in_progress' ||
+        (row.data.status === 'done' && row.data.closed_by !== OWNER);
+    const needsUpdate =
+        isNewVersion ||
+        (!isSettledByPerson && (row.data.status === 'done' || row.data.category !== category));
 
-    return hasChanged || hasRelapsed ? { type: 'update', id, version: row.version, data } : null;
+    return needsUpdate ? { type: 'update', id, version: row.version, data } : null;
 }
 
 /**

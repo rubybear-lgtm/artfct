@@ -29,10 +29,10 @@ import { accessToken, searchConsole } from './search-console.mjs';
  *   now: Date,
  *   fetchImpl: typeof fetch,
  *   google: ReturnType<typeof searchConsole> | null,
- *   map: Awaited<ReturnType<typeof contentMap>> | null,
+ *   openMap: (() => ReturnType<typeof contentMap>) | null,
  * }} options
  */
-export async function watch({ sitemapUrl, dryRun, now, fetchImpl, google, map }) {
+export async function watch({ sitemapUrl, dryRun, now, fetchImpl, google, openMap }) {
     const response = await fetchImpl(sitemapUrl);
 
     if (!response.ok) {
@@ -43,11 +43,13 @@ export async function watch({ sitemapUrl, dryRun, now, fetchImpl, google, map })
     const summary = {
         urls: entries.length,
         sitemapSubmitted: false,
+        sitemapFailed: false,
         healthy: 0,
         waiting: 0,
         request: 0,
         problem: 0,
         inspectionsFailed: 0,
+        mapFailed: false,
         rowsWritten: 0,
         writesFailed: 0,
         dryRun,
@@ -57,17 +59,17 @@ export async function watch({ sitemapUrl, dryRun, now, fetchImpl, google, map })
         return summary;
     }
 
-    if (shouldSubmitSitemap(entries, await google.sitemap(sitemapUrl))) {
-        if (!dryRun) {
+    // One failing service must not hide what the others found.
+    try {
+        if (shouldSubmitSitemap(entries, await google.sitemap(sitemapUrl)) && !dryRun) {
             await google.submitSitemap(sitemapUrl);
+            summary.sitemapSubmitted = true;
         }
-
-        summary.sitemapSubmitted = !dryRun;
+    } catch {
+        summary.sitemapFailed = true;
     }
 
-    const rows = map ? await map.rows() : [];
-    const rowsById = new Map(rows.map((row) => [row.id, row]));
-    const writes = planRetired(rows, entries, now);
+    const findings = [];
 
     for (const entry of entries) {
         let status;
@@ -80,18 +82,40 @@ export async function watch({ sitemapUrl, dryRun, now, fetchImpl, google, map })
         }
 
         const finding = classify(entry, status, now);
-        const write = planWrite(entry, finding, rowsById.get(rowId(entry.loc)), now);
 
         summary[finding.state] += 1;
-
-        if (write) {
-            writes.push(write);
-        }
+        findings.push({ entry, finding });
     }
 
-    if (dryRun || !map) {
+    if (!openMap) {
         return summary;
     }
+
+    let map;
+    let rows;
+
+    try {
+        map = await openMap();
+        rows = await map.rows();
+    } catch {
+        summary.mapFailed = true;
+
+        return summary;
+    }
+
+    if (dryRun) {
+        return summary;
+    }
+
+    const rowsById = new Map(rows.map((row) => [row.id, row]));
+    const writes = [
+        ...planRetired(rows, entries, now),
+        ...findings
+            .map(({ entry, finding }) =>
+                planWrite(entry, finding, rowsById.get(rowId(entry.loc)), now),
+            )
+            .filter((write) => write !== null),
+    ];
 
     for (const write of writes) {
         try {
@@ -131,8 +155,9 @@ async function main() {
                       fetchImpl: fetch,
                   })
                 : null,
-        map: token
-            ? await contentMap({
+        openMap: token
+            ? () =>
+                  contentMap({
                   mcpUrl: env('ARTFCT_MCP_URL') ?? 'https://artfct.dev/mcp',
                   token,
                   artifactId: env('CONTENT_MAP_ID') ?? '3wbcahxr6wswd',
@@ -143,7 +168,12 @@ async function main() {
 
     console.log(JSON.stringify(summary, null, 2));
 
-    if (summary.inspectionsFailed > 0 || summary.writesFailed > 0) {
+    if (
+        summary.sitemapFailed ||
+        summary.mapFailed ||
+        summary.inspectionsFailed > 0 ||
+        summary.writesFailed > 0
+    ) {
         process.exitCode = 1;
     }
 }
