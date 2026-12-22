@@ -1010,6 +1010,57 @@ export async function artifactAccess(world) {
         JSON.stringify({ edited: edited.structuredContent, after }),
     );
 
+    const page = `<!doctype html>\r\n<html><head><title>Page ${run}</title></head>\n<body>\t<h1>Plan</h1><p class="lead">café &amp; 🦀</p>  </body></html>\n`;
+    const htmlId = (
+        await mcpTool(actors.owner, 'deploy_artifact', {
+            html: page,
+            title: 'Kept title',
+        })
+    ).structuredContent?.id;
+    const htmlSource = async () =>
+        (
+            await mcpTool(actors.owner, 'read_artifact', {
+                id: htmlId,
+                format: 'source',
+            })
+        ).structuredContent;
+    const beforeEdit = (await htmlSource())?.content?.text;
+    await mcpTool(actors.owner, 'edit_artifact', {
+        artifact_id: htmlId,
+        base_version: 1,
+        edits: [
+            {
+                old_text: '<h1>Plan</h1>',
+                new_text: '<h1>Plan</h1><p>New line</p>',
+            },
+        ],
+    });
+    const afterEdit = (await htmlSource())?.content?.text;
+    check(
+        'an HTML edit keeps every other byte of the page',
+        Boolean(beforeEdit?.includes('<h1>Plan</h1>')) &&
+            afterEdit ===
+                beforeEdit.replace(
+                    '<h1>Plan</h1>',
+                    '<h1>Plan</h1><p>New line</p>',
+                ) &&
+            beforeEdit.trim() === page.trim(),
+        JSON.stringify({ beforeEdit, afterEdit }),
+    );
+
+    const republished = await mcpTool(actors.owner, 'deploy_artifact', {
+        artifact_id: htmlId,
+        base_version: 2,
+        html: `<!doctype html><title>Another title</title><p>${run}</p>`,
+    });
+    check(
+        'an update without a title returns the title the artifact keeps',
+        republished.structuredContent?.version === 3 &&
+            republished.structuredContent?.title === 'Kept title' &&
+            (await htmlSource())?.title === 'Kept title',
+        JSON.stringify(republished.structuredContent),
+    );
+
     const refusals = {};
 
     for (const [name, call] of Object.entries({
