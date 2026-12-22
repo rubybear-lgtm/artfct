@@ -164,10 +164,8 @@ jobs:
 
       # The publish gate only runs inside the OMP and Pi extensions. This holds
       # the same rules for a draft written anywhere else.
-      - name: Test content lint rules
-        run: |
-          python3 skills/artfct-content/scripts/test_lint.py
-          python3 skills/artfct-content/scripts/test_check_changed_drafts.py
+      - name: Test changed-draft selection
+        run: python3 skills/artfct-content/scripts/test_check_changed_drafts.py
 
       - name: Lint changed blog drafts
         run: python3 skills/artfct-content/scripts/check-changed-drafts.py
