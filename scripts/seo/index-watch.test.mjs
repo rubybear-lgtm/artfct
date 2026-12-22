@@ -226,6 +226,22 @@ test('a problem found by the crawl a person asked for reopens the row', () => {
     );
 });
 
+test('a page that recovers after a person closed its row can be queued again', () => {
+    const undated = { loc, lastmod: null };
+    const finding = classify(undated, unknown, now);
+    const { id, data } = planWrite(undated, finding, undefined, now);
+    const row = { id, version: 2, data: { ...data, status: 'done' } };
+
+    assert.equal(planWrite(undated, finding, row, now), null);
+
+    const recovered = planWrite(undated, classify(undated, indexed, now), row, now);
+    const settled = { id, version: 3, data: { ...row.data, ...recovered.data } };
+
+    assert.equal(settled.data.status, 'done');
+    assert.equal(planWrite(undated, classify(undated, indexed, now), settled, now), null);
+    assert.equal(planWrite(undated, finding, settled, now).data.status, 'open');
+});
+
 test('moving a date backwards does not reopen a settled row', () => {
     const finding = classify(entry, unknown, now);
     const { id, data } = planWrite({ loc, lastmod: '2026-12-20' }, finding, undefined, now);

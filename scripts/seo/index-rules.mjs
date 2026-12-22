@@ -234,7 +234,11 @@ export function planWrite(entry, finding, row, now) {
     }
 
     if (finding.state === 'healthy') {
-        return row && row.data.status !== 'done' ? close(row, finding.reason, today) : null;
+        // Also recorded on a row a person closed: their decision covered the
+        // failure they saw, not one that comes after the page recovered.
+        return row && (row.data.status !== 'done' || row.data.closed_by !== OWNER)
+            ? close(row, finding.reason, today)
+            : null;
     }
 
     const isRequest = finding.state === 'request';
