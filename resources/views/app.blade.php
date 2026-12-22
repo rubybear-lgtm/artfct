@@ -107,59 +107,20 @@
 
         {{-- structured data --}}
         @php
-            $jsonFlags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG;
-            $siteJson = json_encode([
-                '@context' => 'https://schema.org',
-                '@graph' => [
-                    ...(($page['component'] ?? null) === 'landing' ? [[
-                        '@type' => 'WebPage',
-                        '@id' => 'https://artfct.dev/#homepage',
-                        'url' => 'https://artfct.dev/',
-                        'name' => $pageTitle,
-                        'description' => $pageDescription,
-                        'mainEntity' => ['@id' => 'https://artfct.dev/#app'],
-                    ]] : []),
-                    [
-                        '@type' => 'WebApplication',
-                        '@id' => 'https://artfct.dev/#app',
-                        'publisher' => ['@id' => 'https://artfct.dev/#organization'],
-                        'name' => 'Artfct',
-                        'alternateName' => 'Artfct AI artifacts',
-                        'url' => 'https://artfct.dev',
-                        'description' => \App\Support\LandingAnswers::DESCRIPTION,
-                        'applicationCategory' => 'BusinessApplication',
-                        'operatingSystem' => 'Web',
-                    ],
-                    [
-                        '@type' => 'SoftwareApplication',
-                        'publisher' => ['@id' => 'https://artfct.dev/#organization'],
-                        'name' => 'Artfct',
-                        'alternateName' => 'Artfct AI artifacts',
-                        'url' => 'https://artfct.dev',
-                        'description' => \App\Support\LandingAnswers::DESCRIPTION,
-                        'applicationCategory' => 'DeveloperApplication',
-                        'operatingSystem' => 'Web',
-                        'offers' => [
-                            '@type' => 'Offer',
-                            'price' => '0',
-                            'priceCurrency' => 'USD',
-                        ],
-                    ],
-                    [
-                        '@type' => 'Organization',
-                        '@id' => 'https://artfct.dev/#organization',
-                        'name' => 'Artfct',
-                        'url' => 'https://artfct.dev',
-                        'logo' => asset('apple-touch-icon.png'),
-                    ],
-                ],
-            ], $jsonFlags);
+            $siteJson = \App\Support\StructuredData::encode(
+                \App\Support\StructuredData::siteGraph(
+                    $component,
+                    $pageTitle,
+                    $pageDescription,
+                    asset('apple-touch-icon.png'),
+                )
+            );
         @endphp
         <script type="application/ld+json">{!! $siteJson !!}</script>
 
         @if ($blogPost)
             @php
-                $blogPostingJson = json_encode(array_filter([
+                $blogPostingJson = \App\Support\StructuredData::encode(array_filter([
                     '@context' => 'https://schema.org',
                     '@type' => 'BlogPosting',
                     'headline' => $blogPost['title'],
@@ -168,16 +129,16 @@
                     'dateModified' => $blogPost['updated'] ?? null,
                     'image' => asset('og-image.png'),
                     'mainEntityOfPage' => $canonicalUrl,
-                    'author' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
-                    'publisher' => ['@type' => 'Organization', 'name' => 'Artfct', 'url' => 'https://artfct.dev'],
-                ], fn ($value): bool => $value !== null), $jsonFlags);
+                    'author' => \App\Support\StructuredData::organizationReference(),
+                    'publisher' => \App\Support\StructuredData::organizationReference(),
+                ], fn ($value): bool => $value !== null));
             @endphp
             <script type="application/ld+json">{!! $blogPostingJson !!}</script>
         @endif
 
         @if ($faqItems !== [])
             @php
-                $faqPageJson = json_encode([
+                $faqPageJson = \App\Support\StructuredData::encode([
                     '@context' => 'https://schema.org',
                     '@type' => 'FAQPage',
                     'mainEntity' => array_map(fn (array $item): array => [
@@ -188,14 +149,14 @@
                             'text' => $item['answer'],
                         ],
                     ], $faqItems),
-                ], $jsonFlags);
+                ]);
             @endphp
             <script type="application/ld+json">{!! $faqPageJson !!}</script>
         @endif
 
         @if ($breadcrumbs !== [])
             @php
-                $breadcrumbJson = json_encode([
+                $breadcrumbJson = \App\Support\StructuredData::encode([
                     '@context' => 'https://schema.org',
                     '@type' => 'BreadcrumbList',
                     'itemListElement' => array_values(array_map(
@@ -208,7 +169,7 @@
                         $breadcrumbs,
                         array_keys($breadcrumbs),
                     )),
-                ], $jsonFlags);
+                ]);
             @endphp
             <script type="application/ld+json">{!! $breadcrumbJson !!}</script>
         @endif
