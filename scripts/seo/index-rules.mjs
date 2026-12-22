@@ -33,7 +33,7 @@ const ENTITIES = {
  *   robotsTxtState?: string,
  *   pageFetchState?: string,
  * }} IndexStatus
- * @typedef {{ state: 'healthy' | 'waiting' | 'request' | 'problem', reason: string }} Finding
+ * @typedef {{ state: 'healthy' | 'waiting' | 'request' | 'problem', reason: string, crawledOn?: string | null }} Finding
  * @typedef {{ id: string, version: number, data: Record<string, unknown> }} Row
  */
 
@@ -155,7 +155,11 @@ function pageProblem(entry, status) {
 export function classify(entry, status, now) {
     // Google cannot crawl past robots.txt, so this one holds whatever the dates say.
     if (status.robotsTxtState === 'DISALLOWED') {
-        return { state: 'problem', reason: 'robots.txt blocks this page.' };
+        return {
+            state: 'problem',
+            reason: 'robots.txt blocks this page.',
+            crawledOn: now.toISOString().slice(0, 10),
+        };
     }
 
     const crawledOn = status.lastCrawlTime?.slice(0, 10) ?? null;
@@ -165,7 +169,7 @@ export function classify(entry, status, now) {
     // Asking Google to crawl again fixes none of these, unless the page changed
     // after the crawl that found them: then they describe a version that is gone.
     if (cause && !(crawledOn && changedOn && crawledOn < changedOn)) {
-        return { state: 'problem', reason: cause };
+        return { state: 'problem', reason: cause, crawledOn };
     }
 
     const isIndexed = status.verdict === 'PASS';
@@ -209,9 +213,10 @@ export function rowId(loc) {
  * The write a page needs, or null when its row is already right.
  *
  * `in_progress` means someone clicked Request indexing. Asking again does not
- * make Google faster, so that row stays put until the page recovers. A row a
- * person closed stays closed. Only a newer `lastmod` reopens either, because
- * that is a version nobody has asked Google about. Rows the watcher did not
+ * make Google faster, so that row stays put until the page recovers or the crawl
+ * that follows finds a problem. A row a person closed stays closed. Otherwise
+ * only a newer `lastmod` reopens either, because that is a version nobody has
+ * asked Google about. Rows the watcher did not
  * create are never touched.
  *
  * @param {SitemapEntry} entry
@@ -267,8 +272,17 @@ export function planWrite(entry, finding, row, now) {
     const isSettledByPerson =
         row.data.status === 'in_progress' ||
         (row.data.status === 'done' && row.data.closed_by !== OWNER);
+    // Google came back after the request and found something else wrong. That is
+    // the answer the person was waiting for, not a reason to keep waiting.
+    const isAnswered =
+        finding.state === 'problem' &&
+        row.data.status === 'in_progress' &&
+        row.data.category !== category &&
+        /^\d{4}-\d{2}-\d{2}/.test(requestedOn) &&
+        (finding.crawledOn ?? '') >= requestedOn.slice(0, 10);
     const needsUpdate =
         isNewVersion ||
+        isAnswered ||
         (!isSettledByPerson &&
             (row.data.status === 'done' ||
                 row.data.category !== category ||

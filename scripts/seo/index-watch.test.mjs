@@ -202,6 +202,30 @@ test('a request made during the wait covers the change it followed', () => {
     assert.equal(reopened.data.requested_on, null);
 });
 
+test('a problem found by the crawl a person asked for reopens the row', () => {
+    const { id, data } = planWrite(entry, classify(entry, unknown, now), undefined, now);
+    const row = { id, version: 2, data: { ...data, status: 'in_progress', requested_on: '2026-12-20' } };
+    const noindex = (day) =>
+        classify(entry, { ...unknown, indexingState: 'BLOCKED_BY_META_TAG', lastCrawlTime: `${day}T05:00:00Z` }, now);
+    const reopened = planWrite(entry, noindex('2026-12-22'), row, now);
+
+    assert.equal(reopened.data.status, 'open');
+    assert.equal(reopened.data.category, 'Indexing problem');
+
+    const blocked = classify(entry, { ...unknown, robotsTxtState: 'DISALLOWED' }, now);
+
+    assert.equal(planWrite(entry, blocked, row, now).data.category, 'Indexing problem');
+    assert.equal(planWrite(entry, noindex('2026-12-18'), row, now), null);
+    assert.equal(
+        planWrite(entry, noindex('2026-12-22'), { ...row, data: { ...reopened.data, status: 'in_progress' } }, now),
+        null,
+    );
+    assert.equal(
+        planWrite(entry, noindex('2026-12-22'), { ...row, data: { ...row.data, status: 'done' } }, now),
+        null,
+    );
+});
+
 test('moving a date backwards does not reopen a settled row', () => {
     const finding = classify(entry, unknown, now);
     const { id, data } = planWrite({ loc, lastmod: '2026-12-20' }, finding, undefined, now);
