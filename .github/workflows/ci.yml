@@ -109,6 +109,9 @@ jobs:
       - name: Test the date and number formatters
         run: node --experimental-strip-types --test scripts/local-date.test.mjs
 
+      - name: Test SEO link-graph evaluator
+        run: npm run test:seo-link-graph
+
       - name: Audit PHP dependencies
         run: composer audit --no-interaction
 
@@ -160,6 +163,12 @@ jobs:
       # npx and the init script.
       - name: Test plugin skill sync
         run: npm run test:plugin
+
+      - name: Test blog content linter
+        run: python3 skills/artfct-content/scripts/test_lint.py
+
+      - name: Lint published blog posts
+        run: npm run blog:lint
 
   # The unit and feature suites hold no state a worker can see from another
   # worker: RefreshDatabase runs them on in-memory SQLite, so ParaTest's
@@ -305,6 +314,9 @@ jobs:
 
       - name: Run Pest (browser)
         run: php -d memory_limit=512M vendor/bin/pest --parallel --passthru-php='-d memory_limit=512M' --compact --testsuite=Browser
+
+      - name: Check rendered-DOM SEO link graph
+        run: npm run seo:link-graph
 
   # The React #418 hydration errors fixed in PRs #182, #184, #185 and #186
   # only show up with server rendering, because they come from the server
