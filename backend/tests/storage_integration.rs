@@ -5904,3 +5904,40 @@ async fn source_and_edits_follow_the_artifacts_access_rules() -> Result<(), Box<
     assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn a_delete_raced_with_an_edit_strands_no_blob() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    for _ in 0..4 {
+        let source = format!("<p>start</p>{}", uuid::Uuid::new_v4());
+        let edited = source.replacen("start", "changed", 1);
+        let (id, _) = create_and_upload(&context, &client, source.as_bytes(), json!({})).await?;
+        let delete = || {
+            client
+                .delete(format!("{}/v1/artifacts/{id}", context.base))
+                .bearer_auth(&context.token)
+                .send()
+        };
+        let (edit, first) = tokio::join!(
+            post_edit_as(
+                &context,
+                &client,
+                &context.token,
+                &id,
+                one_edit(1, "start", "changed"),
+            ),
+            delete()
+        );
+        edit?;
+        // The delete may lose the race and be told to retry; it then succeeds.
+        if !first?.status().is_success() {
+            assert!(delete().await?.status().is_success());
+        }
+        for content in [&source, &edited] {
+            assert_eq!(blob_state(&context, &sha256(content.as_bytes()))?, (0, 0));
+        }
+    }
+    Ok(())
+}

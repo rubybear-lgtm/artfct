@@ -12,9 +12,9 @@
 use super::*;
 use crate::sharing::{can_publish_version, can_view, EditAccess, Sharing, Viewer};
 use crate::version_routes::{
-    cross_org_guard_statement, cross_org_write_guard, is_cross_org_guard_violation,
-    is_version_conflict, live_artifact, load_version, next_version, promotion_statements,
-    tier_from_database, version_target, HighestVersionRow, LiveArtifactRow, VersionRow,
+    cross_org_guard_statement, is_cross_org_guard_violation, is_version_conflict, live_artifact,
+    load_version, next_version, promotion_statements, tier_from_database, version_target,
+    HighestVersionRow, LiveArtifactRow, VersionRow,
 };
 
 /// The largest text file these routes read or write. The MCP publish path caps
@@ -363,16 +363,18 @@ fn edit_forbidden() -> Result<Response> {
     )
 }
 
-/// The condition the write batch re-checks: the artifact is live and still at
-/// the version the edit was built on, plus the cross-org rule when it applies.
-/// Binds the artifact row id once, as [`cross_org_guard_statement`] expects.
-pub(crate) fn edit_write_guard(base_version: u32, same_org: bool) -> String {
-    let public_edit = if cross_org_write_guard(same_org).is_some() {
-        " AND tier = 'public' AND edit_access = 'edit'"
-    } else {
-        ""
-    };
-    format!("EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version = {base_version} AND revoked_at IS NULL{public_edit})")
+/// The condition the write batch re-checks: the artifact is live, still at the
+/// version the edit was built on, and still shared the way it was when the
+/// caller's permission was decided. A sharing change takes no artifact lock, so
+/// only the write itself can see one that landed meanwhile. Binds the artifact
+/// row id once, as [`cross_org_guard_statement`] expects.
+pub(crate) fn edit_write_guard(base_version: u32, tier: &str, edit_access: &str) -> String {
+    let quote = |value: &str| value.replace('\'', "''");
+    format!(
+        "EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND MAX(current_version, 1) = {base_version} AND tier = '{}' AND edit_access = '{}' AND revoked_at IS NULL)",
+        quote(tier),
+        quote(edit_access),
+    )
 }
 
 /// `POST /v1/artifacts/{id}/edits`.
@@ -573,7 +575,7 @@ pub(crate) async fn post_edits(
                 &storage.database,
                 &artifact.row_id,
                 &now,
-                &edit_write_guard(base_version, same_org),
+                &edit_write_guard(base_version, &artifact.tier, &artifact.edit_access),
             )?,
             storage
                 .database
@@ -634,10 +636,15 @@ pub(crate) async fn post_edits(
             if is_cross_org_guard_violation(&message) {
                 let live = version_target(&storage.database, &org, artifact_id, &viewer).await?;
                 return match live {
+                    None => artifact_not_found(),
+                    Some((live, same_org)) if !may_edit(&live, &viewer, same_org) => {
+                        edit_forbidden()
+                    }
                     Some((live, _)) if live.current_version.max(1) as u32 != base_version => {
                         stale_base(base_version, live.current_version.max(1) as u32)
                     }
-                    _ => artifact_not_found(),
+                    // Sharing changed but still allows the edit: try again.
+                    Some(_) => retryable_contention_response(),
                 };
             }
             if is_version_conflict(&message) {
@@ -796,14 +803,13 @@ mod tests {
     }
 
     #[test]
-    fn the_write_guard_pins_the_base_version() {
-        let same_org = edit_write_guard(7, true);
-        assert!(same_org.contains("current_version = 7"), "{same_org}");
-        assert!(same_org.contains("revoked_at IS NULL"), "{same_org}");
-        assert!(!same_org.contains("tier"), "{same_org}");
-        let cross_org = edit_write_guard(7, false);
-        assert!(cross_org.contains("tier = 'public'"), "{cross_org}");
-        assert!(cross_org.contains("edit_access = 'edit'"), "{cross_org}");
-        assert_eq!(cross_org.matches('?').count(), 1);
+    fn the_write_guard_pins_the_version_and_the_sharing() {
+        let guard = edit_write_guard(7, "secure", "edit");
+        assert!(guard.contains("= 7"), "{guard}");
+        assert!(guard.contains("revoked_at IS NULL"), "{guard}");
+        assert!(guard.contains("tier = 'secure'"), "{guard}");
+        assert!(guard.contains("edit_access = 'edit'"), "{guard}");
+        assert_eq!(guard.matches('?').count(), 1);
+        assert!(edit_write_guard(1, "a'b", "view").contains("'a''b'"));
     }
 }
