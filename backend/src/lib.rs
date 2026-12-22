@@ -17,6 +17,7 @@ mod artifact_db_routes;
 mod artifact_origin;
 mod artifact_routes;
 mod auth;
+mod edit_routes;
 mod entry_routes;
 mod governance_routes;
 mod markdown;
@@ -53,6 +54,7 @@ use auth::{
     parse_jwks, rate_limit_allows, rate_limit_kv_key_for_token, resolve_org_credential,
     CredentialError, JwkKey, OrgCredential, OrgJwtClaims,
 };
+use edit_routes::{get_source, parse_edits_path, parse_source_path, post_edits};
 use entry_routes::{
     create_artifact, emit_artifact_created, emit_artifact_deleted, emit_artifact_sharing_changed,
     emit_artifact_version_created, emit_artifact_viewed, resolve_artifact, PermanentHashRow,
@@ -218,11 +220,21 @@ enum ErrorCode {
     VersionNotFound,
     /// The team turned public sharing off and the caller asked for it.
     PublicSharingDisabled,
+    /// An edit named a `base_version` that is not the live version.
+    StaleBase,
+    /// The text an edit replaces is not in the file.
+    EditNoMatch,
+    /// The text an edit replaces occurs more than once in the file.
+    EditAmbiguousMatch,
+    /// The version exists but has no file at that path.
+    FileNotFound,
+    /// The file is not UTF-8, so it has no text source.
+    FileNotText,
 }
 
 impl ErrorCode {
     #[allow(dead_code, reason = "used by native contract tests")]
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 26] = [
         Self::InvalidJson,
         Self::ValidationFailed,
         Self::InvalidArtifactId,
@@ -244,6 +256,11 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VersionNotFound,
         Self::PublicSharingDisabled,
+        Self::StaleBase,
+        Self::EditNoMatch,
+        Self::EditAmbiguousMatch,
+        Self::FileNotFound,
+        Self::FileNotText,
     ];
 }
 
@@ -358,6 +375,12 @@ pub async fn main(mut req: Request, env: Env, ctx: worker::Context) -> Result<Re
         }
         (Method::Post, path) if parse_version_path(path).is_some() => {
             post_version(path, &mut req, &env, &ctx).await
+        }
+        (Method::Get, path) if parse_source_path(path).is_some() => {
+            get_source(path, &req, &env).await
+        }
+        (Method::Post, path) if parse_edits_path(path).is_some() => {
+            post_edits(path, &mut req, &env, &ctx).await
         }
         (Method::Post, "/v1/artifacts") => create_artifact(&mut req, &env, &ctx).await,
         (Method::Post, "/v1/internal/revocations") => write_revocation(&mut req, &env).await,
@@ -1599,7 +1622,6 @@ mod tests {
             entrypoint: Some("index.html".to_string()),
             provenance: "{}".to_string(),
             restored_from: None,
-            expires_at: None,
         }
     }
 
@@ -1729,6 +1751,7 @@ mod tests {
             vec!["a".repeat(64)],
             ArtifactTier::Secure,
             Sharing::Team,
+            Some("Kept title"),
         );
         let response = serde_json::to_value(&response).expect("response serializes");
         assert_schema_matches("ArtifactVersionResponse", &response);
@@ -1764,6 +1787,62 @@ mod tests {
             &list_value,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn source_and_edit_responses_match_documented_schemas() {
+        let contract = openapi_contract();
+        let manifest: PermanentManifest = serde_json::from_value(serde_json::json!({
+            "entrypoint": "README.md",
+            "files": [{
+                "path": "README.md", "content_type": "text/markdown; charset=utf-8",
+                "size_bytes": 4, "sha256": "a".repeat(64),
+            }],
+            "external_origins": [],
+        }))
+        .expect("manifest parses");
+        let source = edit_routes::build_source_response(
+            "abcdefghijklm",
+            &version_row_fixture(),
+            2,
+            &manifest,
+            &manifest.files[0],
+            "# Hi",
+        );
+        let artifact = version_routes::LiveArtifactRow {
+            row_id: "row-1".to_string(),
+            org_id: "acme".to_string(),
+            content_hash: "a".repeat(64),
+            current_version: 2,
+            user_id: None,
+            tier: "secure".to_string(),
+            edit_access: "view".to_string(),
+            title: Some("Kept title".to_string()),
+            description: None,
+        };
+        let edited = edit_routes::build_edit_response(
+            "abcdefghijklm",
+            "https://artfct.dev",
+            3,
+            true,
+            &artifact,
+            &manifest,
+            "README.md",
+            "# Hi",
+        );
+        assert_eq!(edited["title"], "Kept title");
+        for (path, method, status, value) in [
+            ("/v1/artifacts/{id}/source", "get", "200", &source),
+            ("/v1/artifacts/{id}/edits", "post", "201", &edited),
+            ("/v1/artifacts/{id}/edits", "post", "200", &edited),
+        ] {
+            validate_schema(
+                &contract,
+                operation_response_schema(&contract, path, method, status, "application/json"),
+                value,
+            )
+            .unwrap_or_else(|error| panic!("{method} {path} {status}: {error}"));
+        }
     }
 
     #[test]

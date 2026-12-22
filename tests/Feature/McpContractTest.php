@@ -15,7 +15,16 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
     $expectedContracts = [
         'deploy_artifact' => [
             'scopes' => ['artifacts:deploy'],
-            'toolVersion' => '1.2.0',
+            'toolVersion' => '1.2.1',
+            'annotations' => [
+                'readOnlyHint' => false,
+                'idempotentHint' => true,
+                'destructiveHint' => true,
+                'openWorldHint' => true,
+            ],
+        ],
+        'edit_artifact' => [
+            'scopes' => ['artifacts:deploy'],
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
@@ -82,6 +91,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
         ],
         'read_artifact' => [
             'scopes' => ['artifacts:read'],
+            'toolVersion' => '1.1.0',
             'annotations' => [
                 'readOnlyHint' => true,
                 'idempotentHint' => true,

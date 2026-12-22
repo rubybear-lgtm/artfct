@@ -65,6 +65,7 @@ const supportedTools = new Set([
     'delete_collection',
     'delete_artifact',
     'read_artifact',
+    'edit_artifact',
     'get_guidance',
     'list_artifact_comments',
     'add_artifact_comment',

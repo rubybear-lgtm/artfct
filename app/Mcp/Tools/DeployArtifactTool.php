@@ -4,12 +4,13 @@ namespace App\Mcp\Tools;
 
 use App\Enums\ArtifactType;
 use App\Mcp\Resources\ArtifactCard;
+use App\Mcp\Support\ArtifactContentWarnings;
 use App\Mcp\Support\McpArtifactLink;
 use App\Mcp\Support\McpContext;
 use App\Mcp\Support\McpErrorResponse;
 use App\Mcp\Support\McpTelemetry;
+use App\Mcp\Support\PublishProvenance;
 use App\Models\Collection;
-use App\Models\McpConnection;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\ArtifactPublish;
 use App\Services\Artifacts\ArtifactPublisher;
@@ -36,7 +37,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks you to publish, share, preview or send a link to a decision, announcement, report, one-pager or other page the team should keep. Rules in get_guidance (topic publish) apply even if you have not read them. Search first with search_artifacts for a page with the same title and update it with artifact_id and base_version instead of publishing a duplicate. On a version publish with artifact_id, omitted fields (title, description, sharing, edit_access, collection) keep their previous values. Give one self-contained HTML document in html, or a bundle in files with an entrypoint. Inline `<script>` blocks, `onclick=` handlers, `data:` images and resources from other sites do not load on the served page: put scripts, images and fonts in files. Publishing content that still has an inline `<script>`, `onclick=` or `data:image` returns a warnings array. For markdown, pass files with entrypoint set to a .md path such as README.md (the html parameter rejects markdown). Optional collection adds a newly created artifact to that collection in the same call and requires collections:write. `db: null` turns the database off. Omitting `db` keeps the existing database. The db_* tools and get_guidance topic data hold the data. Optional base_version with artifact_id checks for conflicts; omitting it overwrites without a conflict check (`base_version_checked: false`). Re-publishing identical content returns the same artifact. The returned view_url is where a person opens it; call get_artifact for a fresh one. After publishing, run one search for the title and stop.')]
+#[Description('Use when the person asks you to publish, share, preview or send a link to a decision, announcement, report, one-pager or other page the team should keep. Rules in get_guidance (topic publish) apply even if you have not read them. Search first with search_artifacts for a page with the same title and update it with artifact_id and base_version instead of publishing a duplicate. To change part of a page, use edit_artifact instead of resending it, and never publish text taken from read_artifact unless you read it with format source. On a version publish with artifact_id, omitted fields (title, description, sharing, edit_access, collection) keep their previous values. Give one self-contained HTML document in html, or a bundle in files with an entrypoint. Inline `<script>` blocks, `onclick=` handlers, `data:` images and resources from other sites do not load on the served page: put scripts, images and fonts in files. Publishing content that still has an inline `<script>`, `onclick=` or `data:image` returns a warnings array. For markdown, pass files with entrypoint set to a .md path such as README.md (the html parameter rejects markdown). Optional collection adds a newly created artifact to that collection in the same call and requires collections:write. `db: null` turns the database off. Omitting `db` keeps the existing database. The db_* tools and get_guidance topic data hold the data. Optional base_version with artifact_id checks for conflicts; omitting it overwrites without a conflict check (`base_version_checked: false`). Re-publishing identical content returns the same artifact. The returned view_url is where a person opens it; call get_artifact for a fresh one. After publishing, run one search for the title and stop.')]
 #[Name('deploy_artifact')]
 #[Title('Publish artifact')]
 #[IsReadOnly(false)]
@@ -50,8 +51,8 @@ final class DeployArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.16.0',
-            'toolVersion' => '1.2.0',
+            'guidanceVersion' => '1.17.0',
+            'toolVersion' => '1.2.1',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
             'compatibility' => 'stable',
@@ -212,7 +213,7 @@ final class DeployArtifactTool extends Tool
             $totalBytes += strlen($file['bytes']);
         }
         $entryBytes = $files[$entrypoint]['bytes'];
-        $warnings = $this->contentWarnings($files);
+        $warnings = ArtifactContentWarnings::for($files);
 
         if ($totalBytes < 1 || $totalBytes > ($hasFiles ? self::MAX_BUNDLE_BYTES : self::MAX_HTML_BYTES)) {
             return McpErrorResponse::error($hasFiles ? 'The bundle must be between 1 byte and 8 MB in total.' : 'The HTML payload must be between 1 byte and 1 MB.', 'payload_too_large');
@@ -252,7 +253,7 @@ final class DeployArtifactTool extends Tool
                 artifactId: $artifactIdInput,
                 baseVersion: $baseVersion,
                 collection: $targetCollection,
-                provenance: $this->provenance($request, $validated['model'] ?? null),
+                provenance: PublishProvenance::for('deploy_artifact', $validated['model'] ?? null),
                 declaredType: isset($validated['artifact_type']) ? ArtifactType::from($validated['artifact_type']) : null,
                 source: 'mcp',
                 tool: 'deploy_artifact',
@@ -288,7 +289,7 @@ final class DeployArtifactTool extends Tool
             'sharing' => $published['sharing'],
             'version' => $published['version'],
             'created' => $published['created'],
-            'title' => $title,
+            'title' => $published['title'],
             'organization' => $team->slug,
             'organization_name' => $team->name,
         ];
@@ -353,7 +354,7 @@ final class DeployArtifactTool extends Tool
             'entrypoint' => $schema->string()->max(255)->description('Path of the file people open first; defaults to `index.html`. Must be one of `files`. Use `README.md` (or another `.md`/`.markdown` path) to publish markdown.')->nullable(),
             'artifact_id' => $schema->string()->max(128)->description('To update an artifact you published before, pass its id; this publishes a new version with the same link instead of a new artifact. Omitted title, description, sharing, edit_access and collection keep their previous values.')->nullable(),
             'artifact_type' => $schema->string()->enum(ArtifactType::values())->description('What this is: report, table, document, mockup, slide_deck, dashboard, post, design_system or other. Optional; inferred from the content when omitted, and a later version keeps a type you declared.')->nullable(),
-            'base_version' => $schema->integer()->min(1)->description('Optional. With `artifact_id`: the version your change is built on (from get_artifact or read_artifact). When omitted, the publish overwrites without a conflict check and the response sets base_version_checked to false. When given and the artifact has moved on, nothing is published and a stale_base error returns live_version so you can read it, merge and publish again. A base_version ahead of the live version is rejected as invalid_request.')->nullable(),
+            'base_version' => $schema->integer()->min(1)->description('Optional. With `artifact_id`: the version your change is built on (from get_artifact or read_artifact). When omitted, the publish overwrites without a conflict check and the response sets base_version_checked to false. When given and the artifact has moved on, nothing is published and a stale_base error returns live_version; read that version with read_artifact and format source, or use edit_artifact. A base_version ahead of the live version is rejected as invalid_request.')->nullable(),
             'sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Who can open it: team (default, everyone on your team), private (only you and team admins) or public (anyone with the link). A version published with `artifact_id` never changes sharing.')->nullable(),
             'edit_access' => $schema->string()->enum(['view', 'edit'])->description('Whether the people it is shared with can publish new versions. Defaults to view. A version published with `artifact_id` never changes it.')->nullable(),
             'tier' => $schema->string()->enum(['public', 'secure'])->description('Deprecated alias for sharing on input only; use sharing. Not returned in the response.')->nullable(),
@@ -448,50 +449,6 @@ final class DeployArtifactTool extends Tool
         return self::CONTENT_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream';
     }
 
-    /**
-     * @param  array<string, array{path: string, bytes: string, content_type: string, sha256: string}>  $files
-     * @return list<string>
-     */
-    private function contentWarnings(array $files): array
-    {
-        $warnings = [];
-        $joined = implode("\n", array_map(fn (array $file): string => $file['bytes'], $files));
-
-        if (preg_match('/onclick\s*=/i', $joined) === 1) {
-            $warnings[] = 'This content includes `onclick=` handlers, which do not run on the served page. Move interactivity into a separate `.js` file in `files`.';
-        }
-
-        if (preg_match('/data:image\//i', $joined) === 1) {
-            $warnings[] = 'This content includes `data:image` URIs, which are blocked on the served page. Put images in `files` and reference them by relative path.';
-        }
-
-        foreach ($files as $file) {
-            if (str_contains(strtolower($file['content_type']), 'text/html') && $this->htmlHasInlineScript($file['bytes'])) {
-                $warnings[] = 'Inline `<script>` blocks in '.$file['path'].' do not run on the published page: CSP is `script-src \'self\'`. Put the script in its own file (for example `app.js`) and load it with `<script src="app.js"></script>`. See get_guidance topic publish.';
-
-                break;
-            }
-        }
-
-        return $warnings;
-    }
-
-    /** True when the HTML has a `<script>` element without a `src` attribute. */
-    private function htmlHasInlineScript(string $html): bool
-    {
-        if (preg_match_all('/<script\b([^>]*)>/i', $html, $matches) === 0) {
-            return false;
-        }
-
-        foreach ($matches[1] as $attributes) {
-            if (preg_match('/(?:^|\s)src\s*=\s*(?:"[^"]+"|\'[^\']+\'|[^\s>"\']+)/i', $attributes) !== 1) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /** The sharing a deprecated `tier` alias names, or null when it names none. */
     private function sharingForTier(?string $tier): ?string
     {
@@ -519,92 +476,5 @@ final class DeployArtifactTool extends Tool
         }
 
         return 'Untitled artifact';
-    }
-
-    /** @return array<string, mixed> */
-    private function provenance(Request $request, ?string $model): array
-    {
-        $rawSessionId = request()->header('MCP-Session-Id');
-        $sessionId = is_string($rawSessionId) && trim($rawSessionId) !== '' ? trim($rawSessionId) : null;
-        [$agent, $agentVersion, $agentSource] = $this->publishingAgent();
-
-        return [
-            'agent' => $agent,
-            'agent_raw' => $agent,
-            'agent_version' => $agentVersion,
-            'model' => $model,
-            'session_id' => $sessionId,
-            'tool' => 'deploy_artifact',
-            'repo_url' => null,
-            'branch' => null,
-            'commit_sha' => null,
-            'dirty' => null,
-            'source_path' => null,
-            'client' => 'artfct-remote-mcp',
-            'client_version' => '1.0.0',
-            'sources' => [
-                'agent' => $agentSource,
-                'agent_raw' => $agentSource,
-                'agent_version' => $agentVersion === null ? 'absent' : $agentSource,
-                'model' => $model === null ? 'absent' : 'self_reported',
-                'session_id' => $sessionId === null ? 'absent' : 'process',
-                'tool' => 'config',
-                'repo_url' => 'absent',
-                'branch' => 'absent',
-                'commit_sha' => 'absent',
-                'dirty' => 'absent',
-                'source_path' => 'absent',
-            ],
-        ];
-    }
-
-    /**
-     * The agent recorded as the publisher. An agent token's name is set by a
-     * workspace admin and authenticated, so it wins; the self-reported MCP
-     * client identity is only the fallback when the credential names no agent.
-     *
-     * @return array{0: ?string, 1: ?string, 2: string} agent, version, provenance source
-     */
-    private function publishingAgent(): array
-    {
-        $credentialName = McpContext::agentName();
-
-        if ($credentialName !== null) {
-            return [$credentialName, null, 'credential'];
-        }
-
-        return $this->clientAgent();
-    }
-
-    /**
-     * Prefer the hosted connection registry (filled from initialize clientInfo),
-     * then the per-request MCP client headers.
-     *
-     * @return array{0: ?string, 1: ?string, 2: string} agent, version, provenance source
-     */
-    private function clientAgent(): array
-    {
-        $http = McpContext::httpRequest();
-        $connection = $http->attributes->get('mcp_connection');
-
-        if ($connection instanceof McpConnection) {
-            $name = filled($connection->client_name) ? (string) $connection->client_name : null;
-            $version = filled($connection->client_version) ? (string) $connection->client_version : null;
-
-            if ($name !== null) {
-                return [$name, $version, 'client_info'];
-            }
-        }
-
-        $headerName = $http->header('MCP-Client-Name');
-        $headerVersion = $http->header('MCP-Client-Version');
-        $name = is_string($headerName) && trim($headerName) !== '' ? trim($headerName) : null;
-        $version = is_string($headerVersion) && trim($headerVersion) !== '' ? trim($headerVersion) : null;
-
-        if ($name !== null) {
-            return [$name, $version, 'client_info'];
-        }
-
-        return [null, null, 'absent'];
     }
 }

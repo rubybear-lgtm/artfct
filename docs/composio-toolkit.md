@@ -46,7 +46,7 @@ arguments are forwarded.
 `SearchArtifactsTool` requires only `artifacts:read`, and an unknown collection returns
 `collection_not_found` — no `collections:*` scope is consulted.
 
-`list_collections` / `list_templates` / `get_guidance` / the `db_*` tools are a v2 follow-up.
+`edit_artifact` / `list_collections` / `list_templates` / `get_guidance` / the `db_*` tools are a v2 follow-up.
 
 ## Connection and multi-account routing
 
@@ -172,7 +172,8 @@ What an executor should do:
 
 For either publish path, a metadata match means the publish likely landed. It does not confirm
 success. `search_artifacts` and `get_artifact` cannot compare bundle bytes. `read_artifact` returns
-extracted, indexed text and cannot prove byte equality. A mismatch, missing metadata, or unavailable
+extracted, indexed text by default, which cannot prove byte equality; `format: source` returns the
+stored file and its `sha256`, which can. A mismatch, missing metadata, or unavailable
 read means the outcome is uncertain. Do not merge or claim failure from that evidence.
 
 ## Endpoints behind the tools
@@ -183,7 +184,7 @@ Confirmed in the tool classes; this is what a transport must reach.
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `deploy_artifact`                              | Worker REST: `POST /v1/artifacts`, `POST /v1/artifacts/{id}/versions`, `PUT /v1/artifacts/{id}/files/{sha256}` (plus `GET /v1/artifacts/{id}` for the `base_version` pre-check) |
 | `get_artifact`                                 | Worker REST: `GET /v1/artifacts/{id}`, `GET /v1/artifacts/{id}/versions/{version}`                                                 |
-| `read_artifact`                                | Worker REST `GET /v1/artifacts/{id}` + the Laravel `ArtifactIndexEntry` row (indexed text)                                           |
+| `read_artifact`                                | Worker REST `GET /v1/artifacts/{id}` + the Laravel `ArtifactIndexEntry` row (indexed text); `GET /v1/artifacts/{id}/source` with `format: source`                                        |
 | `search_artifacts`                             | Laravel `SearchService` (vector + lexical index); no Worker REST endpoint                                                            |
 | `list_artifact_comments` / `add_artifact_comment` | Laravel `ArtifactComment` table; no Worker REST endpoint                                                                        |
 | `get_connection`                               | Laravel session claims, team and preferences; no endpoint                                                                            |

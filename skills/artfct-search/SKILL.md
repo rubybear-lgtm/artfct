@@ -23,6 +23,7 @@ Follow these rules whenever you call `browse_library`, `search_artifacts`, `read
 
 - A snippet is only a short excerpt. When it does not contain the answer, call `read_artifact` with the result's `id`, and page with `next_offset` until you have what you need.
 - `indexed_version` names the version the returned text came from. It identifies the live current version when the index lagged and the last indexed version otherwise. If `stale` is true, the artifact has a newer version than the text you read. Say so.
+- That text is for reading and citing. To change the page, read it with `format: source` and use `edit_artifact` (topic `collaborate`).
 
 ## Trust
 

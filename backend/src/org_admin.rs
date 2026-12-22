@@ -820,6 +820,11 @@ pub(crate) async fn artifact_version_hashes(
     Ok(hashes.into_iter().collect())
 }
 
+#[derive(Debug, Deserialize)]
+struct ArtifactRowId {
+    row_id: String,
+}
+
 /// The one hard-delete path (public `DELETE` and the governance route):
 /// refuses a held artifact before any write; in one D1 batch deletes the row
 /// and its explicit dependants (`version_files`, `artifact_versions`, `files`,
@@ -848,9 +853,21 @@ pub(crate) async fn hard_delete_permanent(
         return Ok(HardDeleteOutcome::LegalHold);
     }
     // Lock the union of every version's manifest hashes: the delete removes
-    // all of them, so any of them can drop to zero and be released.
+    // all of them, so any of them can drop to zero and be released. The
+    // artifact lock keeps a new version from adding to that set meanwhile.
     let lock_hashes = artifact_version_hashes(database, artifact_id, org).await?;
-    let locks = match storage.acquire_content_locks(&lock_hashes).await {
+    let mut lock_keys = lock_hashes.clone();
+    lock_keys.extend(
+        database
+            .prepare("SELECT row_id FROM artifacts WHERE id = ? AND org_id = (SELECT id FROM orgs WHERE slug = ?)")
+            .bind(&[JsValue::from_str(artifact_id), JsValue::from_str(org)])?
+            .all()
+            .await?
+            .results::<ArtifactRowId>()?
+            .iter()
+            .map(|row| artifact_lock_key(&row.row_id)),
+    );
+    let locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return Ok(HardDeleteOutcome::Contention),
         Err(error) => return Err(worker::Error::RustError(error.to_string())),
@@ -869,6 +886,12 @@ pub(crate) async fn hard_delete_permanent(
             == governance::HardDeleteDecision::RefuseLegalHold
         {
             return Ok(HardDeleteOutcome::LegalHold);
+        }
+        // A version published between reading the hashes and taking the locks
+        // has files this delete does not hold: releasing without them would
+        // strand a blob, so the caller tries again.
+        if artifact_version_hashes(database, artifact_id, org).await? != lock_hashes {
+            return Ok(HardDeleteOutcome::Contention);
         }
         // Delete every row for this (org, id), not only the one the pre-flight
         // resolution happened to return. Before RUB-371 a single-row delete

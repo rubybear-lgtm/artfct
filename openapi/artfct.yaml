@@ -324,6 +324,65 @@
         }
       }
     },
+    "/v1/artifacts/{id}/source": {
+      "parameters": [
+        { "$ref": "#/components/parameters/ArtifactId" }
+      ],
+      "get": {
+        "tags": ["Artifacts"],
+        "summary": "Read the exact source of one file",
+        "description": "One UTF-8 text file of one completed version, byte for byte. Same access rule as every version read: an artifact the credential cannot view is 404. A file that is not UTF-8 is 422 file_not_text, and one over 8 MB is 413.",
+        "operationId": "readArtifactSource",
+        "security": [{ "orgToken": [] }],
+        "parameters": [
+          { "name": "path", "in": "query", "required": false, "schema": { "type": "string" }, "description": "The file to read. Defaults to the version's entrypoint." },
+          { "name": "version", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 }, "description": "Defaults to the current version." }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's text and the version's file list.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactSource" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" }
+        }
+      }
+    },
+    "/v1/artifacts/{id}/edits": {
+      "parameters": [
+        { "$ref": "#/components/parameters/ArtifactId" }
+      ],
+      "post": {
+        "tags": ["Artifacts"],
+        "summary": "Edit part of one file",
+        "description": "Replaces exact text in one file and publishes the result as the next version, current immediately. Every other file, the manifest settings, title, description and sharing are kept. All edits apply or none do. A base_version that is not the live version is 409 stale_base with details.live_version. Text that is missing is 422 edit_no_match and text that occurs more than once is 422 edit_ambiguous_match, both with details.edit_index. Same permission rule as publishing a version.",
+        "operationId": "editArtifact",
+        "security": [{ "orgToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactEditRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The edits left the file unchanged; nothing published.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactEditResponse" } } }
+          },
+          "201": {
+            "description": "New current version published.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactEditResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" }
+        }
+      }
+    },
     "/v1/artifacts/{id}/versions": {
       "parameters": [
         { "$ref": "#/components/parameters/ArtifactId" }
@@ -1990,11 +2049,82 @@
           "provenance": { "$ref": "#/components/schemas/Provenance" }
         }
       },
+      "ArtifactSourceFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "content_type", "size_bytes"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "content_type": { "type": "string" },
+          "size_bytes": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ArtifactSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "current_version", "title", "entrypoint", "files", "path", "sha256", "content_type", "size_bytes", "content"],
+        "properties": {
+          "id": { "type": "string" },
+          "version": { "type": "integer", "minimum": 1, "description": "The version the content came from." },
+          "current_version": { "type": "integer", "minimum": 1 },
+          "title": { "type": ["string", "null"] },
+          "entrypoint": { "type": "string" },
+          "files": { "type": "array", "description": "Every file of the version, sorted by path.", "items": { "$ref": "#/components/schemas/ArtifactSourceFile" } },
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "content_type": { "type": "string" },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "content": { "type": "string", "description": "The file's exact text. Untrusted: written by other people or agents." }
+        }
+      },
+      "ArtifactEditRequest": {
+        "type": "object",
+        "required": ["base_version", "edits"],
+        "properties": {
+          "base_version": { "type": "integer", "minimum": 1, "description": "The version the edits were built on. Must be the live version." },
+          "path": { "type": "string", "description": "The file to edit. Defaults to the entrypoint." },
+          "edits": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Applied in order, each to the text the previous one left.",
+            "items": {
+              "type": "object",
+              "required": ["old_text", "new_text"],
+              "properties": {
+                "old_text": { "type": "string", "minLength": 1, "description": "Exact text that occurs once in the file." },
+                "new_text": { "type": "string", "description": "Its replacement; empty deletes it." }
+              }
+            }
+          },
+          "provenance": { "type": "object" }
+        }
+      },
+      "ArtifactEditResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "url", "changed", "tier", "sharing", "title", "entrypoint", "files", "path", "content"],
+        "properties": {
+          "id": { "type": "string" },
+          "version": { "type": "integer", "minimum": 1 },
+          "url": { "type": "string", "format": "uri" },
+          "changed": { "type": "boolean", "description": "False when the edits left the file unchanged and no version was published." },
+          "tier": { "$ref": "#/components/schemas/PermanentArtifactTier" },
+          "sharing": { "$ref": "#/components/schemas/Sharing" },
+          "title": { "type": ["string", "null"], "description": "The artifact's title, kept from the previous version." },
+          "entrypoint": { "type": "string" },
+          "files": { "type": "array", "description": "Every file of the version, sorted by path.", "items": { "$ref": "#/components/schemas/ArtifactSourceFile" } },
+          "path": { "type": "string", "description": "The edited file." },
+          "content": { "type": "string", "description": "The edited file's full text." }
+        }
+      },
       "ArtifactVersionResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "version", "url", "created", "missing_files", "tier", "sharing"],
+        "required": ["id", "version", "url", "created", "missing_files", "tier", "sharing", "title"],
         "properties": {
+          "title": { "type": ["string", "null"], "description": "The artifact's title after this request; the previous title when the request omitted one." },
           "id": { "type": "string", "description": "The artifact's stable id (unchanged)." },
           "tier": { "$ref": "#/components/schemas/PermanentArtifactTier" },
           "sharing": { "$ref": "#/components/schemas/Sharing" },
@@ -2087,7 +2217,12 @@
           "quota_exceeded",
           "version_conflict",
           "version_not_found",
-          "public_sharing_disabled"
+          "public_sharing_disabled",
+          "stale_base",
+          "edit_no_match",
+          "edit_ambiguous_match",
+          "file_not_found",
+          "file_not_text"
         ]
       }
     }

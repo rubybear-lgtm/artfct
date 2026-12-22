@@ -28,7 +28,7 @@ The page also carries a snapshot block for search and for readers without JavaSc
 
 1. Search the library for the same topic with `search_artifacts` before you write anything. Use the decision's own words as the query.
 2. `read_artifact` each post you rely on or might duplicate, and cite its id and version in your post.
-3. If an existing post already covers the same decision, update it with `artifact_id` and `base_version` (from `read_artifact` or `get_artifact`) instead of publishing a duplicate.
+3. If an existing post already covers the same decision, update it with `edit_artifact` (read it first with `read_artifact` and `format: source`) instead of publishing a duplicate.
 4. Otherwise, declare the `post` collections in the db manifest and seed `details` with the real kind, owner and status. Pass this as the `db` argument of `deploy_artifact`:
 
 ```json
@@ -57,7 +57,7 @@ Seed `status` as `current` for a post you publish now. Use `draft` only when the
 5. Deploy the post with `deploy_artifact`, `artifact_type: post` and a two-to-four-word title. Keep the snapshot values equal to the data values, in title case. Keep the `view_url` from the result.
 6. When this decision supersedes an older post, do it after step 5, because you need the new post's id and view URL:
    a. `db_update` the old post with its artifact `id`, collection `post`, doc_id `details`, and `data` `{"status": "superseded", "replaced_by": "<new artifact id>"}`.
-   b. Republish the old post with `artifact_id` and its `base_version`. Its snapshot shows Status `Superseded` and a Replaced by link to the new view URL.
+   b. Republish the old post with `edit_artifact`: read its source, then change only the snapshot, with its `artifact_id` and `base_version`. It shows Status `Superseded` and a Replaced by link to the new view URL.
 7. Run one findability search: `search_artifacts` with the post title. If the post comes back, stop. If it does not, say so once. Do not publish again to fix it.
 
 ## Options
@@ -76,7 +76,7 @@ Close the loop, in order:
 
 1. Publish the decision post with `artifact_type: post` and kind `decision`. Name the chosen option and link `<options view_url>#option-x`.
 2. `db_update` the options post's `post/details` with `status: "superseded"` and `replaced_by` set to the decision's artifact id.
-3. Republish the options post with `artifact_id` and `base_version`. Its snapshot shows Status `Superseded` and a Replaced by link.
+3. Republish the options post with `edit_artifact`: read its source, then change only the snapshot, with its `artifact_id` and `base_version`. It shows Status `Superseded` and a Replaced by link.
 
 Refusals:
 
