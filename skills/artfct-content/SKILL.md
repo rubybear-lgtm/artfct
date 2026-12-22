@@ -65,6 +65,33 @@ anatomy, on the rendered document rather than the Markdown file. The publish gat
    `published: false` is written, linted and reviewed, and is absent from the index, the
    sitemap and its own permalink.
 
+## Before publishing a new post (SEO & link-graph gates)
+
+CI enforces the Wave 1 SEO, AEO, and internal link-graph invariants on every pull request.
+Before flipping `published: true`, verify all four gates:
+
+- **Editorial inlink floor (`>= 5` distinct `<main>` inlinks):** Every published `/blog/*`
+  post must receive at least 5 `<main>` editorial inlinks from distinct sitemap pages
+  (not counting self-links or hash-only anchors). Wire contextual links from related blog
+  posts, `/docs`, or `/connect/*` reading cards (`ConnectController::readingFor()`), and
+  keep `/docs` at `>= 15` `<main>` outlinks to sitemap URLs and `0` sitewide editorial
+  orphans. Enforced in real Chromium by `npm run seo:link-graph` (`pest_browser` CI job).
+- **Zero content-linter errors:** Every published post is rendered with
+  `php artisan blog:render` and checked by `skills/artfct-content/scripts/lint-content.py`
+  via `npm run blog:lint` (`scripts/lint-published-blog.sh`, `php_static` CI job). Warnings
+  are allowed; any error (`E1`–`E13`, including `45–60` char `<title>` and `120–160` char
+  meta description) fails CI.
+- **Title and H1 differentiation against overlap pairs:** Check existing published titles
+  and `target` keywords in `skills/artfct-content/drafts/` before picking a headline. Each
+  post must own a distinct primary query and intent rather than duplicating an existing
+  comparison, explainer, or workflow post with near-identical title/H1 phrasing.
+- **`/llms.txt` and `/llms-full.txt` coverage for new pillars:** When a post introduces a
+  new product pillar, integration, or workflow (such as the Artfct plugin or
+  `artfct-pstack`), update `app/Http/Controllers/LlmsTextController.php` so AI crawlers
+  and agents discover it alongside `/docs` and `/connect`. Core schema, sitemap,
+  `/connect/*` reading links, and `/llms*.txt` invariants are enforced by
+  `php artisan test --compact tests/Feature/SeoInvariantsTest.php`.
+
 Drafts live in `skills/artfct-content/drafts/`, one Markdown file per page. Front matter
 is flat `key: value` between `---` fences, and every key the template lists is required;
 `lint` is the only optional one. An unknown key is an error naming the file, and so is a
