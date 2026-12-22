@@ -59,7 +59,21 @@ export function parseSitemap(xml) {
         throw new Error('The sitemap lists no URLs.');
     }
 
-    return entries;
+    for (const { loc } of entries) {
+        if (!URL.canParse(loc)) {
+            throw new Error('The sitemap lists an address that is not a URL.');
+        }
+    }
+
+    return [...new Map(entries.map((entry) => [entry.loc, entry])).values()];
+}
+
+/** Whether two addresses differ by more than spelling, such as a bare host's slash. */
+function isOtherPage(canonical, loc) {
+    return (
+        Boolean(canonical) &&
+        (URL.canParse(canonical) ? new URL(canonical).href : canonical) !== new URL(loc).href
+    );
 }
 
 /**
@@ -106,11 +120,11 @@ export function classify(entry, status, now) {
         return { state: 'problem', reason: `Google could not fetch the page (${status.pageFetchState}).` };
     }
 
-    if (status.googleCanonical && status.googleCanonical !== entry.loc) {
+    if (isOtherPage(status.googleCanonical, entry.loc)) {
         return { state: 'problem', reason: `Google chose another canonical: ${status.googleCanonical}` };
     }
 
-    if (status.userCanonical && status.userCanonical !== entry.loc) {
+    if (isOtherPage(status.userCanonical, entry.loc)) {
         return { state: 'problem', reason: `The page declares another canonical: ${status.userCanonical}` };
     }
 
@@ -196,13 +210,20 @@ export function planWrite(entry, finding, row, now) {
             ? 'In Search Console, inspect this URL and click Request indexing once. Then set status to in_progress and requested_on to the date. Do not repeat it: repeat requests do not speed Google up.'
             : 'A recrawl request will not fix this. The page or its settings need a change.',
         closed_by: null,
+        requested_on: null,
     };
 
     if (!row) {
         return { type: 'create', id, version: 0, data };
     }
 
-    const isNewVersion = (row.data.page_lastmod ?? null) !== entry.lastmod;
+    // The row can hold an older date than the page: changes are not recorded
+    // while they wait. A request made since the change already covers it.
+    const requestedOn = String(row.data.requested_on ?? '');
+    const isNewVersion =
+        entry.lastmod !== null &&
+        entry.lastmod > String(row.data.page_lastmod ?? '') &&
+        !(/^\d{4}-\d{2}-\d{2}/.test(requestedOn) && requestedOn >= entry.lastmod);
     const isSettledByPerson =
         row.data.status === 'in_progress' ||
         (row.data.status === 'done' && row.data.closed_by !== OWNER);

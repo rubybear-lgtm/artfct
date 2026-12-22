@@ -38,6 +38,8 @@ test('the sitemap parser reads locations, optional dates and escaped characters'
         { loc: 'https://artfct.dev/docs', lastmod: null },
     ]);
     assert.throws(() => parseSitemap('<html></html>'), /no URLs/);
+    assert.throws(() => parseSitemap('<url><loc>nonsense</loc></url>'), /not a URL/);
+    assert.equal(parseSitemap(`<url><loc>${loc}</loc></url>`.repeat(2)).length, 1);
 });
 
 test('a page crawled since it changed is healthy', () => {
@@ -123,6 +125,36 @@ test('a passing change of cause does not undo what a person did', () => {
     const open = { id, version: 2, data };
 
     assert.equal(planWrite(entry, broken, open, now).data.category, 'Indexing problem');
+});
+
+test('a request made during the wait covers the change it followed', () => {
+    const finding = classify(entry, unknown, now);
+    const { id, data } = planWrite({ loc, lastmod: '2026-12-01' }, finding, undefined, now);
+    const row = (requested_on) => ({
+        id,
+        version: 2,
+        data: { ...data, status: 'in_progress', requested_on },
+    });
+
+    assert.equal(planWrite(entry, finding, row('2026-12-18'), now), null);
+
+    const reopened = planWrite(entry, finding, row('2026-12-10'), now);
+
+    assert.equal(reopened.data.status, 'open');
+    assert.equal(reopened.data.requested_on, null);
+});
+
+test('moving a date backwards does not reopen a settled row', () => {
+    const finding = classify(entry, unknown, now);
+    const { id, data } = planWrite({ loc, lastmod: '2026-12-20' }, finding, undefined, now);
+
+    assert.equal(planWrite(entry, finding, { id, version: 2, data: { ...data, status: 'done' } }, now), null);
+});
+
+test('a bare host and its slash are the same page', () => {
+    const home = { loc: 'https://artfct.dev/', lastmod: null };
+
+    assert.equal(classify(home, { ...indexed, googleCanonical: 'https://artfct.dev' }, now).state, 'healthy');
 });
 
 test('a row someone else created is never touched', () => {
