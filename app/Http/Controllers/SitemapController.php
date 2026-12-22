@@ -32,7 +32,7 @@ class SitemapController extends Controller
                 'loc' => route('blog.show', ['slug' => $post->slug]),
                 'priority' => '0.7',
                 'changefreq' => 'monthly',
-                'lastmod' => $post->date,
+                'lastmod' => $post->updated ?? $post->date,
             ];
         }
 

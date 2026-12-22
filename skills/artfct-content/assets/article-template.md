@@ -28,7 +28,7 @@ target: {{the query this page answers}}
 > {{A pull quote.}}
 
 ```bash
-npx add-mcp@latest <mcp-url> --name artfct --global
+/plugin marketplace add artfct-dev/artfct-plugin
 ```
 
 {{A figure is a fence whose info string is `figure` and whose body is one name. `break` and `loop` exist; an unknown name fails the render.}}
