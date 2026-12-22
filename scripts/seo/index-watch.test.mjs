@@ -39,7 +39,13 @@ test('the sitemap parser reads locations, optional dates and escaped characters'
     ]);
     assert.throws(() => parseSitemap('<html></html>'), /no URLs/);
     assert.throws(() => parseSitemap('<url><loc>nonsense</loc></url>'), /not a URL/);
-    assert.equal(parseSitemap(`<url><loc>${loc}</loc></url>`.repeat(2)).length, 1);
+    assert.deepEqual(
+        parseSitemap(
+            '<url><loc>https://artfct.dev</loc><lastmod>2026-12-17T10:00:00Z</lastmod></url>' +
+                '<url><loc>https://ARTFCT.dev/</loc></url>',
+        ),
+        [{ loc: 'https://artfct.dev/', lastmod: '2026-12-17' }],
+    );
 });
 
 test('a page crawled since it changed is healthy', () => {

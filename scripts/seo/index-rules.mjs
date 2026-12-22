@@ -59,13 +59,22 @@ export function parseSitemap(xml) {
         throw new Error('The sitemap lists no URLs.');
     }
 
-    for (const { loc } of entries) {
+    // One spelling per page and whole days, so every later comparison agrees.
+    const pages = new Map();
+
+    for (const { loc, lastmod } of entries) {
         if (!URL.canParse(loc)) {
             throw new Error('The sitemap lists an address that is not a URL.');
         }
+
+        const { href } = new URL(loc);
+        const day = lastmod?.slice(0, 10) ?? null;
+        const known = pages.get(href)?.lastmod ?? null;
+
+        pages.set(href, { loc: href, lastmod: (day ?? '') > (known ?? '') ? day : known });
     }
 
-    return [...new Map(entries.map((entry) => [entry.loc, entry])).values()];
+    return [...pages.values()];
 }
 
 /** Whether two addresses differ by more than spelling, such as a bare host's slash. */
