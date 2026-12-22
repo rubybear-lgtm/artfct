@@ -1,5 +1,9 @@
 <?php
 
+use App\Services\Blog\BlogContent;
+use App\Services\Blog\BlogRenderer;
+use Illuminate\Support\Facades\File;
+
 test('the sitemap includes the legal pages', function () {
     $response = test()->get(route('sitemap'));
 
@@ -73,5 +77,49 @@ test('every sitemap URL returns 200 with a matching canonical URL, valid JSON-LD
             $items = $byType['BreadcrumbList']['itemListElement'];
             expect(end($items)['item'])->toBe($loc);
         }
+    }
+});
+
+test('a refreshed post reports its updated date as lastmod and an untouched post its publish date', function () {
+    $directory = sys_get_temp_dir().'/artfct-sitemap-'.bin2hex(random_bytes(6));
+    File::makeDirectory($directory);
+
+    $draft = fn (string $slug, string $updated = ''): string => <<<MD
+---
+slug: {$slug}
+title: A post about a temporary subject
+description: A description of a temporary subject.
+date: 2030-01-01
+{$updated}
+tag: workflows
+published: true
+surface: explainer
+register: glean-formal
+target: a temporary question
+---
+
+A lead paragraph.
+
+## A section
+
+Some prose.
+MD;
+
+    try {
+        File::put($directory.'/refreshed.md', $draft('refreshed', 'updated: 2030-02-02'));
+        File::put($directory.'/untouched.md', $draft('untouched'));
+        app()->instance(BlogContent::class, new BlogContent(new BlogRenderer, $directory));
+
+        $xml = simplexml_load_string(test()->get(route('sitemap'))->assertOk()->getContent());
+        $lastmod = [];
+
+        foreach ($xml->url as $entry) {
+            $lastmod[(string) $entry->loc] = (string) $entry->lastmod;
+        }
+
+        expect($lastmod[route('blog.show', ['slug' => 'refreshed'])])->toBe('2030-02-02')
+            ->and($lastmod[route('blog.show', ['slug' => 'untouched'])])->toBe('2030-01-01');
+    } finally {
+        File::deleteDirectory($directory);
     }
 });

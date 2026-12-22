@@ -94,10 +94,15 @@ Before flipping `published: true`, verify all four gates:
 
 Drafts live in `skills/artfct-content/drafts/`, one Markdown file per page. Front matter
 is flat `key: value` between `---` fences, and every key the template lists is required;
-`lint` is the only optional one. An unknown key is an error naming the file, and so is a
+`lint` and `updated` are the only optional ones. An unknown key is an error naming the file, and so is a
 missing required key, so a typo fails loudly instead of shipping. `title` is the bare
 headline — the renderer appends ` — artfct` for the `<title>`, which is what keeps that string
 inside the 45-60 character band. The structured-data `headline` stays the bare headline.
+
+`updated: YYYY-MM-DD` marks a refresh. It sets the page's "Last updated" line, `dateModified` and
+the sitemap's `lastmod`, which Google trusts only while it stays accurate. Bump it when the
+answer, facts or structure change; leave it alone for typos and link tweaks. Never change `date`
+on a published post.
 
 That directory is what the application reads at request time, which is why the published
 page and the reviewed draft cannot disagree: the file is the only copy of the page and
