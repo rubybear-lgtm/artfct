@@ -16,9 +16,9 @@ Teams rarely lack the analysis they need. They lack the ability to find it, beca
 
 An agent produces a dashboard in an afternoon. That dashboard answers a question the team will ask again in three weeks, from a different tool, by a different person. Nothing about the workflow is broken, and nothing is lost in any obvious sense. The work is simply unavailable to anyone who did not watch it being made.
 
-The cause is structural rather than accidental. An AI tool indexes what it can see, which is its own conversations and its own files. A vendor has no commercial reason to index a competitor's output, so a report produced in Cursor stays invisible to an assistant running in Claude Code. The unit of memory is the tool, while the unit of work is the team.
+The cause is structural rather than accidental. An AI tool indexes what it can see, which is its own conversations and its own files. A vendor has no commercial reason to index a competitor's output, so a report produced in Cursor stays invisible to an assistant running in Claude Code — the boundary examined in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work). The unit of memory is the tool, while the unit of work is the team.
 
-The usual workaround is to copy the output somewhere shared. That works once. It depends on a person remembering to do it, and it produces a file with no record of how it was made or whether the numbers have since changed. Artfct records how each artifact was published and keeps a version history under one link, which is the subject of [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
+The usual workaround is to copy the output into a folder. That works once, and [Artfct vs. a shared drive folder](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder) compares where human file storage stops and agent search starts. A manual copy depends on a person remembering to file it, and it produces a file with no record of how it was made or whether the numbers have since changed. Artfct records how each artifact was published and keeps a version history under one link, which is the subject of [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
 
 ## What does a search actually match on?
 
@@ -54,7 +54,7 @@ The console serves people browsing rather than asking. Its list can be filtered 
 
 Yes, and the answer arrives through the same index. Someone describes what they are looking for without knowing a filename, and receives the matching artifacts with their sources attached.
 
-The store also answers inside Slack. A team member runs a search command and the results are returned privately to that person rather than posted to the channel, which keeps a half-formed question from becoming a public one. Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
+The store also answers inside Slack. A team member runs a search command and the results are returned privately to that person rather than posted to the channel, which keeps a half-formed question from becoming a public one. How cross-tool retrieval compares with single-vendor sharing is covered in [Artfct vs. your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing). Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
 
 A team that wants to try this first can start on the free plan, which is one person with monthly limits. A public page opens for anyone holding the link, with no account.
 

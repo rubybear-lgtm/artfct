@@ -16,7 +16,7 @@ Who sees what your AI makes is settled by a default rather than a decision: an a
 
 An artifact arrives with a sharing level already set. Three levels exist, and a publisher can name one or leave the default in place.
 
-Team is the default. Every member of the workspace can open the artifact, and every connected AI tool can find it through search. Private restricts it to the owner and to team administrators. Public means anyone holding the link can open it, with no account required.
+Team is the default. Every member of the workspace can open the artifact, and every connected AI tool can find it through search. That cross-tool reach is what closes the vendor boundary explained in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work). Private restricts it to the owner and to team administrators. Public means anyone holding the link can open it, with no account required.
 
 A team can also turn public links off entirely. An organization with a standing rule against open links sets that once, and a publish that asks for public is refused rather than quietly downgraded to something else. The [documentation](https://artfct.dev/docs) lists what a publish can ask for.
 
@@ -26,7 +26,7 @@ The owner of an artifact, or a team administrator, can change its sharing level 
 
 The change applies to links that already exist. A link minted while an artifact was visible to the team stops opening it as soon as the owner makes the artifact private. Access is re-checked on every request rather than trusted because a link was issued once, and the credential behind it is scoped to a single artifact.
 
-Sharing can be changed as many times as a team needs, and every change is recorded.
+Sharing can be changed as many times as a team needs, and every change is recorded. How those workspace-wide levels compare with vendor-managed sharing inside a single assistant is laid out in [Artfct vs. your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing).
 
 ## Can a teammate publish the next version?
 
@@ -52,7 +52,7 @@ For a team or private artifact, access instead requires a short-lived signed tok
 
 The practical effect is that one artifact cannot read another, even when both belong to the same team.
 
-For what belongs in a team library versus chat scrollback, see [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact). Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
+For how per-artifact access compares with folder-based file permissions, see [Artfct vs. a shared drive folder](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder). For what belongs in a team library versus chat scrollback, see [what is an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact). Setup for every supported tool is listed in the [full reference](https://artfct.dev/llms-full.txt).
 
 ## What this does not do
 

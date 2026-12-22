@@ -81,7 +81,7 @@ The third reason is approval cost. A drive needs no new vendor, no new access re
 
 Artfct earns its place when the work has already been made by a tool and will be read by one.
 
-The first sign is a store of rebuilt work. An engineer asks for an analysis a colleague produced last month and receives a second, slightly different one. The earlier page lived inside the tool that made it, and no other tool could see it. Each vendor indexes its own output, and a competitor's pages are not part of that index. Artfct is neutral storage for that gap, which neither the drive nor a single vendor fills.
+The first sign is a store of rebuilt work. An engineer asks for an analysis a colleague produced last month and receives a second, slightly different one. The earlier page lived inside the tool that made it, and no other tool could see it — the structural boundary covered in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work). Each vendor indexes its own output, and a competitor's pages are not part of that index. Artfct is neutral storage for that gap, which neither the drive nor a single vendor fills.
 
 The second sign is a question about origin. A model changes, a prompt is revised, a number is challenged in a review. A page that records the tool and the client that produced it gives that discussion a starting point.
 

@@ -18,7 +18,7 @@ An artifact is identified by its content rather than by the moment it was publis
 
 The identity is derived from the artifact as a whole: the files, their sizes, their content types, their hashes, and which file opens first. A change to any of those produces a different artifact, which is what makes the next case possible.
 
-The consequence is that a team does not accumulate three copies of a report because three people asked for it. Two links describing the same work resolve to the same page.
+The consequence is that a team does not accumulate three copies of a report because three people asked for it. Two links describing the same work resolve to the same page, limiting the duplication examined in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work).
 
 Nearly identical is not identical. A report regenerated with a new date in its header is a different artifact, because the bytes differ. The rule applies to the content as published rather than to the question that produced it.
 
@@ -26,7 +26,7 @@ Nearly identical is not identical. A report regenerated with a new date in its h
 
 A published artifact can be updated by naming it when the new version is published. The result is a new version of the same artifact rather than a new artifact, and the link people already hold keeps working.
 
-This is the difference between a link a team can put in a document and a link that has to be replaced whenever the numbers change. A dashboard referenced in a project brief stays referenced.
+This is the difference between a link a team can put in a document and a link that has to be replaced whenever the numbers change. A dashboard referenced in a project brief stays referenced. How that tool-independent address compares with links tied to one vendor's workspace is covered in [Artfct vs. your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing).
 
 Updating is deliberate rather than automatic. Nothing rewrites an artifact because a similar one arrived, and the publisher decides whether a change is a new version of the same work or a different piece of work entirely.
 
