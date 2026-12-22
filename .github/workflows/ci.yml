@@ -463,6 +463,9 @@ jobs:
       - name: Test staging scripts
         run: node --test scripts/staging/*.test.mjs
 
+      - name: Test the index watcher
+        run: node --test scripts/seo/*.test.mjs
+
   # Keep workflow YAML valid; actionlint must stay in CI (RUB-517 + RUB-518).
   actionlint:
     name: actionlint
