@@ -46,7 +46,7 @@ Running pstack across a multi-agent team exposed one gap in the default setup: *
 
 By default, `decisions.tsv` stays out of git to keep history clean, feature maps sit inside one tool's folder, and captures stay on whichever laptop ran the session (see [where pstack artifacts live](https://artfct.dev/blog/where-pstack-artifacts-live) for the full path map). That works fine when one engineer works in one tool.
 
-For an agent-first team, it throws away the compounding half of that 70% verification investment. The next morning, a teammate's Codex session cannot see yesterday's proof from Claude Code. A reviewer cannot inspect behavioral evidence without asking whose laptop still has the screenshot.
+For an agent-first team, it throws away the compounding half of that 70% verification investment. The next morning, a teammate's Codex session cannot see yesterday's proof from Claude Code. A reviewer cannot inspect behavioral evidence without asking whose laptop still has the screenshot. Even built-in sharing inside one AI tool stops at that vendor's boundary ([Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing)).
 
 That is why **`artfct-pstack`** ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is a natural evolution of pstack for agent-first teams. It is agent-agnostic, carries pstack's 62 skills and playbooks (`/poteto-mode`, `/poteto-help`), and adds `/publish-evidence` so verification artifacts move from local scratch paths into Artfct—a **team knowledge base for every AI tool**.
 
@@ -114,15 +114,21 @@ Because `artfct-pstack` is built as a portable plugin, the same 62 skills work a
 - **Pinned mode is OMP-only.** Pinned mode and OMP dialogs skip with a one-line note elsewhere.
 - **Local Cursor plugins vs. Cloud Agents.** Local Cursor installs (`~/.cursor/plugins/local/artfct` and `--plugin-dir ./artfct-pstack`) run in desktop Cursor; hosted Cloud Agents load only plugins installed for an account or team.
 
-## Credit where it's due
+## What is the difference between artfct-pstack and pstack?
 
-pstack is Lauren Tan's work ([poteto](https://github.com/poteto)), MIT licensed, at [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack). `artfct-pstack` adapts those skills and playbooks under the same MIT license (`LICENSE` and `NOTICE`) and adds setup and publishing. It is an independent add-on—not official pstack, not a rebrand, and not endorsed by Cursor or Lauren Tan.
+[pstack](https://github.com/cursor/plugins/tree/main/pstack) is Lauren Tan's (`poteto`) MIT-licensed plugin in `cursor/plugins/pstack`. Official pstack runs in Cursor and Claude Code and keeps verification outputs (`decisions.tsv`, feature maps, and captures) on local paths.
+
+`artfct-pstack` ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is Artfct's own adaptation and integration of pstack's 62 skills and playbooks under the same MIT license (`LICENSE` and `NOTICE`), built and maintained by Artfct rather than as a generic community port. It adds `/setup-artfct`, `/setup-pstack-omp`, and `/publish-evidence` so proof publishes to a shared Artfct workspace. It is an independent add-on—not official pstack, not a rebrand, and not endorsed by Cursor or Lauren Tan.
 
 ## Questions
 
 ### Why do artifacts matter so much in pstack?
 
 In Lauren Tan's Trust Pyramid, deterministic guardrails handle syntax and architecture so human review shrinks to inspecting behavioral artifacts—recordings, screenshots, statecharts, decision trails, and proofs. Publishing those artifacts to Artfct lets your whole team and every connected agent review and build on them.
+
+### Is artfct-pstack a community port of pstack?
+
+No. `artfct-pstack` is Artfct's own MIT-licensed adaptation and integration of Lauren Tan's pstack workflow in `artfct-dev/artfct-pstack`, built to publish pstack evidence into shared Artfct workspaces. It is not official pstack and is not endorsed by Cursor or Lauren Tan.
 
 ### How does Artfct use pstack internally?
 

@@ -1,9 +1,9 @@
 ---
 slug: what-is-an-ai-artifact
-title: What is an AI artifact? Meaning and examples
-description: An AI artifact is finished work an AI tool made that someone else can open: a report, table or dashboard. Meaning, examples, and how teams share them.
+title: What is an AI artifact? Definition and examples
+description: An AI artifact is a finished, standalone output an AI creates—a report, table, or dashboard. See examples, Claude Artifacts comparison, and team management.
 date: 2026-10-01
-updated: 2026-12-17
+updated: 2026-12-21
 tag: explainers
 published: true
 surface: explainer
@@ -11,7 +11,7 @@ register: glean-formal
 target: AI artifact
 ---
 
-An AI artifact is a finished piece of work an AI tool produced that a person can open and use without the chat that made it: a report, a table, a dashboard, a document or an interactive page. The chat itself is not an artifact, and neither are an assistant's memory notes. The British spelling is "AI artefact", with the same meaning.
+An AI artifact is a finished, standalone deliverable produced by an AI tool—such as a report, table, dashboard, document, or interactive page—that a person can open and use without reading the chat that made it. Neither the conversation transcript nor an assistant's background memory is an artifact. In British English, the term is spelled "AI artefact".
 
 ## What are examples of AI artifacts?
 
@@ -27,8 +27,6 @@ For an example, open this public [Team digest preview](https://artfct.dev/a/wlau
 | **Decision brief or memo** | A short document states what was decided and why, without forcing readers through chat scrollback. |
 | **Clickable mockup or prototype** | A working HTML page lets product, design, and engineering review a layout together before building it. |
 
-Some AI apps use the word for a specific feature. Anthropic's [Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them), for example, are pages, documents and interactive tools made with Claude, which can be shared by link. In software engineering, "artifact" can also mean a compiled build package, which is a separate idea.
-
 ## How is an AI artifact different from a chat transcript?
 
 A conversation with an AI assistant is thinking out loud. The transcript holds the original question, the false starts, the follow-up edits, and the final answer—useful to the person who ran the session, and exhausting for anyone else who has to figure out which message ended up mattering.
@@ -43,15 +41,44 @@ AI memory is an input. Many assistants store a short list of facts, preferences,
 
 An AI artifact is an output. It is the finished report, table, or mockup created for a human reader who may never know which AI tool made it. Memory is addressed to a future model call; an artifact is addressed to a person. Relying on memory alone leaves a team with on-brand replies and nothing concrete to share, review, or link back to.
 
-## How do teams manage AI artifacts across tools?
+## Claude Artifacts vs. generic AI artifacts
 
-Many teams use more than one AI product. A marketer drafts a campaign brief in Claude, a product manager builds a pricing comparison in ChatGPT, and an engineer writes a technical spec in Cursor. A week later, finding any of it means remembering who made it and in which tool.
+The phrase "AI artifact" is used in two different ways, and keeping them separate prevents confusion when evaluating tools.
 
-Practical AI artifact management comes down to three habits:
+- **Generic AI artifact (the category).** Any finished, standalone output an AI tool produces for a human reader—a report from ChatGPT, a schema comparison from Codex, a clickable prototype from Cursor, or an audit dashboard from Antigravity. It does not depend on any single vendor.
+- **Claude Artifacts (a product feature).** Anthropic's [Claude Artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them) is a built-in feature inside Claude that renders pages, documents, and interactive tools beside the conversation and lets users share them by link under Anthropic's organization controls.
 
-- **Keep one link for each piece of work.** Update the original instead of sending a new copy. In Artfct, an update keeps the same link and earlier versions stay available ([one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
-- **Decide who can see it.** In Artfct, an artifact is visible to the team by default and can be made private or, where the team allows it, public. Permission to view and permission to edit are separate ([who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes)).
-- **Search before starting something new.** Check whether the work already exists, and ask AI tools to check too. In Artfct, people and connected AI tools search the same library, by meaning as well as by exact words.
+| Term | Scope | Who can search it | Typical example |
+| --- | --- | --- | --- |
+| **Generic AI artifact** | Any finished output from any AI tool | Depends on where the team publishes it | A quarterly report, mockup, or audit table |
+| **Claude Artifacts** | Built-in sharing inside Anthropic's Claude | Users inside the same Claude product or organization | An interactive page rendered in Claude's side panel |
+| **Software build artifact** | Compiled output of a CI/CD pipeline | Package registries and build systems | A container image, binary, or compiled bundle |
+
+Claude's native controls work well for teams operating exclusively inside Claude. The boundary is structural rather than a missing setting: each vendor indexes its own workspace and does not index a competitor's output. When an organization works across Claude, ChatGPT, Codex, Cursor, and Copilot, a vendor-neutral library keeps finished deliverables findable across every tool. For the full side-by-side breakdown, see [Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing).
+
+## Is it spelled AI artifact or AI artefact—and what is Artfct?
+
+Readers in the United States write **AI artifact**, while readers in the United Kingdom, Australia, and other Commonwealth countries write **AI artefact**. The British spelling is "AI artefact", with the same meaning. Both refer to the same standalone, finished output generated by an AI assistant, and both are distinct from archaeological artefacts or compiled software build artifacts.
+
+**Artfct** (`artfct.dev`)—spelled without the "i" and "a"—is a specific product, not a spelling variant. Artfct is a cross-tool team library built to store, version, share, and search finished AI artifacts published from connected tools such as Claude, ChatGPT, Cursor, Claude Code, Codex, VS Code (Copilot), and Antigravity.
+
+## What is AI artifact management?
+
+Once a team uses more than one AI product, finished deliverables fragment quickly. A marketer drafts a campaign brief in Claude, a product manager builds a pricing comparison in ChatGPT, and an engineer publishes a verification report from Cursor or Codex. A week later, locating the right version means remembering who generated it, in which vendor's account, and under what filename.
+
+AI artifact management is the practice of treating finished AI outputs as durable team records rather than throwaway chat attachments. Unlike dropping exports into a general folder—which is organized for human browsing rather than agent retrieval (see [Artfct vs a shared drive: what works better](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder))—effective artifact management rests on three operational pillars:
+
+### Versioning without broken links
+
+Teams lose trust when three slightly different copies of the same report circulate in Slack. Updating an artifact in place keeps one canonical URL live across docs, tickets, and decks. In Artfct, publishing identical content twice resolves to the same artifact rather than creating a duplicate, and publishing a revision updates the existing link while retaining earlier versions for listing and restore ([one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history)). Conditional version checks (`base_version`) also prevent an agent from silently overwriting a colleague's newer update.
+
+### Team search across AI tools
+
+Preventing duplicate work requires search that both people and connected AI agents can query before starting a new task. In workspaces with indexing enabled, Artfct combines semantic similarity with keyword matching—weighted by recency, view activity, and pinned collections—so a teammate or an agent in another tool can locate prior work by topic and read its extracted text without switching apps ([finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made)).
+
+### Sharing and access control across tools
+
+Finished AI work often carries internal numbers, product plans, or customer context that should not default to the open web. In Artfct, published artifacts default to **team** visibility, can be narrowed to **private**, or—when allowed by workspace policy—opened as **public** links; administrators can disable public links across the entire team ([who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes)). Edit permission stays separate from view access, each tool connection requests named OAuth scopes rather than blanket access, and every HTML artifact renders on an isolated origin so one page's script cannot read another's.
 
 Artfct is one way to keep finished work from ChatGPT, Claude, Cursor, Codex and other connected tools in one library. Engineering teams can read [how to share Claude Code or Codex output](https://artfct.dev/blog/share-claude-code-codex-output-with-team) or [how to share GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team).
 

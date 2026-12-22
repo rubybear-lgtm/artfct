@@ -1,7 +1,7 @@
 ---
 slug: share-github-copilot-output-with-team
 title: Share GitHub Copilot output with your team
-description: GitHub Copilot in VS Code, Antigravity, and Claude Code produce reports, mockups, and proofs outside code diffs. Share finished output on one team link.
+description: GitHub Copilot in VS Code, Copilot in the terminal, and Antigravity produce reports, mockups, and proofs outside code diffs. Share finished output on one link.
 date: 2026-12-17
 tag: workflows
 published: true
@@ -10,7 +10,7 @@ register: glean-formal
 target: share github copilot output with team
 ---
 
-To share output from GitHub Copilot in VS Code, Antigravity or Claude Code, keep code in pull requests and publish everything else, such as audit reports, test evidence and UI mockups, to a shared library such as Artfct. Reviewers open one link, and other connected agents can search and cite the work.
+To share output from GitHub Copilot in VS Code, Copilot in the terminal, or Antigravity, keep code in pull requests and publish everything else—such as audit reports, test evidence, and UI mockups—to a shared library such as Artfct. Reviewers open one link, and other connected agents can search and cite the work.
 
 ## Why do editor and background agent outputs get missed?
 
@@ -18,7 +18,7 @@ Modern coding workflows split work across tools. One engineer uses GitHub Copilo
 
 Left in local scratch folders or long pull-request threads, that work is hard to review and easy for the next agent to miss. After the pull request merges, few people go back to look for it.
 
-## How do teams share output from Copilot, Antigravity, and Claude Code?
+## How do teams share output from Copilot and Antigravity?
 
 Different outputs call for different channels:
 
@@ -34,15 +34,28 @@ Different outputs call for different channels:
 | Interactive mockups, audits, and verification proof | Shared team library (Artfct) | Renders in a browser, keeps version history, searchable by other agents |
 | Raw debugging trail | Local export | Captures intermediate tool turns without cluttering team docs |
 
-## How do you connect VS Code Copilot, Antigravity, and Claude Code?
+## How does Artfct compare to PR comments, Gists, and Copilot Spaces?
 
-All three tools install the same [Artfct plugin](https://github.com/artfct-dev/artfct-plugin) and sign in once through the browser. A free account covers one person; shared team workspaces require a paid plan or a 90-day trial ([plans and pricing](https://artfct.dev/#plans)).
+GitHub already offers several places to store notes and context around code, and each serves a distinct role alongside a shared artifact library:
+
+| Option | Primary job | Renders interactive HTML | Cross-tool agent search | Versioning and access |
+| --- | --- | --- | --- | --- |
+| **GitHub PR comments** | Line-level code review discussion | No (Markdown and static images) | Scoped to GitHub repositories and tools with repository access | Tied to the pull request thread and repository permissions |
+| **GitHub Gists** | Quick code snippets and single-file notes | No (raw or Markdown preview, not hosted interactive pages) | Not indexed across external AI tools by default | Git-backed revisions; public or secret links rather than workspace team roles |
+| **GitHub Copilot Spaces** | Curated repository files, docs, and instructions that ground Copilot answers | No (input context hub rather than a rendered deliverable viewer) | Built for GitHub Copilot inside GitHub rather than external vendors such as Claude or ChatGPT | Personal or GitHub organization sharing; linked repository files stay current |
+| **Artfct** | Finished, standalone deliverables (reports, dashboards, mockups, verification proofs) | Yes (HTML pages and multi-file bundles open on isolated per-artifact origins) | Yes, across connected MCP clients (VS Code Copilot, Copilot in the terminal, Antigravity, Claude, Codex, ChatGPT, and Cursor) | Versioned updates on one link; private, team, or admin-controlled public access |
+
+In practice, these channels complement one another rather than compete: pull request comments hold diff feedback, Copilot Spaces curate ongoing repository context for Copilot, Gists hold quick snippets, and Artfct holds finished rendered deliverables that people and agents across vendors need to open and cite.
+
+## How do you connect VS Code Copilot, Copilot in the terminal, and Antigravity?
+
+All three tools install the same [Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5) ([artfct-dev/artfct-plugin](https://github.com/artfct-dev/artfct-plugin)) and sign in once through the browser. A free account covers one person; shared team workspaces require a paid plan or a 90-day trial ([plans and pricing](https://artfct.dev/#plans)).
 
 1. **VS Code (GitHub Copilot).** Follow the [VS Code setup guide](https://artfct.dev/connect/connect-vscode) to install the plugin from source and sign in.
-2. **Antigravity.** Follow the [Antigravity setup guide](https://artfct.dev/connect/connect-antigravity) to install the plugin and approve browser sign-in.
-3. **Claude Code.** Follow the [Claude Code setup guide](https://artfct.dev/connect/connect-claude-code) to install the plugin and authenticate from `/mcp`.
+2. **GitHub Copilot in the terminal.** Follow the [GitHub Copilot setup guide](https://artfct.dev/connect/connect-copilot) to install the plugin from its repository and approve browser sign-in.
+3. **Antigravity.** Follow the [Antigravity setup guide](https://artfct.dev/connect/connect-antigravity) to install the plugin and approve browser sign-in.
 
-Teams using Kiro, Windsurf, Zed, OpenCode, or GitHub Copilot in the terminal can connect to the same workspace from the [agent setup hub](https://artfct.dev/connect).
+Teams running terminal agents such as Claude Code or Codex can follow [how to share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team), and teams using Kiro, Windsurf, Zed, or OpenCode can connect to the same workspace from the [agent setup hub](https://artfct.dev/connect).
 
 ## How does the handoff work across editors and autonomous runs?
 

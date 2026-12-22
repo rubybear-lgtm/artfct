@@ -24,7 +24,7 @@ In Codex, `/export` saves the conversation as Markdown, and session logs stay on
 
 Check a session before sharing it, because it can include file contents, command output and any credentials that appeared along the way. A transcript helps an engineer who needs the debugging trail, but it is slow reading for everyone else.
 
-**A built-in Claude artifact** fits a team that works mainly in Claude. Claude Code can publish a page, update it at the same link, and [share it](https://code.claude.com/docs/en/artifacts) with the organization or, where allowed, with anyone who has the link. The limit is reach: it sits in Claude's own library, so it is not part of a search shared with teammates' agents in Codex or Cursor.
+**A built-in Claude artifact** fits a team that works mainly in Claude. Claude Code can publish a page, update it at the same link, and [share it](https://code.claude.com/docs/en/artifacts) with the organization or, where allowed, with anyone who has the link. The limit is reach: it sits in Claude's own library, so it is not part of a search shared with teammates' agents in Codex or Cursor (see [Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing)).
 
 **A static web host** fits a public page the team is willing to deploy itself. It adds a separate upload step, and access control and search across the team's other work have to be set up separately.
 
@@ -44,12 +44,12 @@ For the line between raw chat history and a finished deliverable, see [what is a
 
 ## How do you share Claude Code or Codex output through Artfct?
 
-Sharing finished output across tools takes one plugin install per agent and a browser sign-in—nothing to host yourself and no API key to paste. A free Artfct account covers one person; shared team workspaces require a paid plan or a 90-day trial ([plans and pricing](https://artfct.dev/#plans)).
+Sharing finished output across tools takes one install of [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5) per agent and a browser sign-in—nothing to host yourself and no API key to paste. A free Artfct account covers one person; shared team workspaces require a paid plan or a 90-day trial ([plans and pricing](https://artfct.dev/#plans)).
 
 1. **Connect Claude Code and Codex to the same workspace.** Follow the [Claude Code setup guide](https://artfct.dev/connect/connect-claude-code) and the [Codex setup guide](https://artfct.dev/connect/connect-codex). Each one installs a plugin and opens a browser sign-in.
 2. **Publish the finished output.** Ask Claude Code or Codex to publish the report, mockup, table, or decision brief to Artfct. The agent saves the deliverable and returns a team-scoped link that opens in any browser after sign-in.
 3. **Update in place when the work changes.** The owner, or a teammate who has been given edit access, publishes a revision to the same link. A link already pasted in Slack or a pull request then opens the latest version, and earlier versions stay in the history.
-4. **Let the next agent search and cite it.** A colleague in Codex, Claude Code, Cursor, or ChatGPT asks their agent to check what the team already published. The agent finds the link and reads the text directly, rather than rebuilding the same analysis from scratch. Teams running verification workflows use the same pattern to keep proof attached to pull requests, as described in [artfct-pstack](https://artfct.dev/blog/artfct-pstack).
+4. **Let the next agent search and cite it.** A colleague in Codex, Claude Code, Cursor, or ChatGPT asks their agent to check what the team already published. The agent finds the link and reads the text directly, rather than rebuilding the same analysis from scratch or contradicting earlier team decisions ([stopping AI tools from contradicting each other](https://artfct.dev/blog/stop-ai-tools-contradicting-each-other)). Teams running verification workflows use the same pattern to keep proof attached to pull requests, as described in [artfct-pstack](https://artfct.dev/blog/artfct-pstack).
 
 ## What about teammates using Cursor, ChatGPT, Claude app, or VS Code?
 
@@ -62,6 +62,16 @@ Many teams do not stop at terminal agents. Every tool on the [agent setup hub](h
 | **Claude app & Cowork** | Artfct plugin from `artfct-dev/artfct-plugin` | [Connect Claude app](https://artfct.dev/connect/connect-claude) |
 | **VS Code (Copilot)** | Install plugin from source (`https://github.com/artfct-dev/artfct-plugin`) | [Connect VS Code](https://artfct.dev/connect/connect-vscode) |
 | **Antigravity** | Artfct plugin install via `agy` | [Connect Antigravity](https://artfct.dev/connect/connect-antigravity) |
+
+## Artfct vs. Artifacts (tryartifacts.com)
+
+Teams evaluating MCP publishing tools for Claude Code or Codex sometimes encounter both **Artfct** (`artfct.dev`) and **Artifacts** (`tryartifacts.com`). Both connect to coding agents over remote MCP so outputs leave the terminal, but they solve different problems.
+
+**Artifacts (`tryartifacts.com`)** is a collaborative workspace for structured, editable files—such as spreadsheets with live formulas, slide decks, documents, and boards—where teammates edit items directly in the browser, mention an agent for revisions, and export to office formats.
+
+**Artfct (`artfct.dev`)** is a versioned, searchable team library for finished deliverables—self-contained HTML reports, dashboards, interactive mockups, verification proofs, and multi-file web bundles. Pages open read-only on isolated per-artifact origins, updates keep one stable link with version history and threaded comments, and connected agents across vendors search the library before starting related work. Artfct is intentionally not a collaborative document editor.
+
+Choose Artifacts (`tryartifacts.com`) when a team needs live co-editing on structured office files; choose Artfct when a team needs a governed, cross-tool library of finished web deliverables and verification evidence.
 
 ## Which other cross-tool workflows use the same pattern?
 

@@ -49,7 +49,7 @@ dataset('blog articles', [
     ],
     'what-is-an-ai-artifact' => [
         'what-is-an-ai-artifact',
-        'What is an AI artifact? Meaning and examples',
+        'What is an AI artifact? Definition and examples',
         'The British spelling is "AI artefact", with the same meaning.',
     ],
     'share-claude-code-codex-output-with-team' => [
