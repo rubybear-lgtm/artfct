@@ -54,6 +54,8 @@ The next time someone asked Cursor to draft comparison copy, it pulled the brief
 
 Reviewers click once and see exactly where the copy came from.
 
+If you want that check-before-writing habit bundled instead of hand-writing rules files, [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5) adds shared skills, the Librarian, and session reminders or grounding rules across supported tools.
+
 ```figure
 loop
 ```

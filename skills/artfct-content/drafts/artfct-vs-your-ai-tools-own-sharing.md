@@ -22,7 +22,7 @@ The boundary is the vendor. A product indexes its own conversations, its own fil
 
 ## What is Artfct for?
 
-Artfct is a record of what a team's agents built. An artifact is a page, a report, a table or a document that an AI already made; Artfct stores it, shares it, and lets the next agent find it. It does not write the work, and it does not edit it.
+Artfct is a record of what a team's agents built. An artifact is a finished page, report, table or document that an AI already made; [what counts as an AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact) separates those deliverables from chat scrollback. Artfct stores the work, shares it, and lets the next agent find it. It does not write the work, and it does not edit it.
 
 There is one way in: the hosted server, added to a tool once and signed into once. Claude Code, Codex, OpenCode and Antigravity are verified against staging. ChatGPT, Cursor, VS Code, Windsurf and Zed have documented setup that has not been tested against staging, and any other client that can reach a remote server can follow the same path. A tool that can only run programs on the same machine cannot connect, because the server is hosted rather than installed.
 
@@ -34,7 +34,7 @@ A vendor indexes what it can observe, which is its own product. No laboratory wi
 
 The behavior this meets is ordinary rather than exotic. [Survey work published by the Pragmatic Engineer in 2026](https://newsletter.pragmaticengineer.com/p/ai-tooling-2026) found that most engineers juggle two to four AI tools at once, and [JetBrains reported in August 2026](https://blog.jetbrains.com/research/2026/08/ai-coding-agent-adoption-2026/) that 90% of professional developers use an AI coding agent weekly, with 68% using one daily. Adoption of that shape produces two histories per team, and neither history answers a question asked in the other product.
 
-Memory accumulates per product, while the work belongs to the team. That mismatch is what an artifact record is designed to close, and it is the axis on which the rest of this comparison turns.
+Memory accumulates per product, while the work belongs to the team — the structural boundary examined in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work). That mismatch is what an artifact record is designed to close, and it is the axis on which the rest of this comparison turns.
 
 ## Who can open an artifact, and who administers the controls?
 

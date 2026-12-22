@@ -56,7 +56,7 @@ This is the fair objection, and the honest answer begins with a concession. Duri
 
 Those controls are real, and a platform lead who has configured them will not be persuaded by a pitch that denies they exist. What they govern is one vendor's output, inside one vendor's workspace. The controls stop at the edge of the product that shipped them.
 
-The structural problem is subtler than an absence of controls. No lab will index a competitor's output, because the index is the vendor's own product. Anthropic indexing Cursor's artifacts is not a feature that is running late; it is competitively incoherent. The gap lives between products, and every product boundary reproduces it.
+The structural problem is subtler than an absence of controls. No lab will index a competitor's output, because the index is the vendor's own product. Anthropic indexing Cursor's artifacts is not a feature that is running late; it is competitively incoherent. The gap lives between products, and every product boundary reproduces it. Where single-vendor controls are enough and where a cross-tool record takes over is laid out in [Artfct vs. your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing).
 
 ## What would make cross-tool visibility possible?
 
@@ -66,7 +66,7 @@ Pairwise integration does not scale. Three tools need three connections, and fiv
 
 Artfct is one implementation of that shape. Its connection is a hosted, authenticated server that every supported tool reaches in the same way. One person on the team adds it and signs in once, and members install nothing. Claude Code, Codex, OpenCode and Antigravity are verified against staging, while several other tools, including Claude, ChatGPT, Cursor, VS Code, Windsurf and Zed, have setup paths that are documented rather than tested.
 
-Two audiences then share one record instead of two copies of it. A teammate opens an artifact from a link or from Slack, and a connected agent finds the same artifact through retrieval. The [documentation](https://artfct.dev/docs) lists what each connection exposes.
+Two audiences then share one record instead of two copies of it. A teammate opens an artifact from a link or from Slack, and a connected agent finds the same artifact through retrieval. Why a human file folder does not solve that retrieval gap is compared in [Artfct vs. a shared drive folder](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder). The [documentation](https://artfct.dev/docs) lists what each connection exposes.
 
 ## How does a team keep the version people trust on top?
 

@@ -56,11 +56,18 @@ interface Guide extends SetupPath {
     fallback?: SetupPath;
 }
 
+interface ReadingGuide {
+    slug: string;
+    title: string;
+    summary: string;
+}
+
 interface ConnectShowProps {
     meta: { title: string; description: string };
     guide: Guide;
     mcpUrl: string;
     prompt: string;
+    reading: ReadingGuide[];
     related: AgentCard[];
     troubleshooting: Array<{ name: string; type: string; note: string }>;
 }
@@ -428,6 +435,7 @@ export default function ConnectShow({
     meta,
     guide,
     prompt,
+    reading,
     related,
     troubleshooting,
 }: ConnectShowProps) {
@@ -471,7 +479,10 @@ export default function ConnectShow({
                             </p>
                         )}
                         <h1 className="mt-1 mb-2 font-serif text-[clamp(36px,5vw,56px)] leading-[1.04] font-normal tracking-[-0.015em] text-balance">
-                            Connect {agentName(guide.label)}{' '}
+                            Connect{' '}
+                            {guide.id === 'connect-other'
+                                ? 'any other agent'
+                                : agentName(guide.label)}{' '}
                             <span className="text-muted-foreground">
                                 to Artfct
                             </span>
@@ -586,6 +597,38 @@ export default function ConnectShow({
                                 ))}
                             </div>
                         </Section>
+
+                        {reading.length > 0 && (
+                            <Section
+                                id="guides"
+                                title="Guides for this setup"
+                                lede={`More on sharing and organizing what ${guide.id === 'connect-other' ? 'your agent' : name} publishes to Artfct.`}
+                            >
+                                <ul className="grid gap-3">
+                                    {reading.map((post) => (
+                                        <li
+                                            key={post.slug}
+                                            className="rounded-xl border border-border bg-paper p-4 transition-colors hover:border-primary/40"
+                                        >
+                                            <Link
+                                                href={
+                                                    blogRoutes.show(post.slug)
+                                                        .url
+                                                }
+                                                className="group block"
+                                            >
+                                                <span className="font-semibold text-foreground transition-colors group-hover:text-primary">
+                                                    {post.title}
+                                                </span>
+                                                <p className="mt-1 text-sm text-muted-foreground">
+                                                    {post.summary}
+                                                </p>
+                                            </Link>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Section>
+                        )}
 
                         <Section
                             id="pstack"
