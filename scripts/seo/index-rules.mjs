@@ -121,35 +121,53 @@ export function shouldSubmitSitemap(entries, known) {
 }
 
 /**
+ * What Google's last crawl found wrong with the page itself, if anything.
+ *
+ * @param {SitemapEntry} entry
+ * @param {IndexStatus} status
+ */
+function pageProblem(entry, status) {
+    if (status.indexingState?.startsWith('BLOCKED')) {
+        return `Google sees a noindex rule (${status.indexingState}).`;
+    }
+
+    if (status.pageFetchState && !FETCHABLE.has(status.pageFetchState)) {
+        return `Google could not fetch the page (${status.pageFetchState}).`;
+    }
+
+    if (isOtherPage(status.googleCanonical, entry.loc)) {
+        return `Google chose another canonical: ${status.googleCanonical}`;
+    }
+
+    if (isOtherPage(status.userCanonical, entry.loc)) {
+        return `The page declares another canonical: ${status.userCanonical}`;
+    }
+
+    return null;
+}
+
+/**
  * @param {SitemapEntry} entry
  * @param {IndexStatus} status
  * @param {Date} now
  * @returns {Finding}
  */
 export function classify(entry, status, now) {
-    // None of these is fixed by asking Google to crawl again.
+    // Google cannot crawl past robots.txt, so this one holds whatever the dates say.
     if (status.robotsTxtState === 'DISALLOWED') {
         return { state: 'problem', reason: 'robots.txt blocks this page.' };
     }
 
-    if (status.indexingState?.startsWith('BLOCKED')) {
-        return { state: 'problem', reason: `Google sees a noindex rule (${status.indexingState}).` };
-    }
-
-    if (status.pageFetchState && !FETCHABLE.has(status.pageFetchState)) {
-        return { state: 'problem', reason: `Google could not fetch the page (${status.pageFetchState}).` };
-    }
-
-    if (isOtherPage(status.googleCanonical, entry.loc)) {
-        return { state: 'problem', reason: `Google chose another canonical: ${status.googleCanonical}` };
-    }
-
-    if (isOtherPage(status.userCanonical, entry.loc)) {
-        return { state: 'problem', reason: `The page declares another canonical: ${status.userCanonical}` };
-    }
-
     const crawledOn = status.lastCrawlTime?.slice(0, 10) ?? null;
     const changedOn = entry.lastmod?.slice(0, 10) ?? null;
+    const cause = pageProblem(entry, status);
+
+    // Asking Google to crawl again fixes none of these, unless the page changed
+    // after the crawl that found them: then they describe a version that is gone.
+    if (cause && !(crawledOn && changedOn && crawledOn < changedOn)) {
+        return { state: 'problem', reason: cause };
+    }
+
     const isIndexed = status.verdict === 'PASS';
     const isStale = changedOn !== null && (crawledOn === null || crawledOn < changedOn);
 
@@ -225,6 +243,8 @@ export function planWrite(entry, finding, row, now) {
         title: `${isRequest ? 'Request indexing' : 'Fix indexing'}: ${new URL(entry.loc).pathname}`,
         target_urls: entry.loc,
         page_lastmod: entry.lastmod,
+        // Request reasons carry dates that move, so only a problem has a cause.
+        cause: isRequest ? null : finding.reason,
         evidence: `${finding.reason} Checked ${today}.`,
         rationale: isRequest
             ? 'In Search Console, inspect this URL and click Request indexing once. Then set status to in_progress and requested_on to the date. Do not repeat it: repeat requests do not speed Google up.'
@@ -249,7 +269,10 @@ export function planWrite(entry, finding, row, now) {
         (row.data.status === 'done' && row.data.closed_by !== OWNER);
     const needsUpdate =
         isNewVersion ||
-        (!isSettledByPerson && (row.data.status === 'done' || row.data.category !== category));
+        (!isSettledByPerson &&
+            (row.data.status === 'done' ||
+                row.data.category !== category ||
+                (row.data.cause ?? null) !== data.cause));
 
     return needsUpdate ? { type: 'update', id, version: row.version, data } : null;
 }

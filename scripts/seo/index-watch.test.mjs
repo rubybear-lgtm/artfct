@@ -94,6 +94,46 @@ test('causes a recrawl cannot fix are problems, never requests', () => {
     }
 });
 
+test('a cause found before the page changed is waited out, then queued', () => {
+    for (const cause of [
+        { googleCanonical: 'https://artfct.dev/blog/other' },
+        { indexingState: 'BLOCKED_BY_META_TAG' },
+        { pageFetchState: 'NOT_FOUND' },
+    ]) {
+        const status = { ...indexed, verdict: 'NEUTRAL', lastCrawlTime: '2026-12-09T10:00:00Z', ...cause };
+
+        assert.equal(classify(entry, status, new Date('2026-12-20T00:00:00Z')).state, 'waiting');
+        assert.equal(classify(entry, status, now).state, 'request');
+        assert.equal(classify({ loc, lastmod: null }, status, now).state, 'problem');
+    }
+
+    const blocked = { ...indexed, lastCrawlTime: '2026-12-09T10:00:00Z', robotsTxtState: 'DISALLOWED' };
+
+    assert.equal(classify(entry, blocked, now).state, 'problem');
+});
+
+test('a page fixed by hand comes back as a request, not as the old problem', async () => {
+    const noindex = { ...indexed, verdict: 'NEUTRAL', indexingState: 'BLOCKED_BY_META_TAG' };
+    const broken = planWrite({ loc, lastmod: '2026-12-10' }, classify({ loc, lastmod: '2026-12-10' }, noindex, now), undefined, now);
+    const fixed = { loc, lastmod: '2026-12-20' };
+    const row = { id: broken.id, version: 2, data: { ...broken.data, status: 'done' } };
+
+    assert.equal(planWrite(fixed, classify(fixed, noindex, now), row, now).data.category, 'Indexing queue');
+});
+
+test('an open problem row follows a new cause, and a settled one does not', () => {
+    const finding = (cause) => classify(entry, { ...indexed, verdict: 'NEUTRAL', ...cause }, now);
+    const noindex = finding({ indexingState: 'BLOCKED_BY_META_TAG' });
+    const canonical = finding({ googleCanonical: 'https://artfct.dev/blog/other' });
+    const { id, data } = planWrite(entry, noindex, undefined, now);
+    const row = (status) => ({ id, version: 2, data: { ...data, status } });
+
+    assert.equal(planWrite(entry, noindex, row('open'), now), null);
+    assert.match(planWrite(entry, canonical, row('open'), now).data.evidence, /another canonical/);
+    assert.equal(planWrite(entry, canonical, row('in_progress'), now), null);
+    assert.equal(planWrite(entry, canonical, row('done'), now), null);
+});
+
 test('a row is created once, then left alone while the request is pending', () => {
     const finding = classify(entry, unknown, now);
     const created = planWrite(entry, finding, undefined, now);
