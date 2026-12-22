@@ -39,6 +39,18 @@ test('the sitemap parser reads locations, optional dates and escaped characters'
     ]);
     assert.throws(() => parseSitemap('<html></html>'), /no URLs/);
     assert.throws(() => parseSitemap('<url><loc>nonsense</loc></url>'), /not a URL/);
+    assert.throws(
+        () => parseSitemap(`<url><loc></loc></url><url><loc>${loc}</loc></url>`),
+        /not a URL/,
+    );
+
+    for (const day of ['2026-13-40', '2026-02-30', '2026-1-5', '20261217']) {
+        assert.throws(
+            () => parseSitemap(`<url><loc>${loc}</loc><lastmod>${day}</lastmod></url>`),
+            /not a date/,
+        );
+    }
+
     assert.deepEqual(
         parseSitemap(
             '<url><loc>https://artfct.dev</loc><lastmod>2026-12-17T10:00:00Z</lastmod></url>' +

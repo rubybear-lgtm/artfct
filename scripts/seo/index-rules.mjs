@@ -52,8 +52,7 @@ export function parseSitemap(xml) {
         .map(([, block]) => ({
             loc: read(block, 'loc'),
             lastmod: read(block, 'lastmod'),
-        }))
-        .filter((entry) => entry.loc !== null);
+        }));
 
     if (entries.length === 0) {
         throw new Error('The sitemap lists no URLs.');
@@ -63,18 +62,30 @@ export function parseSitemap(xml) {
     const pages = new Map();
 
     for (const { loc, lastmod } of entries) {
-        if (!URL.canParse(loc)) {
+        if (loc === null || !URL.canParse(loc)) {
             throw new Error('The sitemap lists an address that is not a URL.');
         }
 
         const { href } = new URL(loc);
         const day = lastmod?.slice(0, 10) ?? null;
+
+        if (day !== null && !isCalendarDay(day)) {
+            throw new Error('The sitemap lists a lastmod that is not a date.');
+        }
+
         const known = pages.get(href)?.lastmod ?? null;
 
         pages.set(href, { loc: href, lastmod: (day ?? '') > (known ?? '') ? day : known });
     }
 
     return [...pages.values()];
+}
+
+/** @param {string} day */
+function isCalendarDay(day) {
+    const time = Date.parse(`${day}T00:00:00Z`);
+
+    return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day);
 }
 
 /** Whether two addresses differ by more than spelling, such as a bare host's slash. */
