@@ -67,17 +67,25 @@ use the reference files for voice and structure.
 - New post: today's `date`, `published: true`. Refresh: keep `date`, set `updated` to today, and
   only when the answer, facts or structure changed.
 
-Then run `python3 skills/artfct-content/scripts/check-changed-drafts.py --base origin/develop` and
-the blog tests: `php artisan test --compact tests/Feature/SitemapTest.php` plus
+Then run `python3 skills/artfct-content/scripts/check-changed-drafts.py --base origin/develop`. It
+must name your draft; "No drafts changed." means the check did not run on it. Also run the blog tests: `php artisan test --compact tests/Feature/SitemapTest.php` plus
 `tests/Feature/Blog*Test.php`. The app needs PHP 8.5. If this machine lacks it, say so in the pull
 request and rely on CI; never claim a check you did not run.
 
 ## 4. Review with a separate agent
 
-Start a new agent with no shared context. Give it the draft path and
-`skills/artfct-content/prompts/artfct-content-reviewer.md`, and tell it to verify claims against
-the code and the live pages, not your summary. Fix each blocker, then have it review again. After
-three rounds with a blocker left, stop without a pull request and report it.
+Start a new agent with no shared context. Give it the draft path and this task, not your summary:
+
+> Review this draft without editing it. Read `skills/artfct-content/SKILL.md` and everything in
+> `skills/artfct-content/references/`. Run `check-changed-drafts.py` as above. Match every claim
+> about Artfct to a row in `feature-inventory.md`, then to the code. Check claims about other
+> products against their official docs, and open every link. Report each finding with its file,
+> line and evidence, and mark it as a blocker or a suggestion.
+
+A blocker is a lint error, a claim with no inventory row or contradicted by the code or docs, a
+broken link, private data, an opening that does not answer the question, or a page that repeats a
+published post. Fix each blocker, then have a new agent review again. After three rounds with a
+blocker left, stop without a pull request and report it.
 
 ## 5. Open a draft pull request
 
@@ -90,8 +98,8 @@ Publish the rendered page with `deploy_artifact`, sharing `team`. Open a **draft
 - each review round, its findings and how each was closed
 - checks run, with results, and anything not run
 
-Add the `CHANGELOG.md` entry `AGENTS.md` asks for. Read the release ledger, `y0qwyqfntnayc`; if you
-cannot update it without losing formatting, say in the pull request that the entry is still owed.
+Add the `CHANGELOG.md` entry and the release-ledger row `AGENTS.md` asks for. If the ledger write
+is refused, say in the pull request that the entry is still owed.
 
 Watch CI. Fix failures your change caused; report the rest.
 
