@@ -58,7 +58,7 @@ These tools include interactive JavaScript, so publish them as a **bundle** (inl
 }
 ```
 
-To update a tool you already published, pass `artifact_id` and `base_version` from `get_artifact` or `read_artifact`.
+To change part of a tool you already published, read the file with `read_artifact` and `format: source`, then use `edit_artifact`. To replace the whole tool, use `deploy_artifact` with `artifact_id` and `base_version`.
 
 Present the result with a one-line description of what the tool does:
 

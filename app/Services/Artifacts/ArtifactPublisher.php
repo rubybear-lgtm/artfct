@@ -2,18 +2,12 @@
 
 namespace App\Services\Artifacts;
 
-use App\Enums\AuditEventType;
 use App\Mcp\Support\McpTelemetry;
 use App\Mcp\Support\McpTimestamp;
 use App\Models\Collection;
-use App\Models\User;
-use App\Services\Analytics\ProductAnalytics;
 use App\Services\Billing\BundleTooLargeException;
-use App\Services\Billing\DailyPublishLimiter;
 use App\Services\Billing\QuotaExceededException;
-use App\Services\Billing\QuotaService;
 use App\Services\Collections\CollectionService;
-use App\Services\Governance\AuditLogger;
 use App\Services\Indexing\ExtractionHeuristics;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -37,17 +31,14 @@ use RuntimeException;
 final class ArtifactPublisher
 {
     public function __construct(
-        private readonly QuotaService $quota,
-        private readonly DailyPublishLimiter $daily,
+        private readonly PublishAccounting $accounting,
         private readonly CollectionService $collections,
         private readonly ArtifactTypeResolver $types,
-        private readonly AuditLogger $audit,
-        private readonly ProductAnalytics $analytics,
         private readonly McpTelemetry $telemetry,
     ) {}
 
     /**
-     * @return array{id: string, artifact_type: string, tier: mixed, url: mixed, sharing: ?string, version: int, created: bool, title: string, organization: string, collection_id?: int, collection?: string}
+     * @return array{id: string, artifact_type: string, tier: mixed, url: mixed, sharing: ?string, version: int, created: bool, title: ?string, organization: string, collection_id?: int, collection?: string}
      *
      * @throws PublishFailedException
      */
@@ -67,18 +58,8 @@ final class ArtifactPublisher
         $entryBytes = $files[$entrypoint]['bytes'];
         $typeSourceBytes = $entryBytes;
 
-        // A path-sorted fingerprint so identical bundles match regardless of
-        // input order, without reordering the Worker manifest.
-        $filesForFingerprint = $files;
-        ksort($filesForFingerprint);
-        $contentFingerprint = hash('sha256', implode("\0", array_map(
-            fn (array $file): string => $file['path'].':'.$file['sha256'],
-            $filesForFingerprint,
-        )));
-
         try {
-            $this->quota->assertCanCreateArtifact($team, $totalBytes);
-            $this->daily->assertCanPublish($team, $actor);
+            $this->accounting->assertCanPublish($team, $actor, $totalBytes);
         } catch (QuotaExceededException $exception) {
             $this->fail($command, $exception->errorCode, $exception->getMessage().' Use get_usage to inspect current limits and usage, then retry after remediation.', false, 'get_usage', $exception->details);
         } catch (BundleTooLargeException $exception) {
@@ -222,35 +203,22 @@ final class ArtifactPublisher
         $wasCreated = ! $versionPublish;
 
         $this->telemetry($command, 'success', $artifactId);
-        $this->audit->record(
-            AuditEventType::ArtifactDeployed,
-            $team,
-            $actor,
-            // A version publish is audited against the version, so the log
-            // records which publish happened rather than only the artifact.
-            $versionPublish ? "artifact:{$artifactId} version:{$version}" : "artifact:{$artifactId}",
-            $command->ip,
-            $command->userAgent,
-        );
-
-        $actorUser = ctype_digit((string) $actor) ? User::query()->find((int) $actor) : null;
-        $this->analytics->artifactShared(
-            $actorUser ?? (string) $actor,
-            $team,
-            $command->source,
-            [
-                'artifact_id' => $artifactId,
-                'version' => $version,
-                'created' => $wasCreated,
-                'mcp_client_name' => $command->clientName,
-            ],
-        );
-
         // Daily quota: new artifacts always count. Version publishes count only
         // when the Worker wrote a new version (HTTP 201); identical-content
         // no-ops return 200 and must not burn the cap.
-        $countsTowardDaily = ! $versionPublish || $created->status() === 201;
-        $this->daily->recordPublish($team, $actor, $contentFingerprint, $countsTowardDaily);
+        $this->accounting->record(
+            team: $team,
+            actor: $actor,
+            artifactId: $artifactId,
+            version: $version,
+            created: $wasCreated,
+            files: array_values($files),
+            countsTowardDaily: ! $versionPublish || $created->status() === 201,
+            source: $command->source,
+            clientName: $command->clientName,
+            ip: $command->ip,
+            userAgent: $command->userAgent,
+        );
 
         $artifactType = $this->types->record($team, $artifactId, $typeSourceBytes, $command->declaredType);
 
@@ -262,7 +230,7 @@ final class ArtifactPublisher
             'sharing' => $this->sharingFromResponse($created->json('sharing'), is_string($tier) ? $tier : null),
             'version' => $version,
             'created' => $wasCreated,
-            'title' => $title,
+            'title' => $this->publishedTitle($command, $created),
             'organization' => $team->slug,
         ];
 
@@ -279,6 +247,22 @@ final class ArtifactPublisher
         }
 
         return $result;
+    }
+
+    /**
+     * The artifact's title after the publish. An update that sends no title
+     * keeps the stored one, which only the Worker knows: never report a title
+     * guessed from the new content, because it was not saved.
+     */
+    private function publishedTitle(ArtifactPublish $command, Response $created): ?string
+    {
+        $stored = $created->json('title');
+
+        if (is_string($stored) && $stored !== '') {
+            return $stored;
+        }
+
+        return $command->artifactId === null || $command->titleProvided ? $command->title : null;
     }
 
     /**
@@ -314,7 +298,7 @@ final class ArtifactPublisher
         }
 
         if ($liveVersion !== $baseVersion) {
-            $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$baseVersion}. Read the live version with read_artifact, merge your changes into it, then publish again with base_version {$liveVersion}.", false, 'read_artifact', [
+            $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
                 'artifact_id' => $artifactIdInput,
                 'base_version' => $baseVersion,
                 'live_version' => $liveVersion,

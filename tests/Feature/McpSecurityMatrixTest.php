@@ -319,6 +319,11 @@ test('tool arguments of the wrong type return a tool error, not a crash', functi
     'artifact id path traversal' => ['get_artifact', ['id' => '../../admin']],
     'read artifact id as array' => ['read_artifact', ['id' => ['x']]],
     'read artifact id path traversal' => ['read_artifact', ['id' => '../../admin']],
+    'read source path as array' => ['read_artifact', ['id' => 'abc123def4567', 'format' => 'source', 'path' => ['x']]],
+    'edit artifact id path traversal' => ['edit_artifact', ['artifact_id' => '../../admin', 'base_version' => 1, 'edits' => [['old_text' => 'a', 'new_text' => 'b']]]],
+    'edits as string' => ['edit_artifact', ['artifact_id' => 'abc123def4567', 'base_version' => 1, 'edits' => 'x']],
+    'edit entry as string' => ['edit_artifact', ['artifact_id' => 'abc123def4567', 'base_version' => 1, 'edits' => ['x']]],
+    'edit text as array' => ['edit_artifact', ['artifact_id' => 'abc123def4567', 'base_version' => 1, 'edits' => [['old_text' => ['a'], 'new_text' => 'b']]]],
     'search query as object' => ['search_artifacts', ['query' => ['a' => 'b']]],
     'collection name as array' => ['create_collection', ['name' => ['x']]],
 ]);

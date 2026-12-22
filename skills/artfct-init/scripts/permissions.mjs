@@ -34,7 +34,7 @@ const TOOLS_BY_CAPABILITY = {
 		"list_collections",
 		"list_artifact_comments",
 	],
-	publish: ["deploy_artifact"],
+	publish: ["deploy_artifact", "edit_artifact"],
 	organize: ["create_collection", "add_collection_artifact"],
 	comment: ["add_artifact_comment", "resolve_artifact_comment"],
 };

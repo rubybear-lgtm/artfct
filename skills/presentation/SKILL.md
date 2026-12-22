@@ -61,7 +61,7 @@ Permanent artifacts load only their own files: inline `<script>` blocks and outs
 
 Images go in the bundle too, referenced by relative path. Base64 `data:` images and images from other sites are blocked.
 
-To update a deck you already published, pass `artifact_id` and `base_version` from `get_artifact` or `read_artifact`.
+To change part of a deck you already published, read the file with `read_artifact` and `format: source`, then use `edit_artifact`. To replace the whole deck, use `deploy_artifact` with `artifact_id` and `base_version`.
 
 **Sharing guide:**
 - `"team"` (default): signed-in teammates. Use for drafts and internal decks.

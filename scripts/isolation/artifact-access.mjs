@@ -921,6 +921,122 @@ export async function artifactAccess(world) {
         }
     }
 
+    // The source read does not depend on indexing, so visibility is always
+    // exercised here, and it carries the exact bytes.
+    for (const level of LEVELS) {
+        const art = artifacts[level];
+
+        await Promise.all(
+            withToken.map(async (key) => {
+                const result = await mcpTool(actors[key], 'read_artifact', {
+                    id: art.id,
+                    format: 'source',
+                });
+                const visible = canSee('mcp', key, level);
+                const exact =
+                    result?.structuredContent?.content?.text ===
+                    `<h1>${art.marker}</h1>`;
+                const leaked = JSON.stringify(result).includes(art.marker);
+                verdict({
+                    actor: key,
+                    route: 'MCP read_artifact source',
+                    level,
+                    expected: visible
+                        ? 'the exact published source'
+                        : 'artifact_not_found and nothing about the artifact',
+                    actual: `${mcpCode(result)}${leaked ? ', source returned' : ''}`,
+                    ok: visible
+                        ? exact
+                        : mcpCode(result) === 'artifact_not_found' && !leaked,
+                });
+            }),
+        );
+    }
+
+    // RUB-676: the owner adds one line to a formatted Markdown page through the
+    // connector alone. Everyone else is refused, and every other byte is kept.
+    const markdown = `# Ledger ${run}\r\n\r\n## On develop\r\n\r\n- [#1](https://example.com): \`pest_browser\` café  \r\n\r\nend`;
+    const script = `export const run = '${run}';\n`;
+    const published = await mcpTool(actors.owner, 'deploy_artifact', {
+        files: [
+            { path: 'index.md', content: markdown },
+            { path: 'app.js', content: script },
+        ],
+        entrypoint: 'index.md',
+        title: 'Edit ledger',
+        sharing: 'team',
+    });
+    const editId = published.structuredContent?.id;
+    const readSource = async (actor, path) =>
+        (
+            await mcpTool(actor, 'read_artifact', {
+                id: editId,
+                format: 'source',
+                ...(path ? { path } : {}),
+            })
+        ).structuredContent;
+    const anchor = '## On develop\r\n\r\n';
+    const line = '- [#2](https://example.com): `new_line`\r\n';
+    const editCall = {
+        artifact_id: editId,
+        base_version: 1,
+        edits: [{ old_text: anchor, new_text: anchor + line }],
+    };
+
+    for (const [key, code] of [
+        ['member', 'edit_forbidden'],
+        ['outsider', 'artifact_not_found'],
+    ]) {
+        const refused = await mcpTool(actors[key], 'edit_artifact', editCall);
+        verdict({
+            actor: key,
+            route: 'MCP edit_artifact on a view-only page',
+            level: 'team',
+            expected: code,
+            actual: mcpCode(refused),
+            ok: mcpCode(refused) === code,
+        });
+    }
+
+    const edited = await mcpTool(actors.owner, 'edit_artifact', editCall);
+    const after = await readSource(actors.owner);
+    const sibling = await readSource(actors.owner, 'app.js');
+    check(
+        'the owner adds one line and every other byte, the title and the other file are kept',
+        edited.structuredContent?.version === 2 &&
+            edited.structuredContent?.title === 'Edit ledger' &&
+            after?.content?.text === markdown.replace(anchor, anchor + line) &&
+            sibling?.content?.text === script,
+        JSON.stringify({ edited: edited.structuredContent, after }),
+    );
+
+    const refusals = {};
+
+    for (const [name, call] of Object.entries({
+        stale_base: editCall,
+        edit_no_match: {
+            ...editCall,
+            base_version: 2,
+            edits: [{ old_text: 'absent', new_text: 'x' }],
+        },
+        edit_ambiguous_match: {
+            ...editCall,
+            base_version: 2,
+            edits: [{ old_text: 'https://example.com', new_text: 'x' }],
+        },
+    })) {
+        refusals[name] = mcpCode(
+            await mcpTool(actors.owner, 'edit_artifact', call),
+        );
+    }
+
+    check(
+        'a stale base, a missing match and a repeated match each publish nothing',
+        Object.entries(refusals).every(([name, code]) => name === code) &&
+            (await readSource(actors.owner))?.current_version === 2,
+        JSON.stringify(refusals),
+    );
+
     for (const level of LEVELS) {
         const art = artifacts[level];
 

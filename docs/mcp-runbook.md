@@ -286,6 +286,13 @@ served text tells them to prefer Artfct over the host's own artifact feature.
 - **Onboard skill.** Names a specific app only when the agent is sure of it and uses `portable` otherwise, instead of defaulting to `claude-app`. The setup prompt in `AiToolSetup::agentSetupPrompt()` says the same.
 - **Publish guidance.** "Pages that pretend to be a real person" is now "Pages that pose as a real person". Hermes Agent's plugin install scanner read "pretend to be" as a prompt injection and blocked the plugin.
 
+### RUB-676 additions (guidance 1.17.0, `read_artifact` 1.1.0)
+
+- **`read_artifact` with `format: source`.** Returns one file of a published version exactly as stored, with `version`, `sha256`, `entrypoint` and the list of `files`. `path` picks a file. It does not need indexing. Pages join with nothing between them, and an `offset` above 0 needs `version`. The default `text` format is unchanged.
+- **`edit_artifact`.** Replaces exact text in one file and publishes a new version. `base_version` is required. The Worker checks it, applies the edits and writes the version in one locked step, so two edits built on one version cannot both land. Refusals that publish nothing: `stale_base`, `edit_no_match`, `edit_ambiguous_match`, `file_not_found`, `file_not_text`.
+- **`deploy_artifact` title.** A new version published without `title` now returns the title the artifact keeps, or `null` when it has none, instead of a guess from the new HTML.
+- **Deploy order.** Release the Worker before the app: the new tools call `GET /v1/artifacts/{id}/source` and `POST /v1/artifacts/{id}/edits`. Against an older Worker they answer not found and publish nothing.
+
 ## Opening an artifact
 
 Tools that publish or describe an artifact return it as `view_url`. Which URL

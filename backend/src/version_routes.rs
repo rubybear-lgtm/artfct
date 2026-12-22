@@ -22,6 +22,9 @@ pub(crate) struct ArtifactVersionResponse {
     pub(crate) missing_files: Vec<String>,
     pub(crate) tier: ArtifactTier,
     pub(crate) sharing: Sharing,
+    /// The artifact's title after this request, so a caller that omitted one
+    /// can report the title that was kept.
+    pub(crate) title: Option<String>,
 }
 
 /// One version in a history listing / read.
@@ -62,7 +65,6 @@ pub(crate) struct VersionRow {
     pub(crate) entrypoint: Option<String>,
     pub(crate) provenance: String,
     pub(crate) restored_from: Option<i64>,
-    pub(crate) expires_at: Option<String>,
 }
 
 /// The live `artifacts` row a version operation targets.
@@ -86,8 +88,8 @@ pub(crate) struct LiveArtifactRow {
 }
 
 #[derive(Debug, Deserialize)]
-struct HighestVersionRow {
-    highest: i64,
+pub(crate) struct HighestVersionRow {
+    pub(crate) highest: i64,
 }
 
 /// Parses the three version paths:
@@ -159,7 +161,7 @@ pub(crate) fn is_version_conflict(message: &str) -> bool {
     message.contains("UNIQUE constraint failed") && message.contains("artifact_versions")
 }
 
-fn tier_from_database(value: &str) -> ArtifactTier {
+pub(crate) fn tier_from_database(value: &str) -> ArtifactTier {
     match value {
         "public" => ArtifactTier::Public,
         "secure" => ArtifactTier::Secure,
@@ -167,6 +169,7 @@ fn tier_from_database(value: &str) -> ArtifactTier {
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "one flat response body")]
 pub(crate) fn build_version_response(
     id: &str,
     base_url: &str,
@@ -175,6 +178,7 @@ pub(crate) fn build_version_response(
     missing_files: Vec<String>,
     tier: ArtifactTier,
     sharing: Sharing,
+    title: Option<&str>,
 ) -> ArtifactVersionResponse {
     ArtifactVersionResponse {
         id: id.to_string(),
@@ -184,6 +188,7 @@ pub(crate) fn build_version_response(
         missing_files,
         tier,
         sharing,
+        title: title.map(str::to_string),
     }
 }
 
@@ -298,7 +303,7 @@ pub(crate) fn promotion_statements(
     ])
 }
 
-async fn live_artifact(
+pub(crate) async fn live_artifact(
     database: &worker::D1Database,
     org: &str,
     artifact_id: &str,
@@ -424,7 +429,7 @@ pub(crate) async fn version_target(
     Ok(select_version_target(None, other_org, viewer))
 }
 
-const VERSION_COLUMNS: &str = "id, version, created_at, created_by, agent, repo_url, commit_sha, title, description, content_hash, manifest, entrypoint, provenance, restored_from, expires_at";
+const VERSION_COLUMNS: &str = "id, version, created_at, created_by, agent, repo_url, commit_sha, title, description, content_hash, manifest, entrypoint, provenance, restored_from";
 
 pub(crate) async fn get_version(path: &str, req: &Request, env: &Env) -> Result<Response> {
     let Some((artifact_id, version, restore)) = parse_version_path(path) else {
@@ -488,29 +493,33 @@ async fn list_versions(
     .into_worker_response()
 }
 
+/// One completed version. A pending version is not yet part of history, so it
+/// reads as missing.
+pub(crate) async fn load_version(
+    database: &worker::D1Database,
+    row_id: &str,
+    version: u32,
+) -> Result<Option<VersionRow>> {
+    database
+        .prepare(format!(
+            "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND version = ? AND expires_at IS NULL LIMIT 1"
+        ))
+        .bind(&[
+            JsValue::from_str(row_id),
+            JsValue::from_f64(version as f64),
+        ])?
+        .first::<VersionRow>(None)
+        .await
+}
+
 async fn get_one_version(
     storage: &store::D1R2ArtifactStore,
     version: u32,
     artifact: &LiveArtifactRow,
 ) -> Result<Response> {
-    let row = storage
-        .database
-        .prepare(format!(
-            "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND version = ? LIMIT 1"
-        ))
-        .bind(&[
-            JsValue::from_str(&artifact.row_id),
-            JsValue::from_f64(version as f64),
-        ])?
-        .first::<VersionRow>(None)
-        .await?;
-    let Some(row) = row else {
+    let Some(row) = load_version(&storage.database, &artifact.row_id, version).await? else {
         return json_error(ErrorCode::VersionNotFound, "Version not found.", 404);
     };
-    // A pending version is not yet part of history.
-    if row.expires_at.is_some() {
-        return json_error(ErrorCode::VersionNotFound, "Version not found.", 404);
-    }
     let current_version = artifact.current_version.max(1) as u32;
     JsonResponseDefinition::json(build_artifact_version(&row, current_version), 200)
         .into_worker_response()
@@ -704,6 +713,7 @@ async fn create_version(
                     Vec::new(),
                     tier,
                     sharing,
+                    artifact.title.as_deref(),
                 ),
                 200,
             )
@@ -867,7 +877,7 @@ async fn create_version(
         // version row". Version publishes always report false (RUB-516); HTTP
         // 201 still tells callers a new version was written vs a 200 no-op.
         JsonResponseDefinition::json(
-            build_version_response(artifact_id, &base_url, version, false, missing_files, tier, sharing),
+            build_version_response(artifact_id, &base_url, version, false, missing_files, tier, sharing, title.as_deref()),
             201,
         )
         .into_worker_response()
@@ -1003,6 +1013,7 @@ async fn restore_version(
                     Vec::new(),
                     tier,
                     sharing,
+                    artifact.title.as_deref(),
                 ),
                 200,
             )
@@ -1102,7 +1113,7 @@ async fn restore_version(
             &credential.user_id,
         );
         JsonResponseDefinition::json(
-            build_version_response(artifact_id, &base_url, version, false, Vec::new(), tier, sharing),
+            build_version_response(artifact_id, &base_url, version, false, Vec::new(), tier, sharing, source.title.as_deref()),
             201,
         )
         .into_worker_response()

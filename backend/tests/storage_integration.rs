@@ -5554,3 +5554,353 @@ async fn version_publish_keeps_the_db_declaration_unless_told_to_remove_it(
     assert!(rows >= 2, "turning the database off must leave the rows");
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// RUB-676: exact source reads and partial edits.
+// ---------------------------------------------------------------------------
+
+async fn get_source_as(
+    context: &Context,
+    client: &RetryingClient,
+    token: &str,
+    artifact_id: &str,
+    query: &str,
+) -> Result<(reqwest::StatusCode, Value), Box<dyn Error>> {
+    send_json(
+        client.get(format!(
+            "{}/v1/artifacts/{artifact_id}/source{query}",
+            context.base
+        )),
+        token,
+    )
+    .await
+}
+
+async fn post_edit_as(
+    context: &Context,
+    client: &RetryingClient,
+    token: &str,
+    artifact_id: &str,
+    body: Value,
+) -> Result<(reqwest::StatusCode, Value), Box<dyn Error>> {
+    send_json(
+        client
+            .post(format!("{}/v1/artifacts/{artifact_id}/edits", context.base))
+            .json(&body),
+        token,
+    )
+    .await
+}
+
+fn one_edit(base_version: u32, old_text: &str, new_text: &str) -> Value {
+    json!({"base_version": base_version, "edits": [{"old_text": old_text, "new_text": new_text}]})
+}
+
+/// The Markdown shape that lost its formatting in the original report, with
+/// CRLF, multibyte text, trailing spaces and no final newline.
+fn formatted_markdown() -> String {
+    format!(
+        "# Ledger {}\r\n\r\n## On develop\r\n\r\n- [#1](https://example.com/1): `pest_browser` _café_ 🦀  \r\n- **two**\r\n\r\n```sh\r\n\tnpm ci\r\n```\r\n\r\nend",
+        uuid::Uuid::new_v4()
+    )
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn editing_markdown_keeps_every_other_byte() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let source = formatted_markdown();
+    let id = create_and_upload_bundle(
+        &context,
+        &client,
+        &[(
+            "index.md",
+            source.as_bytes(),
+            "text/markdown; charset=utf-8",
+        )],
+        "index.md",
+    )
+    .await?;
+
+    let (status, read) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{read}");
+    assert_eq!(read["content"], source);
+    assert_eq!(read["sha256"], sha256(source.as_bytes()));
+    assert_eq!(read["version"], 1);
+
+    let anchor = "## On develop\r\n\r\n";
+    let addition = format!("{anchor}- [#2](https://example.com/2): `new_line`\r\n");
+    let (status, edited) = post_edit_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        one_edit(1, anchor, &addition),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{edited}");
+    assert_eq!(edited["version"], 2);
+    assert_eq!(edited["changed"], true);
+    assert_eq!(edited["title"], read["title"]);
+
+    let expected = source.replacen(anchor, &addition, 1);
+    let (_, after) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(after["content"], expected);
+    assert_eq!(after["sha256"], sha256(expected.as_bytes()));
+    assert_eq!(after["current_version"], 2);
+    // The earlier version is still exactly what it was.
+    let (_, before) = get_source_as(&context, &client, &context.token, &id, "?version=1").await?;
+    assert_eq!(before["content"], source);
+    // An edit that changes nothing publishes nothing.
+    let (status, same) = post_edit_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        one_edit(2, "**two**", "**two**"),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{same}");
+    assert_eq!(same["changed"], false);
+    assert_eq!(same["version"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn editing_one_file_leaves_the_rest_of_the_bundle() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let html = unique_html("edit-bundle");
+    let script = format!("export const run = '{}';\n", uuid::Uuid::new_v4());
+    let binary: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00];
+    let files: [(&str, &[u8], &str); 3] = [
+        ("index.html", html.as_slice(), "text/html; charset=utf-8"),
+        ("app.js", script.as_bytes(), "text/javascript"),
+        ("logo.png", binary, "image/png"),
+    ];
+    let id = create_and_upload_bundle(&context, &client, &files, "index.html").await?;
+    let row_id = artifact_row_id(&context, &id)?;
+    let (_, before) = get_source_as(&context, &client, &context.token, &id, "?path=app.js").await?;
+    assert_eq!(before["content"], script);
+    let html_refs = blob_state(&context, &sha256(&html))?;
+
+    let mut body = one_edit(1, "export const run", "export let run");
+    body["path"] = json!("app.js");
+    let (status, edited) = post_edit_as(&context, &client, &context.token, &id, body).await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{edited}");
+    let new_script = script.replacen("export const run", "export let run", 1);
+
+    let (_, after) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(after["entrypoint"], "index.html");
+    assert_eq!(
+        after["content"].as_str().map(str::as_bytes),
+        Some(&html[..])
+    );
+    for file in after["files"].as_array().ok_or("files omitted")? {
+        let path = file["path"].as_str().ok_or("path omitted")?;
+        let expected = match path {
+            "app.js" => sha256(new_script.as_bytes()),
+            "index.html" => sha256(&html),
+            "logo.png" => sha256(binary),
+            other => return Err(format!("unexpected file {other}").into()),
+        };
+        assert_eq!(file["sha256"], expected, "{path}");
+    }
+    assert_eq!(after["files"].as_array().map(Vec::len), Some(3));
+    // Both versions hold the unchanged file, and each side of the edit is held once.
+    assert_eq!(blob_state(&context, &sha256(&html))?, (1, html_refs.1 + 1));
+    assert_eq!(
+        blob_state(&context, &sha256(new_script.as_bytes()))?,
+        (1, 1)
+    );
+    assert_eq!(blob_state(&context, &sha256(script.as_bytes()))?, (1, 1));
+    assert_eq!(
+        count_value(
+            &context,
+            &format!("SELECT COUNT(*) AS n FROM version_files vf JOIN artifact_versions v ON v.id = vf.version_id WHERE v.artifact_row_id = '{row_id}' AND v.version = 2"),
+            "n",
+        )?,
+        3
+    );
+
+    let (status, refused) =
+        get_source_as(&context, &client, &context.token, &id, "?path=logo.png").await?;
+    assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused["error"]["code"], "file_not_text");
+    let (status, missing) =
+        get_source_as(&context, &client, &context.token, &id, "?path=gone.js").await?;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"]["code"], "file_not_found");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn a_refused_edit_publishes_nothing() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let first = format!("<p>one</p><p>two</p><p>two</p>{}", uuid::Uuid::new_v4());
+    let (id, _) = create_and_upload(&context, &client, first.as_bytes(), json!({})).await?;
+    let second = format!("{first}<p>three</p>");
+    publish_version(&context, &client, &id, second.as_bytes()).await?;
+
+    for (body, status, code) in [
+        (one_edit(1, "one", "1"), 409, "stale_base"),
+        (one_edit(9, "one", "1"), 409, "stale_base"),
+        (one_edit(2, "absent", "1"), 422, "edit_no_match"),
+        (one_edit(2, "<p>two</p>", "2"), 422, "edit_ambiguous_match"),
+        (one_edit(2, "", "2"), 422, "validation_failed"),
+        (
+            json!({"base_version": 2, "edits": []}),
+            422,
+            "validation_failed",
+        ),
+        (
+            // The first edit matches; the list still lands whole or not at all.
+            json!({"base_version": 2, "edits": [
+                {"old_text": "one", "new_text": "1"}, {"old_text": "absent", "new_text": "x"}
+            ]}),
+            422,
+            "edit_no_match",
+        ),
+    ] {
+        let (actual, response) =
+            post_edit_as(&context, &client, &context.token, &id, body.clone()).await?;
+        assert_eq!(actual.as_u16(), status, "{body}: {response}");
+        assert_eq!(response["error"]["code"], code, "{body}");
+        if code == "stale_base" {
+            assert_eq!(response["error"]["details"]["live_version"], 2);
+        }
+    }
+    let versions = version_list(&context, &client, &id).await?;
+    assert_eq!(versions["versions"].as_array().map(Vec::len), Some(2));
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["content"], second);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn concurrent_edits_of_one_version_publish_once() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let source = format!("<p>start</p>{}", uuid::Uuid::new_v4());
+    let (id, _) = create_and_upload(&context, &client, source.as_bytes(), json!({})).await?;
+    let attempt = |label: &'static str| {
+        post_edit_as(
+            &context,
+            &client,
+            &context.token,
+            &id,
+            one_edit(1, "start", label),
+        )
+    };
+    let (a, b, c, d) = tokio::join!(
+        attempt("from-a"),
+        attempt("from-b"),
+        attempt("from-c"),
+        attempt("from-d")
+    );
+    let results = [a?, b?, c?, d?];
+    let landed: Vec<_> = results
+        .iter()
+        .filter(|(status, _)| *status == reqwest::StatusCode::CREATED)
+        .collect();
+    assert_eq!(landed.len(), 1, "{results:?}");
+    for (status, body) in &results {
+        if *status != reqwest::StatusCode::CREATED {
+            // A caller that never got the lock is told to retry; the rest see
+            // the version that won.
+            assert!(
+                body["error"]["code"] == "stale_base"
+                    || *status == reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                "{status}: {body}"
+            );
+        }
+    }
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["current_version"], 2);
+    assert_eq!(live["content"], landed[0].1["content"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn source_and_edits_follow_the_artifacts_access_rules() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let (owner, member, other_org) = require_sharing_actors(&context)?;
+
+    let bytes = unique_html("edit-private");
+    let private =
+        create_sharing_artifact(&context, &client, owner, &bytes, "private", "view").await?;
+    for token in [member, other_org] {
+        let (status, body) = get_source_as(&context, &client, token, &private, "").await?;
+        assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{body}");
+        let (status, body) =
+            post_edit_as(&context, &client, token, &private, one_edit(1, "<", "x")).await?;
+        assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{body}");
+    }
+    let (status, _) = get_source_as(&context, &client, owner, &private, "").await?;
+    assert_eq!(status, reqwest::StatusCode::OK);
+
+    // A teammate reads a view-only page but may not change it.
+    let marker = format!("marker-{}", uuid::Uuid::new_v4());
+    let shared_bytes = format!("<p>{marker}</p>");
+    let shared = create_sharing_artifact(
+        &context,
+        &client,
+        owner,
+        shared_bytes.as_bytes(),
+        "team",
+        "view",
+    )
+    .await?;
+    let (status, _) = get_source_as(&context, &client, member, &shared, "").await?;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    let (status, body) = post_edit_as(
+        &context,
+        &client,
+        member,
+        &shared,
+        one_edit(1, &marker, "x"),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = get_source_as(&context, &client, other_org, &shared, "").await?;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    let (status, _) = patch_sharing_as(
+        &context,
+        &client,
+        owner,
+        &shared,
+        json!({"edit_access": "edit"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    let (status, body) = post_edit_as(
+        &context,
+        &client,
+        member,
+        &shared,
+        one_edit(1, &marker, "x"),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{body}");
+
+    // Deleted: gone for its owner too.
+    let deleted = client
+        .delete(format!("{}/v1/artifacts/{shared}", context.base))
+        .bearer_auth(owner)
+        .send()
+        .await?;
+    assert!(deleted.status().is_success(), "{}", deleted.status());
+    let (status, _) = get_source_as(&context, &client, owner, &shared, "").await?;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    let (status, _) =
+        post_edit_as(&context, &client, owner, &shared, one_edit(2, "x", "y")).await?;
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    Ok(())
+}

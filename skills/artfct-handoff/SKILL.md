@@ -9,7 +9,7 @@ Use this when the person asks for a mockup or design that an engineer or a codin
 
 ## Rules
 
-1. Search first with `search_artifacts` for a mockup with the same title. Update it with `artifact_id` and `base_version` instead of publishing a duplicate.
+1. Search first with `search_artifacts` for a mockup with the same title. Update it instead of publishing a duplicate: `edit_artifact` with `path` for a change to one file, `deploy_artifact` with `artifact_id` and `base_version` for a new bundle.
 2. Publish the bundle with `deploy_artifact`: `files` holds `index.html` (the entrypoint, `entrypoint: index.html`), any stylesheets, scripts, images and fonts the mockup uses, and `HANDOFF.md`. Set `artifact_type: mockup`. The title is two to four words.
 3. Write `HANDOFF.md` with these nine sections as `##` headings, in this order: Overview, About these files, Fidelity, Screens or views, Interactions and behavior, State management, Tokens, Assets, Notes.
 4. Measure from the files, not from memory. Read the values in the CSS and the markup, and copy the exact figures into the README.

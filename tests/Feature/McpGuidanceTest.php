@@ -898,6 +898,7 @@ const MCP_FROZEN_PARAMETERS = [
     'delete_artifact' => ['id'],
     'delete_collection' => ['collection_id', 'collection'],
     'deploy_artifact' => ['html', 'files', 'entrypoint', 'artifact_id', 'artifact_type', 'base_version', 'sharing', 'edit_access', 'tier', 'title', 'description', 'model', 'collection', 'db'],
+    'edit_artifact' => ['artifact_id', 'base_version', 'path', 'edits', 'model'],
     'get_artifact' => ['id', 'version'],
     'get_connection' => [],
     'get_guidance' => ['topic', 'host'],
@@ -907,7 +908,7 @@ const MCP_FROZEN_PARAMETERS = [
     'list_collections' => ['cursor', 'limit'],
     'list_templates' => [],
     'pull_template' => ['template', 'title', 'sharing', 'collection', 'request_id'],
-    'read_artifact' => ['id', 'version', 'offset', 'limit'],
+    'read_artifact' => ['id', 'version', 'offset', 'limit', 'format', 'path'],
     'read_plugin_settings' => [],
     'record_onboarding_step' => ['step', 'outcome', 'host'],
     'remove_collection_artifact' => ['collection_id', 'collection', 'artifact_id'],
@@ -937,6 +938,10 @@ test('each tool names its partner in the chain or boundary it shares', function 
     'list_artifacts names search_artifacts' => ['list_artifacts', 'search_artifacts'],
     'get_artifact names read_artifact' => ['get_artifact', 'read_artifact'],
     'search_artifacts names read_artifact' => ['search_artifacts', 'read_artifact'],
+    'deploy_artifact names edit_artifact' => ['deploy_artifact', 'edit_artifact'],
+    'edit_artifact names read_artifact' => ['edit_artifact', 'read_artifact'],
+    'edit_artifact names deploy_artifact' => ['edit_artifact', 'deploy_artifact'],
+    'read_artifact names edit_artifact' => ['read_artifact', 'edit_artifact'],
     'deploy_artifact names search_artifacts' => ['deploy_artifact', 'search_artifacts'],
     'remove_collection_artifact names delete_artifact' => ['remove_collection_artifact', 'delete_artifact'],
     'delete_artifact names remove_collection_artifact' => ['delete_artifact', 'remove_collection_artifact'],
@@ -961,13 +966,13 @@ test('get_guidance names every guidance topic', function () {
     }
 });
 
-test('the guided tools are exactly the thirteen that name the guidance version', function () {
+test('the guided tools are exactly the fourteen that name the guidance version', function () {
     $catalog = mcpToolCatalog();
     $guided = collect($catalog)->filter(fn (array $tool): bool => $tool['guidanceVersion'] !== null)->keys()->all();
 
     expect($guided)->toEqualCanonicalizing([
         'db_batch', 'db_delete', 'db_get', 'db_list', 'db_schema', 'db_set', 'db_update',
-        'deploy_artifact', 'get_guidance', 'list_templates', 'pull_template', 'read_artifact', 'search_artifacts',
+        'deploy_artifact', 'edit_artifact', 'get_guidance', 'list_templates', 'pull_template', 'read_artifact', 'search_artifacts',
     ]);
 
     foreach ($catalog as $tool) {

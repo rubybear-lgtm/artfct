@@ -159,7 +159,7 @@ const cases = [
 		name: "buildProfile maps capabilities to exactly their tools",
 		run: async () => {
 			assert.equal(buildProfile(PROD, { read: true }).length, 9);
-			assert.deepEqual(buildProfile(PROD, { publish: true }), [`mcp__${PROD}__deploy_artifact`]);
+			assert.deepEqual(buildProfile(PROD, { publish: true }), [`mcp__${PROD}__deploy_artifact`, `mcp__${PROD}__edit_artifact`]);
 			assert.deepEqual(buildProfile(PROD, {}), []);
 		},
 	},
