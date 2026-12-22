@@ -155,6 +155,12 @@ the file's name instead of reaching the gate ungated. If a page genuinely must p
 while failing a rule, `lint: skip` in the front matter is the documented override —
 reach for it deliberately, not to silence a rule you disagree with.
 
+## The weekly factory
+
+`prompts/artfct-content-factory.md` is the runbook for the scheduled task that picks one
+evidence-backed idea and opens a draft pull request. Change its thresholds and limits there, not
+in the task.
+
 ## Bundled scripts
 
 | Script | Does |
