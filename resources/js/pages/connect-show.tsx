@@ -602,7 +602,7 @@ export default function ConnectShow({
                             <Section
                                 id="guides"
                                 title="Guides for this setup"
-                                lede={`More on sharing and organizing what ${name} publishes to Artfct.`}
+                                lede={`More on sharing and organizing what ${guide.id === 'connect-other' ? 'your agent' : name} publishes to Artfct.`}
                             >
                                 <ul className="grid gap-3">
                                     {reading.map((post) => (

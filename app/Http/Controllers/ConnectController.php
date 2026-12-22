@@ -110,7 +110,7 @@ class ConnectController extends Controller
             ],
             'what-is-an-ai-artifact' => [
                 'slug' => 'what-is-an-ai-artifact',
-                'title' => 'What is an AI artifact? Meaning and examples',
+                'title' => 'What is an AI artifact? Definition and examples',
                 'summary' => 'What counts as an AI artifact, how teams keep finished work findable, and how Artfct versions it.',
             ],
             'artfct-vs-your-ai-tools-own-sharing' => [

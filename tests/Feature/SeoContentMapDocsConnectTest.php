@@ -111,9 +111,12 @@ test('every connect guide links what-is-an-ai-artifact and plugin guides link ar
 
     foreach ($guides as $guide) {
         $response = $this->get(route('connect.show', ['tool' => $guide['id']]))->assertOk();
-        $slugs = collect($response->inertiaProps('reading'))->pluck('slug')->all();
+        $reading = collect($response->inertiaProps('reading'));
+        $slugs = $reading->pluck('slug')->all();
 
-        expect($slugs)->toContain('what-is-an-ai-artifact');
+        expect($slugs)->toContain('what-is-an-ai-artifact')
+            ->and($reading->firstWhere('slug', 'what-is-an-ai-artifact')['title'])
+            ->toBe('What is an AI artifact? Definition and examples');
 
         if (str_starts_with($guide['method'], 'Plugin')) {
             expect($slugs)->toContain('artfct-plugin-v1-5');
@@ -142,7 +145,8 @@ test('connect-other uses natural casing in both page title and H1', function () 
 
     expect($showSource)
         ->toContain("guide.id === 'connect-other'")
-        ->toContain("'any other agent'");
+        ->toContain("'any other agent'")
+        ->toContain("what \${guide.id === 'connect-other' ? 'your agent' : name} publishes");
 });
 
 test('connect hub exposes crawlable guide links for all agents including newly submitted guides', function () {
