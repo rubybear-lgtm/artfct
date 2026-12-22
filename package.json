@@ -29,6 +29,7 @@
         "worker:deploy:triggers": "cd backend && ../node_modules/.bin/wrangler triggers deploy",
         "waf:rate-limits": "node cloudflare-rate-limits.mjs",
         "waf:rate-limits:env": "node --env-file=.env cloudflare-rate-limits.mjs",
+        "test:seo": "node --test scripts/seo/*.test.mjs",
         "test:release": "node --test scripts/release/*.test.mjs",
         "test:plugin": "node --test scripts/plugin/*.test.mjs",
         "test:local-date": "node --experimental-strip-types --test scripts/local-date.test.mjs",

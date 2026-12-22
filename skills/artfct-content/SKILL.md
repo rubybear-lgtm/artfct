@@ -94,10 +94,15 @@ Before flipping `published: true`, verify all four gates:
 
 Drafts live in `skills/artfct-content/drafts/`, one Markdown file per page. Front matter
 is flat `key: value` between `---` fences, and every key the template lists is required;
-`lint` is the only optional one. An unknown key is an error naming the file, and so is a
+`lint` and `updated` are the only optional ones. An unknown key is an error naming the file, and so is a
 missing required key, so a typo fails loudly instead of shipping. `title` is the bare
 headline — the renderer appends ` — artfct` for the `<title>`, which is what keeps that string
 inside the 45-60 character band. The structured-data `headline` stays the bare headline.
+
+`updated: YYYY-MM-DD` marks a refresh. It sets the page's "Last updated" line, `dateModified` and
+the sitemap's `lastmod`, which Google trusts only while it stays accurate. Bump it when the
+answer, facts or structure change; leave it alone for typos and link tweaks. Never change `date`
+on a published post.
 
 That directory is what the application reads at request time, which is why the published
 page and the reviewed draft cannot disagree: the file is the only copy of the page and
@@ -150,6 +155,12 @@ the file's name instead of reaching the gate ungated. If a page genuinely must p
 while failing a rule, `lint: skip` in the front matter is the documented override —
 reach for it deliberately, not to silence a rule you disagree with.
 
+## The weekly factory
+
+`prompts/artfct-content-factory.md` is the runbook for the scheduled task that picks one
+evidence-backed idea and opens a draft pull request. Change its thresholds and limits there, not
+in the task.
+
 ## Bundled scripts
 
 | Script | Does |
@@ -158,6 +169,7 @@ reach for it deliberately, not to silence a rule you disagree with.
 | `scripts/lint-content.py` | The linter the gate calls, on the rendered document. `lint-content.py RENDERED [--surface S] [--register R] [--json]`, exit 1 on any error. |
 | `scripts/seo-audit.py` | Scores the rendered documents for on-page search. It reads HTML too, so render a directory first — `php artisan blog:render --all --out=/tmp/blog-rendered` — and pass that directory. |
 | `scripts/test_lint.py` | Tests the linter's rules, one case per rule. `python3 scripts/test_lint.py`. |
+| `scripts/check-changed-drafts.py` | Renders and lints every draft a change touches. CI runs it on each pull request, so a draft written outside the gated extensions is still held to the rules. `--base REF` picks the comparison. |
 | `scripts/test-gate.mjs` | Tests the publish gate end to end, including that it fails closed. `node scripts/test-gate.mjs`. |
 
 The corpus text is third-party marketing copy and is deliberately kept outside this

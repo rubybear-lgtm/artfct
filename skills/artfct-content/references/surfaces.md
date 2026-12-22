@@ -140,7 +140,7 @@ All four default to **glean-formal**. Only a landing-adjacent or launch page use
 
 The corpus leans on "take the quiz" (254 occurrences across 71 pages). **That is Glean's funnel and does not transfer.** artfct's equivalents, in order of how often they are the right one:
 
-1. Share a page as a link — the free tier, no account.
+1. Share a page as a link that anyone can open. Publishing needs an account; opening a public link does not.
 2. Sign up and connect a tool.
 3. Read the docs at `/docs`.
 4. Ask for a demo — rare, and only on enterprise-facing pages.

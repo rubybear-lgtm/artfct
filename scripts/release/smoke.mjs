@@ -105,7 +105,7 @@ export async function runProductionSmoke(options) {
  * @param {string} method
  * @param {Record<string, unknown>} params
  */
-async function mcpRpc(fetchImpl, mcpUrl, token, sessionId, method, params) {
+export async function mcpRpc(fetchImpl, mcpUrl, token, sessionId, method, params) {
     /** @type {Record<string, string>} */
     const headers = {
         Authorization: `Bearer ${token}`,

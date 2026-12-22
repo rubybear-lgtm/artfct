@@ -73,6 +73,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
+          # The content gate diffs against the first parent, which on a pull
+          # request's merge commit is the target branch.
+          fetch-depth: 2
 
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
@@ -158,6 +161,14 @@ jobs:
       # RUB-446: the artfct-init skill's scripts have their own Node test suite.
       - name: Test skill scripts
         run: npm run test:skills
+
+      # The publish gate only runs inside the OMP and Pi extensions. This holds
+      # the same rules for a draft written anywhere else.
+      - name: Test changed-draft selection
+        run: python3 skills/artfct-content/scripts/test_check_changed_drafts.py
+
+      - name: Lint changed blog drafts
+        run: python3 skills/artfct-content/scripts/check-changed-drafts.py
 
       # RUB-530: the skills the plugin repository copies must stay free of
       # npx and the init script.
@@ -451,6 +462,9 @@ jobs:
 
       - name: Test staging scripts
         run: node --test scripts/staging/*.test.mjs
+
+      - name: Test the index watcher
+        run: node --test scripts/seo/*.test.mjs
 
   # Keep workflow YAML valid; actionlint must stay in CI (RUB-517 + RUB-518).
   actionlint:
