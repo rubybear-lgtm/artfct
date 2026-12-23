@@ -215,7 +215,7 @@ Preferences and onboarding progress now live on the server.
 - **Preferences.** `user_preferences` (follows the person across teams) and
   `team_preferences` (the default for members who have not chosen). Keys and
   values are a closed set in `App\Enums\PreferenceKey`; the first key is
-  `save_to_artfct` (`always`, `ask`, `never`, default `ask`). `get_connection`
+  `save_to_artfct` (`ask`, `never`, default `ask`). `get_connection`
   returns `preferences`, each with `value`, `source` (`user`, `team`,
   `default`), `scopes` and `allowed_values`. `set_preference` sets or clears one.
   It takes no OAuth scope: anyone sets their own; the team default needs a human
@@ -223,7 +223,7 @@ Preferences and onboarding progress now live on the server.
   `team.preference_changed`. An admin's own API token acts as that admin, so it
   can also set the team default.
 - **Progress.** `get_guidance` with topic `onboarding` and a known host adds
-  `status` (`done`, `skipped`, `pending`, `per_project`) and `source` (`server`,
+  `status` (`done`, `skipped`, `pending`) and `source` (`server`,
   `agent`) to each step, plus `next_step`, `complete`, `per_project_steps` and `milestones`
   (`connected`, `first_publish`, `first_search`). Server-seen steps and
   milestones are read from `mcp_activities`, which is pruned after its retention
@@ -232,15 +232,8 @@ Preferences and onboarding progress now live on the server.
   `record_onboarding_step` stores only `read_usage_rules`, `ask_save_preference`
   and `explain_tool_approvals` (`done` or `skipped`) in `onboarding_progress`, one
   row per person and step, and emits the `onboarding_step_recorded` analytics
-  event. `add_project_instructions` is `per_project`: never stored and never
-  blocking `complete`, because the server knows the person, not the repository.
-  `per_project_steps` names it so an agent still checks the project's own file
-  when `complete` is true.
-- **Project block.** Coding-agent playbooks give the project instruction between
-  `<!-- artfct:start -->` and `<!-- artfct:end -->`. The playbook replaces it only
-  when there is exactly one ordered pair outside a code fence, leaves a file that
-  already has an `## Artfct` section or an `<artfct-guidelines>` block alone, and
-  refuses to edit when the markers are unpaired, repeated or fenced.
+  event. `per_project_steps` is always empty since 1.18.0 and stays for older
+  plugins that read it.
 - **Plugin install.** The pasted setup prompt gives Claude Code one
   `claude plugin install artfct --marketplace <owner/repo>[#tag]` command.
   `services.artfct_plugin.tag` (`ARTFCT_PLUGIN_TAG`) must be set to a reviewed
@@ -277,7 +270,7 @@ served text tells them to prefer Artfct over the host's own artifact feature.
   `complete` for those hosts, so people who finished onboarding earlier see one
   new question on their next run. It can only be reported with a chat host
   (`record_onboarding_step` refuses it from a coding agent or with no host), so a
-  coding agent cannot use up the chat step.
+  coding agent cannot use up the chat step. Removed in 1.18.0, below.
 
 ### RUB-596 additions (guidance 1.14.0)
 
@@ -292,6 +285,13 @@ served text tells them to prefer Artfct over the host's own artifact feature.
 - **`edit_artifact`.** Replaces exact text in one file and publishes a new version. `base_version` is required. The Worker checks it, applies the edits and writes the version in one locked step, so two edits built on one version cannot both land. Refusals that publish nothing: `stale_base`, `edit_no_match`, `edit_ambiguous_match`, `file_not_found`, `file_not_text`.
 - **`deploy_artifact` title.** A new version published without `title` now returns the title the artifact keeps, or `null` when it has none, instead of a guess from the new HTML.
 - **Deploy order.** Release the Worker before the app: the new tools call `GET /v1/artifacts/{id}/source` and `POST /v1/artifacts/{id}/edits`. Against an older Worker they answer not found and publish nothing.
+
+### Claude directory wording (guidance 1.18.0)
+
+- **Tool descriptions state facts.** The Claude connector directory rejects descriptions that tell the model how to behave, bar other tools or pull in rules from elsewhere. Descriptions now say `get_guidance (topic ...) documents the formats and limits.` instead of saying its rules apply unread. `tools/list` hints changed for the tools named in the changelog; parameter names did not.
+- **No memory note or project block.** Set-up no longer offers `save_memory_note` or `add_project_instructions` in any app, because directory policy 1.G bars software that tries to change behavior across sessions and has no consent exception. `record_onboarding_step` still accepts both from older plugins, answers `recorded: false` with `reason: retired`, stores nothing, sends no analytics event and leaves them out of its schema. An app that checks arguments against a freshly loaded schema can refuse such a call before it reaches the server; set-up still finishes, because the served steps no longer include them. Existing notes, project files and stored answers are not touched. Release the server before the plugin.
+- **`always` works as `ask`.** `PreferenceKey::canonical()` maps it when a value is written or read, so no agent publishes unrequested work on a stored or team value. Rows already holding `always` are not changed; `get_connection` adds a `notice` for them, and a rollback to an earlier release would make them active again. `set_preference` and `update_plugin_settings` still accept `always` from older plugins and store `ask`.
+- **Resubmitting.** The directory reviews a saved copy of the tool list, not the live server. After a release that changes tool text, use **Sync from server**, save, then **Update the copy reviewers see** in the listing editor before you submit.
 
 ## Opening an artifact
 

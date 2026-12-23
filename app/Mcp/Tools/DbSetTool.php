@@ -19,7 +19,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('db_set')]
 #[Title('Write a database document')]
 #[IsReadOnly(false)]
-#[IsIdempotent]
+#[IsIdempotent(false)]
 #[IsDestructive]
 #[IsOpenWorld(false)]
 final class DbSetTool extends DatabaseTool
@@ -28,7 +28,7 @@ final class DbSetTool extends DatabaseTool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.17.0',
+            'guidanceVersion' => '1.18.0',
             'toolVersion' => '1.0.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => [

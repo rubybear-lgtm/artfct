@@ -27,7 +27,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks what the team agreed, about a product decision, an announcement, or anything the team already wrote or published. Search in their words, then read_artifact on a promising id and cite id and version; do not answer from a snippet alone. Rules in get_guidance (topic search) apply even if you have not read them. Searches by meaning, provenance, repository, agent or date and returns summaries, snippets and a view_url per result, never full contents. If the first search is thin, rephrase once or twice before saying not found. For a list by owner, date or collection, use list_artifacts instead.')]
+#[Description('Use when the person asks what the team agreed, about a product decision, an announcement, or anything the team already wrote or published. Search in their words, then read_artifact on a promising id and cite id and version; a snippet is only a short excerpt. get_guidance (topic search) documents the formats and limits. Searches by meaning, provenance, repository, agent or date and returns summaries, snippets and a view_url per result, never full contents. If the first search is thin, rephrase once or twice before saying not found. For a list by owner, date or collection, use list_artifacts instead.')]
 #[Name('search_artifacts')]
 #[Title('Search artifacts')]
 #[IsReadOnly]
@@ -40,7 +40,7 @@ final class SearchArtifactsTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.17.0',
+            'guidanceVersion' => '1.18.0',
             'toolVersion' => '1.0.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:read'],

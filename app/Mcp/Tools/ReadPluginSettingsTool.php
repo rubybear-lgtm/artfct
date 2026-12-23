@@ -43,7 +43,7 @@ final class ReadPluginSettingsTool extends OpenAiUiTool
                     $key->value => [
                         'type' => 'string',
                         'title' => 'Save reusable work to Artfct',
-                        'description' => 'Choose when to save work you did not explicitly ask to publish. The current workspace default applies when you have no personal choice.',
+                        'description' => 'Choose whether your AI may offer to save work you did not ask to publish. The current workspace default applies when you have no personal choice.',
                         'enum' => [self::WORKSPACE_DEFAULT, ...$key->values()],
                     ],
                 ],

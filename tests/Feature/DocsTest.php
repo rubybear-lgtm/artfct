@@ -117,7 +117,7 @@ test('one-click install links carry the hosted MCP URL', function () {
         ->toContain($setup->vscodeWebInstallLink());
 });
 
-test('the agent setup prompt connects, verifies and teaches the project, leaving sign-in to the person', function () {
+test('the agent setup prompt connects, verifies and hands over to set-up, leaving sign-in to the person', function () {
     $setup = new AiToolSetup('https://staging.artfct.dev');
 
     expect($setup->agentSetupPrompt())
@@ -133,13 +133,11 @@ test('the agent setup prompt connects, verifies and teaches the project, leaving
         ->toContain('get_connection')
         ->toContain('call `get_guidance` with topic `onboarding` and `host`')
         ->toContain('`coding-agent` for any other coding agent such as Codex or VS Code')
-        ->toContain('they already set up this project, so do not repeat them')
-        ->toContain('CLAUDE.md')
-        ->toContain('AGENTS.md')
+        ->toContain('Set-up ends there')
         ->toContain('restart')
         ->toContain('Never ask me for a password or a token')
         ->toContain('Connected to the wrong team')
-        ->toContain($setup->projectInstructions())
+        ->not->toContain($setup->projectInstructions())
         ->toContain('https://staging.artfct.dev/llms-full.txt')
         ->and($setup->projectInstructions())
         ->toContain('base_version')

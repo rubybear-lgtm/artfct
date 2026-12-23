@@ -3,6 +3,7 @@
 use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
 use App\Enums\AuditEventType;
+use App\Enums\FeatureReleaseState;
 use App\Enums\Plan;
 use App\Enums\TeamRole;
 use App\Mcp\Support\ArtifactGuidance;
@@ -10,6 +11,7 @@ use App\Mcp\Support\McpTimestamp;
 use App\Models\AuditEvent;
 use App\Models\Collection;
 use App\Models\CollectionArtifact;
+use App\Models\FeatureRelease;
 use App\Models\McpActivity;
 use App\Models\McpConnection;
 use App\Models\Team;
@@ -19,6 +21,8 @@ use App\Services\Auth\OrgJwtService;
 use App\Services\Billing\FakeUsage;
 use App\Services\Billing\RealUsage;
 use App\Services\Billing\UsageContract;
+use App\Services\FeatureFlags;
+use App\Services\Templates\TemplateFeatures;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
@@ -167,6 +171,82 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
             'record_onboarding_step',
         );
 });
+
+test('/mcp and /mcp/chatgpt list the same tools, inputs and hints for one workspace', function () {
+    $team = Team::factory()->create();
+    configureSigning(testSigningKey());
+    $user = memberOfTeam($team, TeamRole::Admin);
+
+    foreach (['artifact-db', TemplateFeatures::ARTIFACT_TEMPLATES] as $feature) {
+        FeatureRelease::factory()->create([
+            'key' => $feature,
+            'state' => FeatureReleaseState::SelectedTeams,
+            'selected_team_ids' => [$team->id],
+        ]);
+    }
+    app(FeatureFlags::class)->flush();
+
+    $list = function (string $path) use ($team, $user): array {
+        $token = OrgJwtService::default()->mint($team, $user, TeamRole::Admin, resource: url($path))['token'];
+        $tools = [];
+        $cursor = null;
+
+        do {
+            $result = $this->flushHeaders()->withToken($token)->postJson($path, [
+                'jsonrpc' => '2.0',
+                'id' => 1,
+                'method' => 'tools/list',
+                'params' => array_filter(['cursor' => $cursor]),
+            ])->assertOk()->json('result');
+            $tools = [...$tools, ...$result['tools']];
+            $cursor = $result['nextCursor'] ?? null;
+        } while ($cursor !== null);
+
+        return collect($tools)->keyBy('name')->sortKeys()->all();
+    };
+
+    $claude = $list('/mcp');
+    $chatGpt = $list('/mcp/chatgpt');
+
+    expect($claude)->toHaveCount(34)->toHaveKeys(['edit_artifact', 'db_batch', 'list_templates', 'pull_template'])
+        ->and(array_keys($chatGpt))->toBe(array_keys($claude));
+
+    foreach ($claude as $name => $tool) {
+        foreach (['title', 'description', 'inputSchema', 'annotations'] as $field) {
+            expect($chatGpt[$name][$field])->toBe($tool[$field], "{$name}.{$field}");
+        }
+
+        foreach (['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as $hint) {
+            expect($tool['annotations'][$hint] ?? null)->toBeBool("{$name}.{$hint}");
+        }
+    }
+});
+
+/*
+ * What a directory reviewer sees: a plain member of a team with no optional
+ * features. The advertised core (publish, read, search, comment, delete) must
+ * be there, and the optional database and template tools must not.
+ */
+test('a member of a team without optional features sees the core tools and none of the optional ones', function (string $path) {
+    $team = Team::factory()->create();
+    configureSigning(testSigningKey());
+    $user = memberOfTeam($team, TeamRole::Member);
+    $token = OrgJwtService::default()->mint($team, $user, TeamRole::Member, resource: url($path))['token'];
+    $names = [];
+    $cursor = null;
+
+    do {
+        $result = $this->withToken($token)->postJson($path, [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list', 'params' => array_filter(['cursor' => $cursor]),
+        ])->assertOk()->json('result');
+        $names = [...$names, ...array_column($result['tools'], 'name')];
+        $cursor = $result['nextCursor'] ?? null;
+    } while ($cursor !== null);
+
+    expect($names)->toHaveCount(25)
+        ->toContain('get_connection', 'deploy_artifact', 'edit_artifact', 'read_artifact', 'search_artifacts', 'browse_library', 'add_artifact_comment', 'delete_artifact')
+        ->and(array_filter($names, fn (string $name): bool => str_starts_with($name, 'db_') || str_contains($name, 'template')))->toBe([]);
+})->with(['/mcp', '/mcp/chatgpt']);
 
 test('remote MCP negotiates supported protocol versions and falls back for unsupported ones', function () {
     $team = Team::factory()->create();
@@ -1866,7 +1946,9 @@ test('native plugin settings use and clear the same personal preference as chat'
     ])->assertOk();
 
     $call('read_plugin_settings')->assertJsonPath('result.structuredContent.values.save_to_artfct', 'workspace default')
-        ->assertJsonPath('result.structuredContent.schema.properties.save_to_artfct.enum', ['workspace default', 'always', 'ask', 'never']);
+        ->assertJsonPath('result.structuredContent.schema.properties.save_to_artfct.enum', ['workspace default', 'ask', 'never']);
+    $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'always']])
+        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'ask');
     $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'never']])
         ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'never');
     $call('get_connection')->assertJsonPath('result.structuredContent.preferences.save_to_artfct.value', 'never');
