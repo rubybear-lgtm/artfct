@@ -70,8 +70,99 @@ final class PublicOpenApi
         }
 
         $contract['paths'] = $paths;
+        $contract['components'] = self::usedComponents($contract);
+        $contract['tags'] = self::usedTags($contract);
 
         return $contract;
+    }
+
+    /**
+     * @param  array<string, mixed>  $contract
+     * @return array<string, mixed>
+     */
+    private static function usedComponents(array $contract): array
+    {
+        $components = $contract['components'] ?? [];
+        $needed = [];
+        self::collectComponentRefs($contract['paths'] ?? [], $needed);
+
+        $changed = true;
+        while ($changed) {
+            $changed = false;
+            foreach (array_keys($needed) as $ref) {
+                $parts = explode('/', ltrim($ref, '#/'));
+                if ($parts[0] !== 'components' || ! isset($parts[1], $parts[2])) {
+                    continue;
+                }
+
+                $before = count($needed);
+                self::collectComponentRefs($components[$parts[1]][$parts[2]] ?? null, $needed);
+                if (count($needed) !== $before) {
+                    $changed = true;
+                }
+            }
+        }
+
+        $kept = [];
+        foreach ($components as $section => $entries) {
+            if ($section === 'securitySchemes' || ! is_array($entries)) {
+                $kept[$section] = $entries;
+
+                continue;
+            }
+
+            foreach ($entries as $name => $definition) {
+                if (isset($needed['#/components/'.$section.'/'.$name])) {
+                    $kept[$section][$name] = $definition;
+                }
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * @param  array<string, mixed>  $contract
+     * @return list<array<string, mixed>>
+     */
+    private static function usedTags(array $contract): array
+    {
+        $used = [];
+
+        foreach ($contract['paths'] ?? [] as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            foreach (['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'trace'] as $method) {
+                foreach ($item[$method]['tags'] ?? [] as $tag) {
+                    $used[$tag] = true;
+                }
+            }
+        }
+
+        return array_values(array_filter(
+            $contract['tags'] ?? [],
+            fn (mixed $tag): bool => is_array($tag) && isset($used[$tag['name'] ?? '']),
+        ));
+    }
+
+    /**
+     * @param  array<string, true>  $needed
+     */
+    private static function collectComponentRefs(mixed $node, array &$needed): void
+    {
+        if (! is_array($node)) {
+            return;
+        }
+
+        if (isset($node['$ref']) && is_string($node['$ref']) && str_starts_with($node['$ref'], '#/components/')) {
+            $needed[$node['$ref']] = true;
+        }
+
+        foreach ($node as $child) {
+            self::collectComponentRefs($child, $needed);
+        }
     }
 
     /**

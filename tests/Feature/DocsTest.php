@@ -368,12 +368,16 @@ test('openapi.json serves the public contract without internal or unimplemented 
         ->and($document['paths']['/v1/artifacts'])->not->toHaveKey('get')
         ->and($document['paths'])->not->toHaveKey('/v1/search')
         ->and($document['paths'])->not->toHaveKey('/internal/worker-events')
-        ->and($document['paths'])->not->toHaveKey('/v1/internal/org-limits');
+        ->and($document['paths'])->not->toHaveKey('/v1/internal/org-limits')
+        ->and($document['components']['schemas'])->not->toHaveKey('SearchRequest')
+        ->and(collect($document['tags'] ?? [])->pluck('name')->all())->toContain('Retrieval');
 });
 
 function docsHtmlWithoutInertiaPage(string $html): string
 {
-    return preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+    $html = preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+
+    return preg_replace('#<script[^>]*type="application/(ld\+)?json"[^>]*>.*?</script>#s', '', $html) ?? $html;
 }
 
 test('docs crawler fallback states Free plan limits without relying on Inertia JSON', function () {

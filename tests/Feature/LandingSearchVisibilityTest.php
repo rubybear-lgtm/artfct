@@ -123,7 +123,9 @@ test('homepage canonical and og:url include a trailing slash matching the sitema
 
 function htmlWithoutInertiaPage(string $html): string
 {
-    return preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+    $html = preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+
+    return preg_replace('#<script[^>]*type="application/(ld\+)?json"[^>]*>.*?</script>#s', '', $html) ?? $html;
 }
 
 test('without server rendering the crawler fallback carries the one headline', function () {
