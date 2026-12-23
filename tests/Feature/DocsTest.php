@@ -3,6 +3,8 @@
 use App\Mcp\Servers\ArtfctServer;
 use App\Mcp\Tools\OpenAiUiTool;
 use App\Support\AiToolSetup;
+use App\Support\PublicOpenApi;
+use App\Support\PublicPricing;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Mcp\Server\Attributes\Name;
 
@@ -31,25 +33,18 @@ test('docs page renders the generated OpenAPI contract', function () {
             ->has('contract.paths'));
 
     $contract = $response->inertiaProps('contract');
-    $source = json_decode(
-        file_get_contents(base_path('openapi/artfct.yaml')),
-        true,
-        flags: JSON_THROW_ON_ERROR,
-    );
-
-    $source['servers'] = [[
-        'url' => config('app.url'),
-    ]];
 
     expect($contract)
-        ->toBe($source)
+        ->toBe(PublicOpenApi::document((string) config('app.url')))
         ->and($contract['paths'])
         ->toHaveKeys([
             '/v1/artifacts',
             '/v1/artifacts/{id}',
             '/p/{id}',
-            '/v1/search',
-        ]);
+        ])
+        ->and($contract['paths'])->not->toHaveKey('/v1/search')
+        ->and($contract['paths'])->not->toHaveKey('/internal/worker-events')
+        ->and($contract['paths']['/v1/artifacts'])->not->toHaveKey('get');
 });
 
 test('hosted MCP docs and API reference use the URL configured for the current environment', function (string $baseUrl) {
@@ -377,16 +372,33 @@ test('openapi.json serves the public contract without internal or unimplemented 
 });
 
 test('docs HTML renders every AI tool tab panel for non-JS readers', function () {
-    $page = preg_replace('/\s+/', ' ', file_get_contents(resource_path('js/pages/docs.tsx')));
-
-    expect($page)
-        ->toContain('guides.map((guide) => (')
-        ->toContain('hidden={guide.id !== current.id}')
-        ->toContain('role="tabpanel"');
-
+    $html = $this->get(route('docs'))->assertOk()->getContent();
     $guideIds = collect(AiToolSetup::forCurrentEnvironment()->guides())->pluck('id')->all();
 
     expect($guideIds)->toHaveCount(21);
+
+    if (str_contains($html, 'data-server-rendered') || str_contains($html, 'role="tabpanel"')) {
+        expect(substr_count($html, 'role="tabpanel"'))->toBe(21);
+
+        foreach ($guideIds as $id) {
+            expect($html)->toContain('id="'.$id.'-panel"');
+        }
+
+        expect(preg_match_all('/role="tabpanel"[^>]*\shidden|hidden[^>]*role="tabpanel"/', $html))
+            ->toBe(20);
+    }
+});
+
+test('docs Inertia payload and HTML omit internal and unimplemented OpenAPI routes', function () {
+    $response = $this->get(route('docs'))->assertOk();
+    $html = $response->getContent();
+    $paths = $response->inertiaProps('contract.paths');
+
+    expect($paths)->not->toHaveKey('/v1/search')
+        ->and($paths)->not->toHaveKey('/internal/worker-events')
+        ->and($paths)->not->toHaveKey('/v1/internal/org-limits')
+        ->and($html)->not->toContain('/internal/worker-events')
+        ->and($html)->not->toContain('/v1/internal/org-limits');
 });
 
 test('docs and llms copy state Free plan limits and that there is no npm CLI', function () {
@@ -401,6 +413,8 @@ test('docs and llms copy state Free plan limits and that there is no npm CLI', f
         ->toContain('npx artfct')
         ->toContain('unrelated package')
         ->toContain('freePlanLimits')
+        ->and($this->get(route('docs'))->assertOk()->inertiaProps('freePlanLimits'))
+        ->toBe(PublicPricing::freePlanSentence())
         ->and($llms)
         ->toContain('50 artifacts per month')
         ->toContain('500 MiB storage')
@@ -420,9 +434,12 @@ test('artfct-pstack blog uses namespaced setup commands for Claude Code and Code
     expect($markdown)
         ->toContain('/artfct-pstack:setup-artfct')
         ->toContain('/artfct-pstack:setup-pstack-omp')
+        ->toContain('/artfct-pstack:poteto-mode')
+        ->toContain('/artfct-pstack:publish-evidence')
         ->toContain('artfct-pstack:setup-artfct')
         ->toContain('artfct-pstack:setup-pstack-omp')
-        ->not->toContain("```bash\n/setup-artfct\n/setup-pstack-omp\n```");
+        ->not->toContain("```bash\n/setup-artfct\n/setup-pstack-omp\n```")
+        ->not->toContain('- `/poteto-mode fix the scroll drift');
 });
 
 test('the MausBot guide and its failure check appear on the docs page and in llms-full.txt', function () {

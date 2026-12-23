@@ -89,7 +89,7 @@ final class PublicPricing
         $perWorkspace = (int) config('billing.plans.free.daily_publish.per_workspace');
         $members = (int) config('billing.human_member_caps.free');
 
-        return "{$members} person, {$artifacts} artifacts per month, {$storageMiB} MiB storage, {$bundleMiB} MiB max per publish, {$perUser} publishes per day ({$perWorkspace} per workspace)";
+        return "{$members} person, {$artifacts} artifacts per month, {$storageMiB} MiB storage, {$bundleMiB} MiB max per publish, {$perUser} publishes per day from the web app and connected AI tools ({$perWorkspace} per workspace)";
     }
 
     public static function freePlanSentence(): string

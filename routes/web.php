@@ -21,6 +21,7 @@ use App\Services\Blog\BlogContent;
 use App\Services\Blog\BlogPost;
 use App\Support\AiToolSetup;
 use App\Support\LandingAnswers;
+use App\Support\PublicPricing;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -43,6 +44,7 @@ Route::get('/', fn (BlogContent $blog) => Inertia::render('landing', [
         ->map(fn (BlogPost $post): array => ['slug' => $post->slug, 'title' => $post->title])
         ->values()
         ->all(),
+    'freePlanSummary' => PublicPricing::freePlanSummary(),
 ]))->withoutMiddleware(AddLinkHeadersForPreloadedAssets::class)->name('home');
 
 Route::get('/media/landing/{file}', LandingMediaController::class)

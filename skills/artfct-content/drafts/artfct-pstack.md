@@ -48,9 +48,9 @@ By default, `decisions.tsv` stays out of git to keep history clean, feature maps
 
 For an agent-first team, it throws away the compounding half of that 70% verification investment. The next morning, a teammate's Codex session cannot see yesterday's proof from Claude Code. A reviewer cannot inspect behavioral evidence without asking whose laptop still has the screenshot. Even built-in sharing inside one AI tool stops at that vendor's boundary ([Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing)).
 
-That is why **`artfct-pstack`** ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is a natural evolution of pstack for agent-first teams. It is agent-agnostic, carries pstack's 62 skills and playbooks (`/poteto-mode`, `/poteto-help`), and adds `/publish-evidence` so verification artifacts move from local scratch paths into Artfct—a **team knowledge base for every AI tool**.
+That is why **`artfct-pstack`** ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is a natural evolution of pstack for agent-first teams. It is agent-agnostic, carries pstack's 62 skills and playbooks, and adds publishing so verification artifacts move from local scratch paths into Artfct—a **team knowledge base for every AI tool**. In Claude Code the skills are namespaced (`/artfct-pstack:poteto-mode`, `/artfct-pstack:poteto-help`, `/artfct-pstack:publish-evidence`); Codex uses the same names without a leading slash; Cursor and Antigravity keep the bare skill names (`/poteto-mode`, `/publish-evidence`).
 
-When a verification or show-me-your-work run finishes with Artfct connected, `/publish-evidence` gathers `decisions.tsv` (or `.audit/<task-slug>.tsv`), any `verify-*` feature maps, and the evidence files the log points to, scrubs secrets, and publishes one team-shared bundle titled `[pstack] <task-slug> evidence`. Other runs publish whenever you call `/publish-evidence`. Re-runs update the same link in place instead of piling up duplicates ([one link that keeps a version history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
+When a verification or show-me-your-work run finishes with Artfct connected, publishing gathers `decisions.tsv` (or `.audit/<task-slug>.tsv`), any `verify-*` feature maps, and the evidence files the log points to, scrubs secrets, and publishes one team-shared bundle titled `[pstack] <task-slug> evidence`. Other runs publish whenever you call the publish skill. Re-runs update the same link in place instead of piling up duplicates ([one link that keeps a version history](https://artfct.dev/blog/one-link-that-keeps-its-history)).
 
 Through [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5), every connected agent searches that library before touching related code ([finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made)), and every teammate reviews behavioral proof in a browser. **Your Agent makes it, Artfct keeps it.**
 
@@ -80,13 +80,13 @@ Approve the Artfct sign-in page when it opens (no password or token to paste), t
 
 Once it is set up, try:
 
-- `/poteto-mode fix the scroll drift, repro first then verify`
-- `/poteto-help`
-- `/publish-evidence`
+- `/artfct-pstack:poteto-mode fix the scroll drift, repro first then verify`
+- `/artfct-pstack:poteto-help`
+- `/artfct-pstack:publish-evidence`
 
 Other tools follow the same two-repo pattern:
 
-- **Codex:** `codex plugin marketplace add artfct-dev/artfct-plugin`, then `codex plugin add artfct@artfct`, followed by `codex plugin marketplace add artfct-dev/artfct-pstack` and `codex plugin add artfct-pstack@artfct-pstack`. Then run `artfct-pstack:setup-artfct` and `artfct-pstack:setup-pstack-omp`.
+- **Codex:** `codex plugin marketplace add artfct-dev/artfct-plugin`, then `codex plugin add artfct@artfct`, followed by `codex plugin marketplace add artfct-dev/artfct-pstack` and `codex plugin add artfct-pstack@artfct-pstack`. Then run `artfct-pstack:setup-artfct` and `artfct-pstack:setup-pstack-omp`. Try `artfct-pstack:poteto-mode`, `artfct-pstack:poteto-help`, and `artfct-pstack:publish-evidence`.
 - **Claude app and Cowork:** **Customize > Plugins > Add > Add marketplace**, enter `artfct-dev/artfct-plugin`, add the Artfct plugin, run `/artfct:onboard`, and repeat with `artfct-dev/artfct-pstack`.
 - **Antigravity:** `agy plugin install https://github.com/artfct-dev/artfct-plugin`, then install `artfct-pstack` from `https://github.com/artfct-dev/artfct-pstack` or a local checkout.
 - **Cursor:** Copy `artfct-plugin` into `~/.cursor/plugins/local/artfct`, reload Cursor, and run `/onboard` for the native plugin package (14 skills, grounding rule, Librarian, and hosted MCP server). For `artfct-pstack`, run `git clone https://github.com/artfct-dev/artfct-pstack` and `cursor-agent --plugin-dir ./artfct-pstack`, or copy `skills/` into `.cursor/skills/` (`benny` needs its merge step).

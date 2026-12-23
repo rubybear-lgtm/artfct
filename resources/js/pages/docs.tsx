@@ -353,30 +353,12 @@ function SchemaTable({
     return <FieldTable fields={fields} />;
 }
 
-function isPublicOperation(
-    path: string,
-    item: OpenApiPath,
-    operation: OpenApiOperation,
-): boolean {
-    if (
-        path.includes('/internal') ||
-        item['x-internal'] ||
-        operation['x-internal']
-    ) {
-        return false;
-    }
-
-    const status = operation['x-status'] ?? item['x-status'];
-
-    return status !== 'unimplemented';
-}
-
 function operationsOf(contract: OpenApiDocument) {
     return Object.entries(contract.paths).flatMap(([path, item]) =>
         HTTP_METHODS.flatMap((method) => {
             const operation = item[method];
 
-            if (!operation || !isPublicOperation(path, item, operation)) {
+            if (!operation) {
                 return [];
             }
 

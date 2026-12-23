@@ -262,6 +262,7 @@ type LandingProps = {
     agentSetupPrompt: string;
     connectGuides: ConnectGuide[];
     latestPosts: LatestPost[];
+    freePlanSummary: string;
 };
 
 /* Questions agent-native teams search for (RUB-494), each with the posts
@@ -306,10 +307,12 @@ function PricingSection({
     accountLabel,
     accountUrl,
     signUpUrl,
+    freePlanSummary,
 }: {
     accountLabel: string;
     accountUrl: string;
     signUpUrl: string;
+    freePlanSummary: string;
 }) {
     const [yearly, setYearly] = useState(false);
 
@@ -349,11 +352,7 @@ function PricingSection({
                     </div>
                     <ul>
                         <li>Connect your AI tools</li>
-                        <li>
-                            Publish what they make: 50 artifacts per month, 500
-                            MiB storage, 5 MiB max per publish, 100 publishes
-                            per day (300 per workspace)
-                        </li>
+                        <li>Publish what they make: {freePlanSummary}</li>
                     </ul>
                     <Button asChild className="btn btn-ghost">
                         <Link href={signUpUrl} data-testid="landing-free-plan">
@@ -366,7 +365,11 @@ function PricingSection({
                     <div className="price">
                         {yearly ? '$50/year' : '$5/month'}
                     </div>
-                    <p className="fine">$5/month · $50/year (2 months free)</p>
+                    <p className="fine">
+                        {yearly
+                            ? 'or $5/month, billed monthly'
+                            : 'or $50/year (2 months free)'}
+                    </p>
                     <div className="for">
                         One person. Everything in Team except human teammates.
                     </div>
@@ -392,8 +395,9 @@ function PricingSection({
                             : '$49/month for up to 10 people, bots free'}
                     </div>
                     <p className="fine">
-                        $49/month · $490/year for up to 10 people, bots free (2
-                        months free on yearly)
+                        {yearly
+                            ? 'or $49/month, billed monthly'
+                            : 'or $490/year (2 months free)'}
                     </p>
                     <div className="for">
                         Everything your team’s AI makes, shared and searchable.
@@ -452,6 +456,7 @@ export default function Landing({
     agentSetupPrompt,
     connectGuides,
     latestPosts,
+    freePlanSummary,
 }: LandingProps) {
     const navMenu = useRef<HTMLDetailsElement>(null);
     const { isAuthenticated, accountLabel, accountUrl } = useAccountNav();
@@ -657,6 +662,7 @@ export default function Landing({
                         accountLabel={accountLabel}
                         accountUrl={accountUrl}
                         signUpUrl={signUpUrl}
+                        freePlanSummary={freePlanSummary}
                     />
 
                     <section className="close pad rule">

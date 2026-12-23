@@ -128,8 +128,22 @@ test('without server rendering the crawler fallback carries the one headline', f
         ->and($html)->toContain('<h1>Every agent sees what the others made.</h1>')
         ->and($html)->toContain('$5/month or $50/year')
         ->and($html)->toContain('$49/month or $490/year')
-        ->and($html)->toContain('50 artifacts per month')
+        ->and($html)->toContain(PublicPricing::freePlanSummary())
         ->and($html)->not->toContain('export everything any time');
+});
+
+test('homepage Free limits follow billing config', function () {
+    config(['billing.plans.free.artifacts_per_month' => 41]);
+
+    $html = test()->get(route('home'))->getContent();
+    $markdown = test()->get('/', ['Accept' => 'text/markdown'])->getContent();
+
+    expect($html)->toContain('41 artifacts per month')
+        ->and($markdown)->toContain('41 artifacts per month')
+        ->and($html)->toContain('$50/year')
+        ->and($html)->toContain('$490/year')
+        ->and(test()->get(route('home'))->inertiaProps('freePlanSummary'))
+        ->toContain('41 artifacts per month');
 });
 
 test('with server rendering the crawler fallback is left out', function () {

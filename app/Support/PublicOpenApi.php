@@ -31,7 +31,7 @@ final class PublicOpenApi
         $paths = [];
 
         foreach ($contract['paths'] as $path => $item) {
-            if (($item['x-internal'] ?? false) === true) {
+            if (str_contains($path, '/internal') || ($item['x-internal'] ?? false) === true) {
                 continue;
             }
 

@@ -116,6 +116,8 @@ test('public docs expose the MCP onboarding path', function () {
         ->assertSee('codex mcp login artfct')
         ->click('#connect-opencode')
         ->assertSee('opencode mcp auth artfct')
+        ->assertScript('document.querySelectorAll("[role=tabpanel]").length', 21)
+        ->assertScript('document.querySelectorAll("[role=tabpanel][hidden]").length', 20)
         ->assertScript("getComputedStyle(document.querySelector('[role=tabpanel]:not([hidden]) ol li')).display", 'list-item')
         ->assertNoJavaScriptErrors();
 });

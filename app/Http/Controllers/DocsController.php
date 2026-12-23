@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Support\AiToolSetup;
+use App\Support\PublicOpenApi;
 use App\Support\PublicPricing;
-use Illuminate\Support\Facades\File;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -25,19 +25,7 @@ class DocsController extends Controller
             'setup' => fn (): array => AiToolSetup::forCurrentEnvironment()->toArray(),
             'freePlanLimits' => PublicPricing::freePlanSentence(),
             'openapiUrl' => url('/openapi.json'),
-            'contract' => function (): array {
-                $contract = json_decode(
-                    File::get(base_path('openapi/artfct.yaml')),
-                    true,
-                    flags: JSON_THROW_ON_ERROR,
-                );
-
-                $contract['servers'] = [[
-                    'url' => rtrim((string) config('app.url'), '/'),
-                ]];
-
-                return $contract;
-            },
+            'contract' => fn (): array => PublicOpenApi::document(rtrim((string) config('app.url'), '/')),
         ]);
     }
 }
