@@ -605,7 +605,8 @@ Known, currently verified compatibility:
 
 - **Streamable HTTP reconnection:** expired or credential-mismatched session
   IDs are rejected with reinitialization guidance, and a repeated
-  `deploy_artifact` publish is deduplicated by content. Feature tests cover
+  `deploy_artifact` publish is deduplicated by content, except when it creates
+  an artifact with a database. Feature tests cover
   those application-level recovery paths. The automated suite does not sever a
   live transport mid-request; it verifies the server's behavior after the
   client reconnects and presents an expired or mismatched session.
