@@ -2,6 +2,7 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Models\User;
+use App\Support\PublicPricing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 
@@ -112,6 +113,7 @@ test('public docs expose the MCP onboarding path', function () {
         ->assertSee('claude mcp add --transport http artfct '.$baseUrl.'/mcp')
         ->assertSee('Base URL '.$baseUrl)
         ->assertSee('artifacts:read')
+        ->assertSee(PublicPricing::freePlanSentence())
         ->click('#connect-codex')
         ->assertSee('codex mcp login artfct')
         ->click('#connect-opencode')

@@ -238,6 +238,8 @@
                     <h1>{{ $fallbackTitle }}</h1>
                     <p>{{ $pageDescription }}</p>
                     <p>Full REST API reference for creating, serving, listing, and managing HTML artifacts programmatically. Includes setup guides for connecting your AI tool and installing the artfct skill.</p>
+                    <p>{{ \App\Support\PublicPricing::freePlanSentence() }}</p>
+                    <p>Artfct (artfct.dev) has no npm or CLI install. Connect at {{ rtrim(config('app.url'), '/') }}/mcp with browser OAuth.</p>
                     @break
 
                 @case('blog')

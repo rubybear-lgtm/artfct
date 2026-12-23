@@ -112,7 +112,7 @@ final class PublicPricing
             '- **Team** — '.self::TEAM_MONTHLY.' or '.self::TEAM_YEARLY.' for up to 10 people, bots free ('.self::YEARLY_SAVINGS.' on yearly).',
             '- **Business** — contact support@artfct.dev for more than 10 people.',
             '',
-            'Pro and Team include a 90-day free trial with no card required.',
+            'Pro and Team include a '.(int) config('billing.trial_days').'-day free trial with no card required.',
         ];
     }
 }

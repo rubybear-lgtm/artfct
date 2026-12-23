@@ -371,27 +371,36 @@ test('openapi.json serves the public contract without internal or unimplemented 
         ->and($document['paths'])->not->toHaveKey('/v1/internal/org-limits');
 });
 
-test('docs HTML renders every AI tool tab panel for non-JS readers', function () {
+function docsHtmlWithoutInertiaPage(string $html): string
+{
+    return preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+}
+
+test('docs crawler fallback states Free plan limits without relying on Inertia JSON', function () {
+    $html = docsHtmlWithoutInertiaPage($this->get(route('docs'))->assertOk()->getContent());
+
+    expect($html)
+        ->toContain(PublicPricing::freePlanSentence())
+        ->toContain('no npm or CLI install');
+});
+
+test('docs SSR HTML renders every AI tool tab panel when the SSR server is available', function () {
     $html = $this->get(route('docs'))->assertOk()->getContent();
     $guideIds = collect(AiToolSetup::forCurrentEnvironment()->guides())->pluck('id')->all();
 
-    expect($guideIds)->toHaveCount(21);
+    expect($html)->toContain('data-server-rendered')
+        ->and(substr_count($html, 'role="tabpanel"'))->toBe(21)
+        ->and(preg_match_all('/role="tabpanel"[^>]*\shidden|hidden[^>]*role="tabpanel"/', $html))->toBe(20)
+        ->and($html)->toContain(PublicPricing::freePlanSentence());
 
-    if (str_contains($html, 'data-server-rendered') || str_contains($html, 'role="tabpanel"')) {
-        expect(substr_count($html, 'role="tabpanel"'))->toBe(21);
-
-        foreach ($guideIds as $id) {
-            expect($html)->toContain('id="'.$id.'-panel"');
-        }
-
-        expect(preg_match_all('/role="tabpanel"[^>]*\shidden|hidden[^>]*role="tabpanel"/', $html))
-            ->toBe(20);
+    foreach ($guideIds as $id) {
+        expect($html)->toContain('id="'.$id.'-panel"');
     }
-});
+})->skip(fn () => getenv('TEST_INERTIA_SSR') !== 'true', 'Needs TEST_INERTIA_SSR=true so feature requests use the Inertia SSR daemon.');
 
 test('docs Inertia payload and HTML omit internal and unimplemented OpenAPI routes', function () {
     $response = $this->get(route('docs'))->assertOk();
-    $html = $response->getContent();
+    $html = docsHtmlWithoutInertiaPage($response->getContent());
     $paths = $response->inertiaProps('contract.paths');
 
     expect($paths)->not->toHaveKey('/v1/search')
@@ -409,12 +418,15 @@ test('docs and llms copy state Free plan limits and that there is no npm CLI', f
     $index = $this->get('/llms.txt')->assertOk()->getContent();
     $agentToken = AiToolSetup::forCurrentEnvironment()->agentTokenSetup();
 
+    $docsHtml = docsHtmlWithoutInertiaPage($this->get(route('docs'))->assertOk()->getContent());
+
     expect($docs)
         ->toContain('npx artfct')
         ->toContain('unrelated package')
-        ->toContain('freePlanLimits')
         ->and($this->get(route('docs'))->assertOk()->inertiaProps('freePlanLimits'))
         ->toBe(PublicPricing::freePlanSentence())
+        ->and($docsHtml)
+        ->toContain(PublicPricing::freePlanSentence())
         ->and($llms)
         ->toContain('50 artifacts per month')
         ->toContain('500 MiB storage')
