@@ -64,7 +64,7 @@ final class PublicPricing
     /**
      * Schema.org Offer nodes for SoftwareApplication JSON-LD.
      *
-     * @return list<array{@type: string, name: string, price: string, priceCurrency: string, description: string}>
+     * @return list<array{'@type': 'Offer', name: string, price: string, priceCurrency: string, description: string}>
      */
     public static function schemaOffers(): array
     {
