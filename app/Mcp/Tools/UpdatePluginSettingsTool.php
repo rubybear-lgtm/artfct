@@ -47,7 +47,10 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
             return $update;
         }
 
-        return Response::structured(['values' => [$key->value => $key->canonical($value)]]);
+        return Response::structured([
+            'values' => [$key->value => $key->canonical($value)],
+            ...array_filter(['notice' => $key->retiredNotice($value)]),
+        ]);
     }
 
     /** @return array<string, mixed> */
@@ -65,6 +68,9 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
     /** @return array<string, mixed> */
     public function outputSchema(JsonSchema $schema): array
     {
-        return ['values' => $schema->object()->required()];
+        return [
+            'values' => $schema->object()->required(),
+            'notice' => $schema->string()->description('Set when the chosen value was replaced by another one, with the reason.'),
+        ];
     }
 }

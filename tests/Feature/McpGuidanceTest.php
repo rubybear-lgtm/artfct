@@ -944,6 +944,11 @@ test('a tool that can overwrite or remove existing data is marked destructive', 
     }
 });
 
+test('updating a page with the same title respects who can open it', function (string $topic) {
+    expect(file_get_contents(resource_path("guidance/{$topic}.md")))
+        ->toContain('the people who can open it fit the request; ask if either is unclear');
+})->with(['publish', 'handoff', 'team-doc']);
+
 test('pulling a template is closed-world: the catalog is fixed and a copy is never public', function () {
     $attribute = (new ReflectionClass(PullTemplateTool::class))->getAttributes(IsOpenWorld::class)[0] ?? null;
 

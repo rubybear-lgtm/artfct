@@ -49,7 +49,7 @@ final class PreferenceStore
                 'scopes' => array_map(static fn (PreferenceScope $scope): string => $scope->value, $key->scopes()),
                 'allowed_values' => $key->values(),
                 // The stored row is left as it was, so say why it reads differently.
-                ...($key->canonical($stored) === $stored ? [] : ['notice' => "The saved choice `{$stored}` is no longer available and now works as `{$key->canonical($stored)}`."]),
+                ...array_filter(['notice' => $key->retiredNotice($stored)]),
             ];
         }
 

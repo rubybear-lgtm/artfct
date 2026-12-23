@@ -86,4 +86,12 @@ enum PreferenceKey: string
     {
         return array_map(static fn (self $key): string => $key->value, self::cases());
     }
+
+    /** Why a retired value now reads differently, or null when it is still current. */
+    public function retiredNotice(string $value): ?string
+    {
+        $canonical = $this->canonical($value);
+
+        return $canonical === $value ? null : "The saved choice `{$value}` is no longer available and now works as `{$canonical}`.";
+    }
 }

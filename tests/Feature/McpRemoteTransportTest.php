@@ -16,6 +16,7 @@ use App\Models\McpActivity;
 use App\Models\McpConnection;
 use App\Models\Team;
 use App\Models\User;
+use App\Models\UserPreference;
 use App\Services\Artifacts\FakeArtifactDirectory;
 use App\Services\Auth\OrgJwtService;
 use App\Services\Billing\FakeUsage;
@@ -1954,9 +1955,13 @@ test('native plugin settings use and clear the same personal preference as chat'
     expect($input['enum'])->toContain('always')
         ->and($input['description'])->toContain('works as `ask`');
     $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'always']])
-        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'ask');
+        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'ask')
+        ->assertJsonPath('result.structuredContent.notice', 'The saved choice `always` is no longer available and now works as `ask`.');
+    UserPreference::query()->where('user_id', $actor->id)->update(['value' => 'always']);
+    $call('read_plugin_settings')->assertJsonPath('result.structuredContent.values.save_to_artfct', 'ask');
     $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'never']])
-        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'never');
+        ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'never')
+        ->assertJsonMissingPath('result.structuredContent.notice');
     $call('get_connection')->assertJsonPath('result.structuredContent.preferences.save_to_artfct.value', 'never');
     $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'workspace default']])
         ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'workspace default');
