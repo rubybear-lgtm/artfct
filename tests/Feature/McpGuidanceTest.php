@@ -10,6 +10,7 @@ use App\Models\Team;
 use App\Support\AiToolSetup;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 
 /*
@@ -484,6 +485,8 @@ test('the publish guidance says what each save_to_artfct value means and that it
         ->toContain('or it is the earlier value `always`, treat it as `ask`')
         ->not->toContain('- `always`:')
         ->toContain('- `ask`:')
+        ->toContain('naming the document, the workspace and who will be able to open it')
+        ->toContain('name that page\'s current audience, which may be anyone with the link')
         ->toContain('- `never`:')
         ->toContain('never widens `sharing`')
         ->toContain('Their request comes first')
@@ -939,6 +942,12 @@ test('a tool that can overwrite or remove existing data is marked destructive', 
 
         expect($attribute?->newInstance()->value)->toBeTrue($tool);
     }
+});
+
+test('pulling a template is closed-world: the catalog is fixed and a copy is never public', function () {
+    $attribute = (new ReflectionClass(PullTemplateTool::class))->getAttributes(IsOpenWorld::class)[0] ?? null;
+
+    expect($attribute?->newInstance()->value)->toBeFalse();
 });
 
 test('a tool whose repeated call can add or change something is not marked idempotent', function (string $tool) {

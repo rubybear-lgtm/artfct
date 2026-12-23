@@ -319,6 +319,8 @@ test('llms-full.txt carries every setup guide, action and endpoint the docs page
         ->not->toContain('add-mcp')
         ->toContain($setup->pluginRepoUrl())
         ->toContain($setup->projectInstructions())
+        ->toContain('An agent does not add this during set-up')
+        ->not->toContain('offers to set up your project')
         ->toContain("### ChatGPT\n")
         ->not->toContain('not yet tested')
         ->not->toContain('deploy_to_canvas');

@@ -57,7 +57,7 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
 
         return [
             'set' => $schema->object([
-                $key->value => $schema->string()->enum([ReadPluginSettingsTool::WORKSPACE_DEFAULT, ...array_keys($key->retiredValues()), ...$key->values()])->required(),
+                $key->value => $schema->string()->enum([ReadPluginSettingsTool::WORKSPACE_DEFAULT, ...array_keys($key->retiredValues()), ...$key->values()])->description('The earlier value `always` is accepted from older plugins and works as `ask`.')->required(),
             ])->required(),
         ];
     }
