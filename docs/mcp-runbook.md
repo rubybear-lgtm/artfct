@@ -321,7 +321,8 @@ retrying cannot help.
 
 No hosted tool deduplicates retries by request header. `deploy_artifact`
 dedupes on content (publishing the same content again returns the same
-artifact), while `create_collection` and `add_collection_artifact` do not
+artifact, except that creating one with a database makes a fresh copy each
+time), while `create_collection` and `add_collection_artifact` do not
 deduplicate retries.
 
 Rate-limit responses include `Retry-After`; quota and policy errors include a
@@ -596,7 +597,9 @@ stale/expired session ID returns JSON-RPC `-32001` with
 `error.data.artfct.errorCode=session_expired` and `nextAction=initialize`.
 Re-authenticate and send `initialize` to obtain a new session before retrying
 the interrupted request. Retrying `deploy_artifact` after that is safe: the
-same content returns the same artifact and uploads nothing twice.
+same content returns the same artifact and uploads nothing twice. The exception
+is creating an artifact with a database, which makes a fresh copy each time:
+check the library first.
 
 Known, currently verified compatibility:
 

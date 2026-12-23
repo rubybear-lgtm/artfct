@@ -1947,6 +1947,12 @@ test('native plugin settings use and clear the same personal preference as chat'
 
     $call('read_plugin_settings')->assertJsonPath('result.structuredContent.values.save_to_artfct', 'workspace default')
         ->assertJsonPath('result.structuredContent.schema.properties.save_to_artfct.enum', ['workspace default', 'ask', 'never']);
+    $listed = $this->withToken($token)->postJson($endpoint, [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list', 'params' => ['per_page' => 50],
+    ])->assertOk()->json('result.tools');
+    $input = collect($listed)->firstWhere('name', 'update_plugin_settings')['inputSchema']['properties']['set']['properties']['save_to_artfct'];
+    expect($input['enum'])->toContain('always')
+        ->and($input['description'])->toContain('works as `ask`');
     $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'always']])
         ->assertJsonPath('result.structuredContent.values.save_to_artfct', 'ask');
     $call('update_plugin_settings', ['set' => ['save_to_artfct' => 'never']])
