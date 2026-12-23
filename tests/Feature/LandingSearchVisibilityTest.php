@@ -3,6 +3,7 @@
 use App\Services\Blog\BlogContent;
 use App\Support\AiToolSetup;
 use App\Support\LandingAnswers;
+use App\Support\PublicPricing;
 use Inertia\Ssr\Gateway;
 use Inertia\Ssr\Response as SsrResponse;
 use Inertia\Testing\AssertableInertia;
@@ -60,7 +61,7 @@ test('structured data names Artfct with WebApplication, SoftwareApplication and 
         ->and($byType['WebApplication']['description'])->toContain('each other’s work')
         ->and($byType['SoftwareApplication']['name'])->toBe('Artfct')
         ->and($byType['SoftwareApplication']['applicationCategory'])->toBe('DeveloperApplication')
-        ->and($byType['SoftwareApplication']['offers']['price'])->toBe('0')
+        ->and($byType['SoftwareApplication']['offers'])->toBe(PublicPricing::schemaOffers())
         ->and($byType['Organization']['name'])->toBe('Artfct');
 
     $schemas = collect(allStructuredData($html))->keyBy(fn (array $item): string => $item['@type'] ?? 'graph');
@@ -125,6 +126,9 @@ test('without server rendering the crawler fallback carries the one headline', f
     expect($html)->toContain('id="ssr-fallback"')
         ->and(substr_count($html, '<h1'))->toBe(1)
         ->and($html)->toContain('<h1>Every agent sees what the others made.</h1>')
+        ->and($html)->toContain('$5/month or $50/year')
+        ->and($html)->toContain('$49/month or $490/year')
+        ->and($html)->toContain('50 artifacts per month')
         ->and($html)->not->toContain('export everything any time');
 });
 

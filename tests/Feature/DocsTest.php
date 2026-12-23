@@ -348,9 +348,81 @@ test('llms-full.txt carries every setup guide, action and endpoint the docs page
         expect($body)->toContain($row['name']);
     }
 
-    foreach (['GET /v1/artifacts', 'POST /v1/artifacts', 'POST /v1/search'] as $endpoint) {
-        expect($body)->toContain("`{$endpoint}");
-    }
+    expect($body)
+        ->toContain('`POST /v1/artifacts`')
+        ->toContain('/openapi.json')
+        ->not->toContain('`GET /v1/artifacts`')
+        ->not->toContain('`POST /v1/search`')
+        ->not->toContain('`POST /internal/worker-events`')
+        ->not->toContain('`POST /v1/internal/org-limits`');
+});
+
+test('openapi.json serves the public contract without internal or unimplemented routes', function () {
+    config(['app.url' => 'https://staging.artfct.dev']);
+
+    $response = $this->get('/openapi.json');
+
+    $response->assertOk()->assertHeader('Content-Type', 'application/json; charset=UTF-8');
+
+    $document = $response->json();
+
+    expect($document['openapi'])->toBe('3.1.0')
+        ->and($document['servers'][0]['url'])->toBe('https://staging.artfct.dev')
+        ->and($document['paths'])->toHaveKey('/v1/artifacts')
+        ->and($document['paths']['/v1/artifacts'])->toHaveKey('post')
+        ->and($document['paths']['/v1/artifacts'])->not->toHaveKey('get')
+        ->and($document['paths'])->not->toHaveKey('/v1/search')
+        ->and($document['paths'])->not->toHaveKey('/internal/worker-events')
+        ->and($document['paths'])->not->toHaveKey('/v1/internal/org-limits');
+});
+
+test('docs HTML renders every AI tool tab panel for non-JS readers', function () {
+    $page = preg_replace('/\s+/', ' ', file_get_contents(resource_path('js/pages/docs.tsx')));
+
+    expect($page)
+        ->toContain('guides.map((guide) => (')
+        ->toContain('hidden={guide.id !== current.id}')
+        ->toContain('role="tabpanel"');
+
+    $guideIds = collect(AiToolSetup::forCurrentEnvironment()->guides())->pluck('id')->all();
+
+    expect($guideIds)->toHaveCount(21);
+});
+
+test('docs and llms copy state Free plan limits and that there is no npm CLI', function () {
+    config(['app.url' => 'https://staging.artfct.dev']);
+
+    $docs = preg_replace('/\s+/', ' ', file_get_contents(resource_path('js/pages/docs.tsx')));
+    $llms = $this->get('/llms-full.txt')->assertOk()->getContent();
+    $index = $this->get('/llms.txt')->assertOk()->getContent();
+    $agentToken = AiToolSetup::forCurrentEnvironment()->agentTokenSetup();
+
+    expect($docs)
+        ->toContain('npx artfct')
+        ->toContain('unrelated package')
+        ->toContain('freePlanLimits')
+        ->and($llms)
+        ->toContain('50 artifacts per month')
+        ->toContain('500 MiB storage')
+        ->toContain('npx artfct')
+        ->toContain('unrelated package')
+        ->and(substr_count($llms, $agentToken['intro']))->toBe(1)
+        ->and($index)
+        ->toContain('50 artifacts per month')
+        ->toContain('npx artfct');
+});
+
+test('artfct-pstack blog uses namespaced setup commands for Claude Code and Codex', function () {
+    $markdown = $this->get('/blog/artfct-pstack', ['Accept' => 'text/markdown'])
+        ->assertOk()
+        ->getContent();
+
+    expect($markdown)
+        ->toContain('/artfct-pstack:setup-artfct')
+        ->toContain('/artfct-pstack:setup-pstack-omp')
+        ->toContain('artfct-pstack:setup-artfct')
+        ->toContain('artfct-pstack:setup-pstack-omp')
+        ->not->toContain("```bash\n/setup-artfct\n/setup-pstack-omp\n```");
 });
 
 test('the MausBot guide and its failure check appear on the docs page and in llms-full.txt', function () {

@@ -87,10 +87,12 @@ type OpenApiOperation = {
         }
     >;
     'x-status'?: string;
+    'x-internal'?: boolean;
 };
 
 type OpenApiPath = Partial<Record<HttpMethod, OpenApiOperation>> & {
     'x-status'?: string;
+    'x-internal'?: boolean;
 };
 
 type OpenApiDocument = {
@@ -110,6 +112,8 @@ type OpenApiDocument = {
 type DocsProps = {
     contract: OpenApiDocument;
     setup: AiToolSetup;
+    freePlanLimits: string;
+    openapiUrl: string;
 };
 
 const HTTP_METHODS: HttpMethod[] = ['get', 'post', 'patch', 'delete', 'put'];
@@ -122,11 +126,25 @@ function resolveSchema(
     schema: OpenApiSchema,
     contract: OpenApiDocument,
 ): OpenApiSchema {
-    if (!schema.$ref) {
-        return schema;
+    let current = schema;
+    const seen = new Set<string>();
+
+    while (current.$ref) {
+        if (seen.has(current.$ref)) {
+            break;
+        }
+
+        seen.add(current.$ref);
+        const next = contract.components?.schemas?.[schemaName(current.$ref)];
+
+        if (!next) {
+            break;
+        }
+
+        current = next;
     }
 
-    return contract.components?.schemas?.[schemaName(schema.$ref)] ?? schema;
+    return current;
 }
 
 function describeSchema(schema: OpenApiSchema): string {
@@ -335,22 +353,42 @@ function SchemaTable({
     return <FieldTable fields={fields} />;
 }
 
+function isPublicOperation(
+    path: string,
+    item: OpenApiPath,
+    operation: OpenApiOperation,
+): boolean {
+    if (
+        path.includes('/internal') ||
+        item['x-internal'] ||
+        operation['x-internal']
+    ) {
+        return false;
+    }
+
+    const status = operation['x-status'] ?? item['x-status'];
+
+    return status !== 'unimplemented';
+}
+
 function operationsOf(contract: OpenApiDocument) {
     return Object.entries(contract.paths).flatMap(([path, item]) =>
         HTTP_METHODS.flatMap((method) => {
             const operation = item[method];
 
-            return operation
-                ? [
-                      {
-                          method,
-                          path,
-                          item,
-                          operation,
-                          id: operation.operationId ?? `${method}-${path}`,
-                      },
-                  ]
-                : [];
+            if (!operation || !isPublicOperation(path, item, operation)) {
+                return [];
+            }
+
+            return [
+                {
+                    method,
+                    path,
+                    item,
+                    operation,
+                    id: operation.operationId ?? `${method}-${path}`,
+                },
+            ];
         }),
     );
 }
@@ -363,7 +401,13 @@ function MethodTag({ method }: { method: string }) {
     );
 }
 
-function OpenApiReference({ contract }: { contract: OpenApiDocument }) {
+function OpenApiReference({
+    contract,
+    openapiUrl,
+}: {
+    contract: OpenApiDocument;
+    openapiUrl: string;
+}) {
     return (
         <Section id="rest-api" eyebrow="API reference" title="The REST API">
             <div className="flex flex-wrap gap-2">
@@ -374,6 +418,18 @@ function OpenApiReference({ contract }: { contract: OpenApiDocument }) {
                 <Tag>OpenAPI {contract.openapi}</Tag>
                 <Tag>Version {contract.info.version}</Tag>
             </div>
+
+            <Prose>
+                Public OpenAPI document:{' '}
+                <a
+                    href={openapiUrl}
+                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                >
+                    {openapiUrl}
+                </a>
+                . Internal Worker routes and unimplemented endpoints are omitted
+                here.
+            </Prose>
 
             {contract.info.description && (
                 <Prose>{contract.info.description}</Prose>
@@ -742,19 +798,28 @@ function ConnectionTabs({ guides }: { guides: ConnectionGuide[] }) {
                     </button>
                 ))}
             </div>
-            <div
-                id={`${current.id}-panel`}
-                role="tabpanel"
-                aria-labelledby={current.id}
-            >
-                <GuideSteps guide={current} />
-            </div>
+            {guides.map((guide) => (
+                <div
+                    key={guide.id}
+                    id={`${guide.id}-panel`}
+                    role="tabpanel"
+                    aria-labelledby={guide.id}
+                    hidden={guide.id !== current.id}
+                >
+                    <GuideSteps guide={guide} />
+                </div>
+            ))}
         </div>
     );
 }
 
 // ── page ─────────────────────────────────────────────────────────────────────
-export default function Docs({ contract, setup }: DocsProps) {
+export default function Docs({
+    contract,
+    setup,
+    freePlanLimits,
+    openapiUrl,
+}: DocsProps) {
     const groups: SidebarGroup[] = [
         {
             title: 'Get started',
@@ -849,8 +914,11 @@ export default function Docs({ contract, setup }: DocsProps) {
                         <Prose>
                             Connect once and your AI tool can publish to your
                             team and find what is already there, with sources.
-                            Artfct runs online, so there is no key to copy: you
-                            add one address and approve a sign-in in your
+                            Artfct (artfct.dev) has no npm or CLI install (
+                            <Code>npx artfct</Code> is an unrelated package).
+                            Connect at <Code>{setup.mcpUrl}</Code> with browser
+                            OAuth; use an <Code>Authorization: Bearer</Code>{' '}
+                            agent token only for bots that cannot open a
                             browser. It takes about a minute.
                         </Prose>
 
@@ -955,9 +1023,10 @@ export default function Docs({ contract, setup }: DocsProps) {
 
                         <SubHeading>2. Add it to your AI tool</SubHeading>
                         <Prose>
-                            Choose your tool. We have tested the first four from
-                            sign-in to a finished request; the rest follow each
-                            tool’s own instructions.
+                            Choose your tool. Verified guides (Claude Code,
+                            Codex, Hermes Agent, OpenClaw, OpenCode) were tested
+                            from sign-in to a finished request; the rest follow
+                            each tool’s own instructions.
                         </Prose>
                         <ConnectionTabs guides={setup.guides} />
 
@@ -1065,6 +1134,7 @@ export default function Docs({ contract, setup }: DocsProps) {
                         />
 
                         <SubHeading>Limits and data kept</SubHeading>
+                        <Prose>{freePlanLimits}</Prose>
                         <Prose>
                             Each team can make 120 requests per minute, and so
                             can each connection. Past that, your tool is asked
@@ -1268,7 +1338,10 @@ export default function Docs({ contract, setup }: DocsProps) {
                     </Section>
 
                     {/* Generated directly from openapi/artfct.yaml. */}
-                    <OpenApiReference contract={contract} />
+                    <OpenApiReference
+                        contract={contract}
+                        openapiUrl={openapiUrl}
+                    />
                 </main>
             </div>
         </SitePage>

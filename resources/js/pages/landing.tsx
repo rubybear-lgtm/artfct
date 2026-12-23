@@ -349,7 +349,11 @@ function PricingSection({
                     </div>
                     <ul>
                         <li>Connect your AI tools</li>
-                        <li>Publish what they make, with monthly limits</li>
+                        <li>
+                            Publish what they make: 50 artifacts per month, 500
+                            MiB storage, 5 MiB max per publish, 100 publishes
+                            per day (300 per workspace)
+                        </li>
                     </ul>
                     <Button asChild className="btn btn-ghost">
                         <Link href={signUpUrl} data-testid="landing-free-plan">
@@ -362,6 +366,7 @@ function PricingSection({
                     <div className="price">
                         {yearly ? '$50/year' : '$5/month'}
                     </div>
+                    <p className="fine">$5/month · $50/year (2 months free)</p>
                     <div className="for">
                         One person. Everything in Team except human teammates.
                     </div>
@@ -386,6 +391,10 @@ function PricingSection({
                             ? '$490/year for up to 10 people, bots free'
                             : '$49/month for up to 10 people, bots free'}
                     </div>
+                    <p className="fine">
+                        $49/month · $490/year for up to 10 people, bots free (2
+                        months free on yearly)
+                    </p>
                     <div className="for">
                         Everything your team’s AI makes, shared and searchable.
                     </div>

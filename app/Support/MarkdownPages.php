@@ -49,6 +49,8 @@ class MarkdownPages
             ...LandingAnswers::markdown(),
             "[Connection guides]({$base}/connect) · [Documentation]({$base}/docs) · [Pricing]({$base}/#plans)",
             '',
+            ...PublicPricing::markdownSection(),
+            '',
             '## Connect your agent',
             '',
             "Paste this prompt into any agent. It finds the steps for that app, connects to your team’s workspace and asks you to approve the sign-in. Setup guides for each agent: {$base}/connect",
@@ -100,8 +102,12 @@ class MarkdownPages
             return null;
         }
 
+        $title = $guide['id'] === 'connect-other'
+            ? 'Connect any other agent to Artfct'
+            : "Connect {$guide['label']} to Artfct";
+
         return $this->join([
-            "# Connect {$guide['label']} to Artfct",
+            "# {$title}",
             '',
             $guide['summary'],
             '',

@@ -219,7 +219,10 @@
                         <p>{{ $item['answer'] }}</p>
                     @endforeach
                     <h2 id="plans">Pricing</h2>
-                    <p>Artfct offers Free and Pro for individuals, Team for groups and Business for organizations.</p>
+                    <p>Free: $0. One person, 50 artifacts per month, 500 MiB storage, 5 MiB max per publish, 100 publishes per day (300 per workspace).</p>
+                    <p>Pro: $5/month or $50/year (2 months free). One person.</p>
+                    <p>Team: $49/month or $490/year for up to 10 people, bots free (2 months free on yearly).</p>
+                    <p>Business: contact support@artfct.dev for more than 10 people.</p>
                     <h2>Connect your agent</h2>
                     <a href="{{ route('connect.index') }}">Setup guides</a>
                     <a href="{{ route('docs') }}">Documentation</a>

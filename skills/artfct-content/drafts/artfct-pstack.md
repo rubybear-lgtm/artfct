@@ -69,14 +69,14 @@ Install `artfct-plugin` (v1.5.0) first for the Artfct connection, then `artfct-p
 /plugin install artfct-pstack@artfct-pstack
 ```
 
-Approve the Artfct sign-in page when it opens (no password or token to paste), then run:
+Approve the Artfct sign-in page when it opens (no password or token to paste), then run the namespaced setup skills:
 
 ```bash
-/setup-artfct
-/setup-pstack-omp
+/artfct-pstack:setup-artfct
+/artfct-pstack:setup-pstack-omp
 ```
 
-`/setup-artfct` checks your connection. `/setup-pstack-omp` detects your host, lets you pick a model pack—`defaults`, `big-labs`, `chinese-labs`, `free`, or `free+big` (where free seats handle parallel swarm and panel work while a paid flagship handles code and judgment)—plus a reasoning budget (`large`, `medium`, or `small`), and writes native role routing (including `task.perCallModel: on` on OMP).
+`/artfct-pstack:setup-artfct` checks your connection. `/artfct-pstack:setup-pstack-omp` detects your host, lets you pick a model pack—`defaults`, `big-labs`, `chinese-labs`, `free`, or `free+big` (where free seats handle parallel swarm and panel work while a paid flagship handles code and judgment)—plus a reasoning budget (`large`, `medium`, or `small`), and writes native role routing (including `task.perCallModel: on` on OMP).
 
 Once it is set up, try:
 
@@ -86,7 +86,7 @@ Once it is set up, try:
 
 Other tools follow the same two-repo pattern:
 
-- **Codex:** `codex plugin marketplace add artfct-dev/artfct-plugin`, then `codex plugin add artfct@artfct`, followed by `codex plugin marketplace add artfct-dev/artfct-pstack` and `codex plugin add artfct-pstack@artfct-pstack`.
+- **Codex:** `codex plugin marketplace add artfct-dev/artfct-plugin`, then `codex plugin add artfct@artfct`, followed by `codex plugin marketplace add artfct-dev/artfct-pstack` and `codex plugin add artfct-pstack@artfct-pstack`. Then run `artfct-pstack:setup-artfct` and `artfct-pstack:setup-pstack-omp`.
 - **Claude app and Cowork:** **Customize > Plugins > Add > Add marketplace**, enter `artfct-dev/artfct-plugin`, add the Artfct plugin, run `/artfct:onboard`, and repeat with `artfct-dev/artfct-pstack`.
 - **Antigravity:** `agy plugin install https://github.com/artfct-dev/artfct-plugin`, then install `artfct-pstack` from `https://github.com/artfct-dev/artfct-pstack` or a local checkout.
 - **Cursor:** Copy `artfct-plugin` into `~/.cursor/plugins/local/artfct`, reload Cursor, and run `/onboard` for the native plugin package (14 skills, grounding rule, Librarian, and hosted MCP server). For `artfct-pstack`, run `git clone https://github.com/artfct-dev/artfct-pstack` and `cursor-agent --plugin-dir ./artfct-pstack`, or copy `skills/` into `.cursor/skills/` (`benny` needs its merge step).
@@ -118,7 +118,7 @@ Because `artfct-pstack` is built as a portable plugin, the same 62 skills work a
 
 [pstack](https://github.com/cursor/plugins/tree/main/pstack) is Lauren Tan's (`poteto`) MIT-licensed plugin in `cursor/plugins/pstack`. Official pstack runs in Cursor and Claude Code and keeps verification outputs (`decisions.tsv`, feature maps, and captures) on local paths.
 
-`artfct-pstack` ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is Artfct's own adaptation and integration of pstack's 62 skills and playbooks under the same MIT license (`LICENSE` and `NOTICE`), built and maintained by Artfct rather than as a generic community port. It adds `/setup-artfct`, `/setup-pstack-omp`, and `/publish-evidence` so proof publishes to a shared Artfct workspace. It is an independent add-on—not official pstack, not a rebrand, and not endorsed by Cursor or Lauren Tan.
+`artfct-pstack` ([artfct-dev/artfct-pstack](https://github.com/artfct-dev/artfct-pstack)) is Artfct's own adaptation and integration of pstack's 62 skills and playbooks under the same MIT license (`LICENSE` and `NOTICE`), built and maintained by Artfct rather than as a generic community port. It adds `/artfct-pstack:setup-artfct`, `/artfct-pstack:setup-pstack-omp`, and `/artfct-pstack:publish-evidence` (Claude Code / app forms; Codex uses the `artfct-pstack:` prefix without a leading slash) so proof publishes to a shared Artfct workspace. It is an independent add-on—not official pstack, not a rebrand, and not endorsed by Cursor or Lauren Tan.
 
 ## Questions
 
@@ -140,7 +140,7 @@ No. Official pstack works on its own. Add `artfct-pstack` when you want each run
 
 ### Which plugin do I install first?
 
-Install `artfct-plugin` first (see [the Artfct plugin post](https://artfct.dev/blog/artfct-plugin-v1-5)), then `artfct-pstack`, then run `/setup-artfct` and `/setup-pstack-omp`.
+Install `artfct-plugin` first (see [the Artfct plugin post](https://artfct.dev/blog/artfct-plugin-v1-5)), then `artfct-pstack`, then run `/artfct-pstack:setup-artfct` and `/artfct-pstack:setup-pstack-omp` in Claude Code (or `artfct-pstack:setup-artfct` and `artfct-pstack:setup-pstack-omp` in Codex).
 
 ### What does it cost?
 

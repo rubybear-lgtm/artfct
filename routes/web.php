@@ -11,6 +11,7 @@ use App\Http\Controllers\LlmsTextController;
 use App\Http\Controllers\McpFontController;
 use App\Http\Controllers\McpServerCardController;
 use App\Http\Controllers\OpenAiAppsChallengeController;
+use App\Http\Controllers\OpenApiController;
 use App\Http\Controllers\PolisWebhookController;
 use App\Http\Controllers\RobotsController;
 use App\Http\Controllers\SitemapController;
@@ -53,6 +54,7 @@ Route::get('/mcp-fonts/{file}', McpFontController::class)
     ->name('mcp.fonts');
 
 Route::get('/docs', DocsController::class)->name('docs');
+Route::get('/openapi.json', OpenApiController::class)->name('openapi');
 
 // The /connect hub and one page per connectable AI tool. Both read
 // AiToolSetup, the same source the docs page and /llms-full.txt render from,

@@ -370,7 +370,7 @@ class AiToolSetup
                     'installLink' => $this->cursorInstallLink(),
                     'installLinkFallback' => $this->cursorWebInstallLink(),
                     'steps' => [
-                        ['text' => 'Select Add to Cursor above. If the link does not open Cursor, paste the address by hand instead:', 'code' => $this->json(['mcpServers' => ['artfct' => ['url' => $url]]])],
+                        ['text' => 'Open the Add to Cursor link (or the web install link). If neither opens Cursor, paste the address by hand instead:', 'code' => $this->json(['mcpServers' => ['artfct' => ['url' => $url]]])],
                         ['text' => 'Open Cursor Settings, find artfct in the tools list and select Connect, or run:', 'code' => 'cursor-agent mcp login artfct'],
                         ['text' => 'Approve the sign-in that opens in your browser.'],
                     ],
@@ -394,7 +394,7 @@ class AiToolSetup
                     'installLink' => $this->vscodeInstallLink(),
                     'installLinkFallback' => $this->vscodeWebInstallLink(),
                     'steps' => [
-                        ['text' => 'Select Add to VS Code above. If the link does not open VS Code, add this to `.vscode/mcp.json` in your project instead, or open the command palette, run MCP: Open User Configuration and add it there for every project:', 'code' => $this->json(['servers' => ['artfct' => ['type' => 'http', 'url' => $url]]])],
+                        ['text' => 'Open the Add to VS Code link (or the web install link). If neither opens VS Code, add this to `.vscode/mcp.json` in your project instead, or open the command palette, run MCP: Open User Configuration and add it there for every project:', 'code' => $this->json(['servers' => ['artfct' => ['type' => 'http', 'url' => $url]]])],
                         ['text' => 'Select Start above the artfct entry and approve the sign-in when VS Code asks.'],
                     ],
                 ],
@@ -697,11 +697,21 @@ class AiToolSetup
     }
 
     /**
-     * @param  array{intro?: string, steps: list<array{text: string, code?: string}>}  $guide
+     * @param  array{intro?: string, installLink?: string, installLinkFallback?: string, steps: list<array{text: string, code?: string}>}  $guide
      */
     private function stepsMarkdown(array $guide): string
     {
         $lines = isset($guide['intro']) ? [$guide['intro'], ''] : [];
+
+        if (isset($guide['installLink'])) {
+            $lines[] = 'Install link: '.$guide['installLink'];
+
+            if (isset($guide['installLinkFallback'])) {
+                $lines[] = 'Web install link: '.$guide['installLinkFallback'];
+            }
+
+            $lines[] = '';
+        }
 
         foreach ($guide['steps'] as $number => $step) {
             $lines[] = ($number + 1).'. '.$step['text'];

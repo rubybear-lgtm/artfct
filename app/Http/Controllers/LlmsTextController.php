@@ -4,8 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Support\AiToolSetup;
 use App\Support\LandingAnswers;
+use App\Support\PublicOpenApi;
+use App\Support\PublicPricing;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\File;
 
 /**
  * Serves the docs in the llms.txt format (https://llmstxt.org) so an AI tool
@@ -24,7 +25,9 @@ class LlmsTextController extends Controller
             '',
             '> Artfct keeps what your AI tools make (reports, dashboards, tables, documents and mockups), shares it with your team, and lets every connected AI tool search and read it, with sources.',
             '',
-            "Connect an AI tool by adding the hosted server address {$setup->mcpUrl()} and approving the sign-in in your browser, or by pasting an agent token as an Authorization Bearer header for bots that cannot open a browser.",
+            "Connect an AI tool by adding the hosted server address {$setup->mcpUrl()} and approving the sign-in in your browser, or by pasting an agent token as an Authorization Bearer header for bots that cannot open a browser. Artfct (artfct.dev) has no npm or CLI install (`npx artfct` is an unrelated package).",
+            '',
+            PublicPricing::freePlanSentence(),
             '',
             '## Docs',
             '',
@@ -37,6 +40,7 @@ class LlmsTextController extends Controller
             "- [Skills]({$base}/docs#skills): optional guidance packs for AI tools",
             "- [artfct-pstack verification proof]({$base}/blog/artfct-pstack): independent MIT-licensed add-on adapting Lauren Tan's upstream pstack skills to publish verification proof, decision logs and feature maps to Artfct (not official pstack)",
             "- [REST API reference]({$base}/docs#rest-api): for your own code",
+            "- [OpenAPI JSON]({$base}/openapi.json): public OpenAPI 3.1 document (internal and unimplemented routes omitted)",
             '',
             '## Optional',
             '',
@@ -59,6 +63,8 @@ class LlmsTextController extends Controller
             ...LandingAnswers::markdown(),
             '## Connect your AI tool',
             '',
+            'Artfct (artfct.dev) has no npm or CLI install (`npx artfct` is an unrelated package). Connect at '.$setup->mcpUrl().' with browser OAuth; use an Authorization: Bearer agent token only for bots that cannot open a browser.',
+            '',
             'Artfct ships as an Agent Plugin (https://agent-plugins.org). If your AI tool installs plugins, install the Artfct plugin from this repository with the tool\'s own plugin install: one install brings the Artfct skills and the connection, and you approve the sign-in in your browser. Per-tool setup pages live at '."{$setup->baseUrl}/connect".' and each guide below gives the exact install.',
             '',
             ...$this->codeBlock($setup->pluginRepoUrl()),
@@ -72,6 +78,8 @@ class LlmsTextController extends Controller
             'Cursor and VS Code open an install prompt straight from a link. Each still asks you to sign in the first time you use it.',
             '',
             ...$this->codeBlock($setup->cursorInstallLink()),
+            ...$this->codeBlock($setup->cursorWebInstallLink()),
+            ...$this->codeBlock($setup->vscodeInstallLink()),
             ...$this->codeBlock($setup->vscodeWebInstallLink()),
             '',
         ];
@@ -90,8 +98,6 @@ class LlmsTextController extends Controller
             'Ask your AI tool: "Which Artfct workspace am I connected to?" It should answer with your team’s name.',
             '',
             "### {$setup->agentTokenSetup()['title']}",
-            '',
-            $setup->agentTokenSetup()['intro'],
             '',
             $setup->guideMarkdown($setup->agentTokenSetup()),
             '',
@@ -124,6 +130,8 @@ class LlmsTextController extends Controller
             '',
             '## Limits and data kept',
             '',
+            PublicPricing::freePlanSentence(),
+            '',
             'Each team can make 120 requests per minute, and so can each connection. Past that, your tool is asked to wait (status 429, with a Retry-After header). Records of what connected tools did are kept for 90 days by default.',
             '',
             '## Project instructions',
@@ -149,42 +157,10 @@ class LlmsTextController extends Controller
             '',
             'Upstream pstack is Lauren Tan’s (poteto) MIT-licensed verification workflow at https://github.com/cursor/plugins/tree/main/pstack. `artfct-pstack` is Artfct’s independent MIT-licensed add-on — not official pstack, not a rebrand, and not endorsed by Cursor or Lauren Tan — that adapts those skills and adds setup and publishing so teams can publish verification proof, decision logs, feature maps and browser evidence to a shared Artfct library across Claude Code, Codex, Antigravity, OMP, OpenClaw, Hermes, GitHub Copilot and Cursor. Install `artfct-plugin` first to connect Artfct; without Artfct connected, runs stay local like plain pstack.',
             '',
-            ...$this->restApiSummary($setup->baseUrl),
+            ...PublicOpenApi::restApiSummaryLines($setup->baseUrl),
         ];
 
         return $this->plainText($lines);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function restApiSummary(string $baseUrl): array
-    {
-        $contract = json_decode(
-            File::get(base_path('openapi/artfct.yaml')),
-            true,
-            flags: JSON_THROW_ON_ERROR,
-        );
-
-        $lines = [
-            '## REST API',
-            '',
-            "For your own code. Base URL {$baseUrl}. Send an organization API token, created in team settings under Agent & API tokens, as a bearer token. AI tools usually sign in with the browser; bots that only accept a header use an agent token on the same page (see {$baseUrl}/docs#connect-agent-token). Full reference: {$baseUrl}/docs#rest-api",
-            '',
-        ];
-
-        foreach ($contract['paths'] as $path => $item) {
-            foreach (['get', 'post', 'put', 'patch', 'delete'] as $method) {
-                if (! isset($item[$method])) {
-                    continue;
-                }
-
-                $summary = $item[$method]['summary'] ?? '';
-                $lines[] = '- `'.strtoupper($method)." {$path}`".($summary !== '' ? ": {$summary}" : '');
-            }
-        }
-
-        return $lines;
     }
 
     /**
