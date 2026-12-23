@@ -4,6 +4,7 @@ use App\Http\Controllers\ArtifactViewerController;
 use App\Http\Controllers\BlogController;
 use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\DocsController;
+use App\Http\Controllers\IndexNowKeyController;
 use App\Http\Controllers\JwksController;
 use App\Http\Controllers\LandingMediaController;
 use App\Http\Controllers\LegalController;
@@ -90,6 +91,12 @@ Route::get('/blog/{slug}', [BlogController::class, 'show'])
 
 Route::get('/sitemap.xml', SitemapController::class)->name('sitemap');
 Route::get('/robots.txt', RobotsController::class)->name('robots');
+
+// IndexNow ownership key (public verification token). Matches the configured
+// key dynamically so INDEXNOW_KEY overrides do not need a committed file.
+Route::get('/{key}.txt', IndexNowKeyController::class)
+    ->where('key', '[a-f0-9]{32}')
+    ->name('indexnow.key');
 
 // Retired marketing URLs Google still requests as 4xx (RUB-513). Send them to
 // the closest live page so the 4xx report clears without inventing pages.

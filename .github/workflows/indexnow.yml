@@ -1,0 +1,77 @@
+name: IndexNow
+
+# Submits the canonical sitemap URLs to IndexNow after a production release is
+# live (key file already reachable at https://artfct.dev/<key>.txt). Failures
+# never block the release: continue-on-error and the artisan command exit 0 by
+# default unless --strict is passed.
+on:
+  workflow_run:
+    workflows: ['Release to production']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the IndexNow payload without submitting
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    name: Ping IndexNow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only after a successful production release, or an explicit dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    continue-on-error: true
+
+    steps:
+      - name: Checkout released SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Submit sitemap URLs to IndexNow
+        env:
+          APP_ENV: production
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          APP_URL: https://artfct.dev
+          INDEXNOW_ENABLED: 'true'
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          # Optional rotation override. Leave the secret unset to use the
+          # public default in config/services.php (empty secrets would blank it).
+          INDEXNOW_KEY_OVERRIDE: ${{ secrets.INDEXNOW_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INDEXNOW_KEY_OVERRIDE:-}" ]; then
+            export INDEXNOW_KEY="$INDEXNOW_KEY_OVERRIDE"
+          fi
+          args=()
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.dry_run }}" = 'true' ]; then
+            args+=(--dry-run)
+          fi
+          # APP_ENV=production so the command does not skip. Never fail the
+          # job on IndexNow outages (default artisan exit 0); continue-on-error
+          # above covers setup failures.
+          php artisan indexnow:ping "${args[@]}"

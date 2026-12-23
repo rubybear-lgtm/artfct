@@ -146,4 +146,12 @@ return [
         'apps_challenge' => env('OPENAI_APPS_CHALLENGE'),
     ],
 
+    // IndexNow ownership key and submit endpoint. The key is a public
+    // verification token (hosted at /{key}.txt), not a secret.
+    'indexnow' => [
+        'key' => env('INDEXNOW_KEY', '50d96f4c059cd7c2cc3a3478915e491e'),
+        'endpoint' => env('INDEXNOW_ENDPOINT', 'https://api.indexnow.org/indexnow'),
+        'enabled' => (bool) env('INDEXNOW_ENABLED', true),
+    ],
+
 ];

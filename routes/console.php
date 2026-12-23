@@ -28,3 +28,12 @@ Schedule::command('app:retry-org-token-revocations')->everyMinute()->withoutOver
 
 // Writes events withheld by an expired or released suppression case to the tenant's audit log (spec 17).
 Schedule::command('ops:release-suppressed')->hourly()->withoutOverlapping();
+
+// Notify Bing and other IndexNow engines after production deploys settle.
+// The command itself no-ops outside production / when disabled; the schedule
+// is production-only so staging never wastes a tick. Immediate post-release
+// pings also run from `.github/workflows/indexnow.yml` after Railway is live.
+Schedule::command('indexnow:ping')
+    ->dailyAt('14:20')
+    ->environments(['production'])
+    ->withoutOverlapping();
