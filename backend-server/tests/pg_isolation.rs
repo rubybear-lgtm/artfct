@@ -101,7 +101,8 @@ async fn a_batch_that_repeats_its_guard_applies_whole_or_not_at_all() {
 }
 
 /// A statement that writes and returns rows goes through the query methods, so
-/// it needs the same retry.
+/// it needs the same retry. Many writers on one row is what a rate-limit
+/// counter sees in a burst.
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL 17"]
 async fn contended_returning_writes_all_succeed() {
@@ -113,10 +114,10 @@ async fn contended_returning_writes_all_succeed() {
     .expect("seed");
 
     let mut writers = tokio::task::JoinSet::new();
-    for _ in 0..8 {
+    for _ in 0..150 {
         let db = db.clone();
         writers.spawn(async move {
-            for _ in 0..5 {
+            for _ in 0..4 {
                 db.query_first::<Value>(SqlStatement::new(
                     "UPDATE iso_returning_rows SET id = id + 1 RETURNING id",
                 ))
@@ -130,5 +131,5 @@ async fn contended_returning_writes_all_succeed() {
         writer.expect("writer finished");
     }
     let total = rows(&db, "SELECT id FROM iso_returning_rows".to_string()).await;
-    assert_eq!(total[0]["id"], 40);
+    assert_eq!(total[0]["id"], 600);
 }
