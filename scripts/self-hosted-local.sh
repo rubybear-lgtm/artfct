@@ -254,6 +254,11 @@ scan() {
         trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v artfct-trivy-cache:/root/.cache -v "$out:/out" "$TRIVY" "$@"; }
         echo "==> artfct-$image"
         trivy image --quiet --format cyclonedx --output "/out/artfct-$image.cdx.json" "artfct-$image:local"
+        # A stripped inventory can give a clean scan of just the base image.
+        if [ "$image" = engine ] && ! grep -Fq 'pkg:cargo/tokio@' "$out/artfct-engine.cdx.json"; then
+            echo "Engine SBOM is missing the Tokio runtime. Check cargo auditable." >&2
+            return 1
+        fi
         # Findings without a fix fail too.
         trivy image --quiet --scanners vuln --severity CRITICAL,HIGH --exit-code 1 "artfct-$image:local"
     done
