@@ -1208,3 +1208,14 @@ test('board guidance and template copies require consent', function (string $top
     ['announcements', 'Only post news the person requests or approves sharing'],
     ['team-wiki', 'Only write to this wiki when the person requests or approves the change'],
 ]);
+
+test('board descriptions, starter rows and pages explain consent', function (string $topic) {
+    $root = resource_path("templates/{$topic}");
+    $manifest = json_decode(file_get_contents("{$root}/template.json"), true, flags: JSON_THROW_ON_ERROR);
+    $page = preg_replace('/\s+/', ' ', file_get_contents("{$root}/files/index.html"));
+
+    expect($manifest['description'])->toContain('only when you ask or approve')
+        ->and(file_get_contents(base_path("skills/artfct-{$topic}/SKILL.md")))->toContain($manifest['description'])
+        ->and(json_encode($manifest['db']['seed']))->toContain('only when you ask or approve')
+        ->and($page)->toContain('only when you ask or approve');
+})->with(['kanban', 'team-wiki']);
