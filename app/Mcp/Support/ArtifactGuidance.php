@@ -12,10 +12,10 @@ use App\Enums\ArtifactType;
 final class ArtifactGuidance
 {
     /** Bumped whenever a rule in the guidance or in a tool description changes. */
-    public const VERSION = '1.18.0';
+    public const VERSION = '1.19.0';
 
     /** @var list<string> */
-    public const TOPICS = ['publish', 'search', 'collaborate', 'data', 'onboarding', 'templates', 'kanban', 'team-wiki', 'announcements', 'context-post', 'team-doc', 'handoff'];
+    public const TOPICS = ['publish', 'search', 'collaborate', 'data', 'onboarding', 'templates', 'kanban', 'team-wiki', 'announcements', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
 
     /**
      * Topics mirrored word for word in `skills/artfct-{topic}/SKILL.md`.
@@ -24,7 +24,88 @@ final class ArtifactGuidance
      *
      * @var list<string>
      */
-    public const MIRRORED_TOPICS = ['publish', 'search', 'collaborate', 'data', 'templates', 'kanban', 'team-wiki', 'announcements', 'context-post', 'team-doc', 'handoff'];
+    public const MIRRORED_TOPICS = ['publish', 'search', 'collaborate', 'data', 'templates', 'kanban', 'team-wiki', 'announcements', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
+
+    /** @var list<string> */
+    public const INTENTS = ['dashboard', 'report', 'diagram', 'deck', 'doc', 'board', 'wiki', 'mockup', 'other'];
+
+    /**
+     * Intent routing table: maps a caller's authoring intent to recommended
+     * guidance topics, concise routing rules, and preferred template keys.
+     *
+     * @var array<string, array{recommended_topics: list<string>, routing_rules: list<string>, preferred_templates: list<string>}>
+     */
+    public const INTENT_ROUTES = [
+        'dashboard' => [
+            'recommended_topics' => ['design', 'dataviz', 'data', 'publish'],
+            'routing_rules' => [
+                'Discover the team design_system before styling (search_artifacts with artifact_type: design_system).',
+                'Separate script-rebuilt metrics (data.json/data.csv) from shared team state (/__artfct/db/).',
+                'Pair every chart with keyboard tooltips and a <details> "Show as table" twin.',
+            ],
+            'preferred_templates' => ['dashboard'],
+        ],
+        'report' => [
+            'recommended_topics' => ['design', 'dataviz', 'editorial', 'publish'],
+            'routing_rules' => [
+                'Lead with the finding in headings and pair charts with table twins.',
+                'Include <meta name="artfct:search"> so visual sections remain findable.',
+            ],
+            'preferred_templates' => ['dashboard', 'doc-starter', 'one-pager-starter'],
+        ],
+        'diagram' => [
+            'recommended_topics' => ['diagrams', 'design', 'publish'],
+            'routing_rules' => [
+                'Author inline SVG with viewBox, currentColor, labeled arrows, and zero <script>/<foreignObject>.',
+                'Wrap every diagram in <figure> with <figcaption> and aria-label.',
+            ],
+            'preferred_templates' => [],
+        ],
+        'deck' => [
+            'recommended_topics' => ['design', 'templates', 'publish'],
+            'routing_rules' => [
+                'Check for a current team design_system before setting deck tokens.',
+                'Use first-party /__artfct/fonts/ stylesheets and keep slides self-contained.',
+            ],
+            'preferred_templates' => ['deck-starter'],
+        ],
+        'doc' => [
+            'recommended_topics' => ['team-doc', 'design', 'editorial', 'publish'],
+            'routing_rules' => [
+                'Start from a team doc template or design_system tokens and lead with the answer.',
+            ],
+            'preferred_templates' => ['doc-starter', 'one-pager-starter'],
+        ],
+        'board' => [
+            'recommended_topics' => ['kanban', 'data', 'templates'],
+            'routing_rules' => [
+                'Prefer pulling the kanban or announcements template via pull_template over hand-rolling board chrome.',
+                'Wait for user consent before writing to shared boards.',
+            ],
+            'preferred_templates' => ['kanban', 'announcements'],
+        ],
+        'wiki' => [
+            'recommended_topics' => ['team-wiki', 'data', 'templates'],
+            'routing_rules' => [
+                'Pull the team-wiki template via pull_template and keep pages in the wiki database.',
+            ],
+            'preferred_templates' => ['team-wiki'],
+        ],
+        'mockup' => [
+            'recommended_topics' => ['handoff', 'design', 'editorial', 'publish'],
+            'routing_rules' => [
+                'Include interactive JS in a separate bundle file (app.js) and document tokens for engineering handoff.',
+            ],
+            'preferred_templates' => [],
+        ],
+        'other' => [
+            'recommended_topics' => ['design', 'publish', 'templates'],
+            'routing_rules' => [
+                'Follow strict zero-external-origin CSP (bundle JS/CSS/assets, use /__artfct/fonts/) and check for duplicates before publishing.',
+            ],
+            'preferred_templates' => [],
+        ],
+    ];
 
     /**
      * Each host the onboarding playbook knows, and how it is set up: `coding_agent`
@@ -135,6 +216,34 @@ final class ArtifactGuidance
         return self::ONBOARDING_STEPS[$mode] ?? [];
     }
 
+    /**
+     * @return array{contract_version: string, intent: string, recommended_topics: list<string>, routing_rules: list<string>, preferred_templates: list<string>, artifact_types: list<string>, limits: array<string, int>}|null
+     */
+    public static function intent(string $intent): ?array
+    {
+        $route = self::INTENT_ROUTES[$intent] ?? null;
+
+        if ($route === null) {
+            return null;
+        }
+
+        return [
+            'contract_version' => self::VERSION,
+            'intent' => $intent,
+            'recommended_topics' => $route['recommended_topics'],
+            'routing_rules' => $route['routing_rules'],
+            'preferred_templates' => $route['preferred_templates'],
+            'artifact_types' => ArtifactType::values(),
+            'limits' => [
+                'max_html_bytes' => 1024 * 1024,
+                'max_bundle_files' => 500,
+                'max_bundle_bytes' => 8 * 1024 * 1024,
+                'max_read_characters' => 8000,
+                'max_comment_characters' => 4000,
+            ],
+        ];
+    }
+
     /** The non-negotiables, repeated in the server instructions. */
     public const INSTRUCTIONS = 'Publish HTML artifacts to the authenticated workspace, then search, read, comment on and organize them. '
         .'How Artfct works: title an artifact with a two-to-four-word name; never publish secrets; '
@@ -142,6 +251,6 @@ final class ArtifactGuidance
         .'when asked to publish to Artfct, use deploy_artifact and give the link; '
         .'work the person did not ask to publish is saved only if they agree, and the save_to_artfct preference from get_connection (ask or never) says whether to offer; '
         .'an empty search means no matching artifact the person can open was found for that query. '
-        .'get_guidance (topics publish, search, collaborate, data, onboarding, templates, kanban, team-wiki, announcements, context-post, team-doc, handoff) documents formats and limits; '
+        .'Call get_guidance with intent (dashboard, report, diagram, deck, doc, board, wiki, mockup, other) or topic (publish, search, collaborate, data, onboarding, templates, kanban, team-wiki, announcements, context-post, team-doc, handoff, design, diagrams, dataviz, editorial) for formats, taste rules, templates and limits; '
         .'when the person asks to set up Artfct, its onboarding topic lists the steps for the app in host.';
 }

@@ -53,7 +53,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
         ],
         'get_guidance' => [
             'scopes' => [],
-            'toolVersion' => '1.1.0',
+            'toolVersion' => '1.2.0',
             'annotations' => [
                 'readOnlyHint' => true,
                 'idempotentHint' => true,
