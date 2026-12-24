@@ -12,7 +12,7 @@ final class ArtifactContentWarnings
      * @param  array<int|string, array{path: string, bytes: string, content_type: string, ...}>  $files
      * @return list<string>
      */
-    public static function for(array $files): array
+    public static function for(array $files, bool $hasDatabase = false): array
     {
         $warnings = [];
         $joined = implode("\n", array_map(fn (array $file): string => $file['bytes'], $files));
@@ -25,12 +25,38 @@ final class ArtifactContentWarnings
             $warnings[] = 'This content includes `data:image` URIs, which are blocked on the served page. Put images in `files` and reference them by relative path.';
         }
 
-        foreach ($files as $file) {
-            if (str_contains(strtolower($file['content_type']), 'text/html') && self::htmlHasInlineScript($file['bytes'])) {
-                $warnings[] = 'Inline `<script>` blocks in '.$file['path'].' do not run on the published page: CSP is `script-src \'self\'`. Put the script in its own file (for example `app.js`) and load it with `<script src="app.js"></script>`. See get_guidance topic publish.';
+        $hasDataFile = false;
+        $hasRuntimeFetch = false;
 
-                break;
+        foreach ($files as $file) {
+            $lowerPath = strtolower($file['path']);
+            $lowerType = strtolower($file['content_type']);
+
+            if (str_ends_with($lowerPath, '.json') || str_ends_with($lowerPath, '.csv')) {
+                $hasDataFile = true;
             }
+
+            if (str_contains($lowerType, 'text/html') && self::htmlHasInlineScript($file['bytes'])) {
+                $warnings[] = 'Inline `<script>` blocks in '.$file['path'].' do not run on the published page: CSP is `script-src \'self\'`. Put the script in its own file (for example `app.js`) and load it with `<script src="app.js"></script>`. See get_guidance topic publish.';
+            }
+
+            if (str_contains($lowerType, 'text/html')) {
+                if (self::htmlHasUnsafeInlineSvg($file['bytes'], 'foreignObject')) {
+                    $warnings[] = 'Inline `<svg>` in '.$file['path'].' contains `<foreignObject>`, which should be avoided in Artfct diagrams. Use standard SVG primitives (`<text>`, `<rect>`, `<path>`).';
+                }
+                if (self::htmlHasUnsafeInlineSvg($file['bytes'], 'script')) {
+                    $warnings[] = 'Inline `<svg>` in '.$file['path'].' contains `<script>`, which is blocked by Artfct CSP.';
+                }
+            }
+
+            if ((str_contains($lowerType, 'javascript') || str_ends_with($lowerPath, '.js') || str_ends_with($lowerPath, '.mjs'))
+                && preg_match('/\bfetch\s*\(/', $file['bytes']) === 1) {
+                $hasRuntimeFetch = true;
+            }
+        }
+
+        if ($hasRuntimeFetch && ! $hasDatabase && ! $hasDataFile) {
+            $warnings[] = 'JavaScript in this bundle calls `fetch()` at runtime, but the bundle declares neither a `db` section nor sibling `.json`/`.csv` data files. Keep living data in `/__artfct/db/` or sibling `.json`/`.csv` files so agents can read and update it through the connector.';
         }
 
         foreach ($files as $file) {
@@ -39,7 +65,22 @@ final class ArtifactContentWarnings
             }
         }
 
-        return $warnings;
+        return array_values(array_unique($warnings));
+    }
+
+    private static function htmlHasUnsafeInlineSvg(string $html, string $tag): bool
+    {
+        if (preg_match_all('/<svg\b[^>]*>.*?<\/svg>/is', $html, $matches) === 0) {
+            return false;
+        }
+
+        foreach ($matches[0] as $svg) {
+            if (preg_match('/<'.preg_quote($tag, '/').'\b/i', $svg) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
