@@ -78,6 +78,8 @@ final class EditArtifactTool extends Tool
             'edits.*.old_text' => ['present', 'string'],
             'edits.*.new_text' => ['present', 'string'],
             'model' => ['nullable', 'string', 'max:100'],
+            'expected_sharing' => ['nullable', 'string', 'in:private,team,public'],
+            'expected_title' => ['nullable', 'string', 'max:200'],
         ]);
 
         $artifactId = $validated['artifact_id'];
@@ -111,6 +113,8 @@ final class EditArtifactTool extends Tool
                 ip: ClientIp::for($httpRequest),
                 userAgent: $httpRequest->userAgent() ?? 'unknown',
                 clientName: is_string($clientName) && trim($clientName) !== '' ? trim($clientName) : null,
+                expectedSharing: $validated['expected_sharing'] ?? null,
+                expectedTitle: $validated['expected_title'] ?? null,
             );
         } catch (PublishFailedException $exception) {
             $telemetry->record('edit_artifact', $exception->errorCode, $startedAt, $exception->artifactId);
@@ -173,6 +177,8 @@ final class EditArtifactTool extends Tool
                 'new_text' => $schema->string()->description('The text to put in its place. Empty deletes old_text.')->required(),
             ]))->min(1)->max(self::MAX_EDITS)->description('Replacements, applied in order: each one sees the text the previous one left. All apply or none do.')->required(),
             'model' => $schema->string()->max(100)->description('Optional model name for provenance.')->nullable(),
+            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Required (`"public"`) when editing a live `public` artifact so public edits are explicitly confirmed.')->nullable(),
+            'expected_title' => $schema->string()->max(200)->description('Optional with `expected_sharing: "public"`: confirms the live public artifact title matches before editing.')->nullable(),
         ];
     }
 }
