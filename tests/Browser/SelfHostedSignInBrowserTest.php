@@ -18,12 +18,12 @@ test('an operator sets up a fresh deployment, signs out and signs back in', func
         ->fill('password', 'correct horse battery')
         ->fill('password_confirmation', 'correct horse battery')
         ->press('Create admin account')
-        ->assertPathContains('acme-health')
+        ->assertPathIs('/acme-health/dashboard')
+        ->assertSee('Ada Admin')
         ->assertNoJavaScriptErrors();
 
     Team::query()->where('slug', 'acme-health')->sole()->forceFill(['auth_mode' => AuthMode::Dual])->save();
-    $page->resize(390, 844)
-        ->click('@mobile-menu-button')
+    $page->click('[aria-label="Account menu"]')
         ->click('Sign out')
         ->assertPathIs('/')
         ->navigate(route('login'))
@@ -35,6 +35,7 @@ test('an operator sets up a fresh deployment, signs out and signs back in', func
         ->assertSee('That email and password do not match an account.')
         ->fill('password', 'correct horse battery')
         ->press('Log in with password')
-        ->assertPathContains('acme-health')
+        ->assertPathIs('/acme-health/dashboard')
+        ->assertSee('Ada Admin')
         ->assertNoJavaScriptErrors();
 });
