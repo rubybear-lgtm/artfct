@@ -1,5 +1,8 @@
 {
     "key": "fixture",
+    "content_kept_in": {
+        "database": ["cards"]
+    },
     "version": 3,
     "title": "Fixture board",
     "description": "A minimal template that exercises the catalog, used only by tests.",

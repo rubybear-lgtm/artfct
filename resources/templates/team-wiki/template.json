@@ -1,5 +1,8 @@
 {
     "artifact_type": "document",
+    "content_kept_in": {
+        "database": ["pages", "activity"]
+    },
     "db": {
         "collections": {
             "activity": {
@@ -24,7 +27,7 @@
                 "collection": "pages",
                 "doc_id": "index-conventions",
                 "body": {
-                    "body_md": "Three layers. Raw sources live outside the wiki and are never edited — threads, docs, decisions, wherever the team already keeps them. The wiki layer (pages, index, log) is owned by the agent that maintains it. This skill text is the schema.\n\nEach page carries a title, a one-line summary (the first line of its body), a source list, and a visibility. The index shows every page, orphans under their own heading so [[overview]] always has something to point lint at. The log is append-only: ingest, query, lint.\n\nPages link with double-bracketed slugs. A link whose slug has no page renders as a dangling link — either a page to write or a slug to fix.",
+                    "body_md": "Three layers. Raw sources live outside the wiki and are never edited \u2014 threads, docs, decisions, wherever the team already keeps them. The wiki layer (pages, index, log) is owned by the agent that maintains it. This skill text is the schema.\n\nEach page carries a title, a one-line summary (the first line of its body), a source list, and a visibility. The index shows every page, orphans under their own heading so [[overview]] always has something to point lint at. The log is append-only: ingest, query, lint.\n\nPages link with double-bracketed slugs. A link whose slug has no page renders as a dangling link \u2014 either a page to write or a slug to fix.",
                     "sources": [
                         {
                             "label": "LLM Wiki gist",
@@ -39,7 +42,7 @@
                 "collection": "pages",
                 "doc_id": "llm-bookkeeping",
                 "body": {
-                    "body_md": "A team accumulates knowledge faster than it organizes it. Retrieval-only tools re-derive the synthesis on every question; a wiki compounds instead — cross-references already linked, contradictions already flagged, approved answers saved for future questions.\n\nThe LLM does the bookkeeping it never gets bored of: ingest compiles sources into pages, query answers from the index with citations, lint checks the whole thing on request. Humans curate sources and ask the questions. See [[overview]] for how to read this wiki and [[index-conventions]] for the layers that keep it honest.",
+                    "body_md": "A team accumulates knowledge faster than it organizes it. Retrieval-only tools re-derive the synthesis on every question; a wiki compounds instead \u2014 cross-references already linked, contradictions already flagged, approved answers saved for future questions.\n\nThe LLM does the bookkeeping it never gets bored of: ingest compiles sources into pages, query answers from the index with citations, lint checks the whole thing on request. Humans curate sources and ask the questions. See [[overview]] for how to read this wiki and [[index-conventions]] for the layers that keep it honest.",
                     "sources": [
                         {
                             "label": "LLM Wiki gist",

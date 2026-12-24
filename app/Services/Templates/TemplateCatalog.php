@@ -300,6 +300,20 @@ final class TemplateCatalog
             $errors[] = "Template [{$key}] template.json `db` must be an object with `collections`.";
         }
 
+        if (! array_key_exists('content_kept_in', $manifest)) {
+            $errors[] = "Template [{$key}] template.json must declare `content_kept_in` (`html`, `files`, `database`, or an object with `files`/`database`).";
+        } else {
+            $kept = $manifest['content_kept_in'];
+            $validString = is_string($kept) && in_array($kept, ['html', 'files', 'database'], true);
+            $validMap = is_array($kept)
+                && ! array_is_list($kept)
+                && $kept !== []
+                && array_diff(array_keys($kept), ['files', 'database']) === [];
+            if (! $validString && ! $validMap) {
+                $errors[] = "Template [{$key}] template.json `content_kept_in` must be `html`, `files`, `database`, or an object with `files` and/or `database` lists.";
+            }
+        }
+
         return $errors;
     }
 
@@ -457,6 +471,7 @@ final class TemplateCatalog
             requires: $requires,
             db: $db,
             skill: is_file($dir.'/skill/SKILL.md') ? (string) file_get_contents($dir.'/skill/SKILL.md') : null,
+            contentKeptIn: $manifest['content_kept_in'] ?? 'html',
         );
     }
 }

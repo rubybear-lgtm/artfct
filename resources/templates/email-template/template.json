@@ -1,0 +1,12 @@
+{
+    "artifact_type": "other",
+    "content_kept_in": "html",
+    "description": "An email-client-safe HTML message preview with inline layout tables.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "email-template",
+    "requires": [],
+    "sharing": "team",
+    "title": "HTML email preview",
+    "version": 1
+}
