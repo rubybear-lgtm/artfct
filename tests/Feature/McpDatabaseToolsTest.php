@@ -303,7 +303,7 @@ test('a version publish sends db only when told to: left out keeps the database,
     releaseArtifactDb($team);
     $token = remoteMcpToken($team);
     Http::fake(['worker.test/*' => Http::response(['error' => ['code' => 'x']], 500)]);
-    $base = ['artifact_id' => DB_ARTIFACT_ID, 'html' => '<!doctype html><title>Board</title><p>Board</p>'];
+    $base = ['artifact_id' => DB_ARTIFACT_ID, 'base_version' => 1, 'html' => '<!doctype html><title>Board</title><p>Board</p>'];
 
     callMcpTool($token, 'deploy_artifact', $base);
     callMcpTool($token, 'deploy_artifact', $base + ['db' => null]);
