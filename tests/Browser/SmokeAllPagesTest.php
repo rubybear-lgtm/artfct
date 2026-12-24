@@ -2,6 +2,7 @@
 
 use App\Actions\Teams\CreateTeam;
 use App\Models\User;
+use App\Support\PublicPricing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 
@@ -56,7 +57,9 @@ function notPages(): array
         'jwks' => 'JSON', 'mcp.server-card' => 'JSON (McpServerCardTest)', 'sitemap' => 'XML', 'robots' => 'plain text (LandingSearchVisibilityTest)',
         'landing.media' => 'retired video route (LandingFlowAssetsTest)',
         'mcp.fonts' => 'font files (McpFontTest)',
-        'llms.index' => 'plain text for AI tools (DocsTest)', 'llms.full' => 'plain text for AI tools (DocsTest)', 'authenticate' => 'sign-in callback (redirect)',
+        'llms.index' => 'plain text for AI tools (DocsTest)', 'llms.full' => 'plain text for AI tools (DocsTest)',
+        'openapi' => 'public OpenAPI JSON (DocsTest)',
+        'authenticate' => 'sign-in callback (redirect)',
         'oauth.metadata' => 'OAuth discovery JSON',
         'oauth.resource-metadata' => 'OAuth protected-resource discovery JSON',
         'mcp.oauth.protected-resource.nested' => 'OAuth protected-resource discovery JSON',
@@ -111,11 +114,14 @@ test('public docs expose the MCP onboarding path', function () {
         ->assertSee('claude mcp add --transport http artfct '.$baseUrl.'/mcp')
         ->assertSee('Base URL '.$baseUrl)
         ->assertSee('artifacts:read')
+        ->assertSee(PublicPricing::freePlanSentence())
         ->click('#connect-codex')
         ->assertSee('codex mcp login artfct')
         ->click('#connect-opencode')
         ->assertSee('opencode mcp auth artfct')
-        ->assertScript("getComputedStyle(document.querySelector('[role=tabpanel] ol li')).display", 'list-item')
+        ->assertScript('document.querySelectorAll("[role=tabpanel]").length', 21)
+        ->assertScript('document.querySelectorAll("[role=tabpanel][hidden]").length', 20)
+        ->assertScript("getComputedStyle(document.querySelector('[role=tabpanel]:not([hidden]) ol li')).display", 'list-item')
         ->assertNoJavaScriptErrors();
 });
 

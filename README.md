@@ -4,7 +4,7 @@ What your team's AI makes, shared, stored and searchable by every AI tool you us
 
 Artifacts are anything an AI makes that is worth keeping: interactive HTML, reports, markdown
 docs, tables, mockups. Your team shares them to one workspace, and every AI tool you connect reads
-them back with sources (Claude Code, Codex, OpenCode and Antigravity are verified). There is a free plan
+them back with sources (Claude Code, Codex, Hermes Agent, OpenClaw and OpenCode are verified). There is a free plan
 for one person, and Pro and Team plans at [artfct.dev](https://artfct.dev).
 
 ---
@@ -22,23 +22,27 @@ shared with a public link opens for anyone who has the link, with no account.
 
 ## Connect your AI tool
 
-Artfct has one way to connect an AI tool: the hosted MCP server. Add the server address to your
-AI tool and approve the browser sign-in; nothing needs to be installed and no key is copied. The
-address is `<site>/mcp` for the environment you use: `https://artfct.dev/mcp` for production and
-`https://staging.artfct.dev/mcp` for staging. To check that a route is live, send an unauthenticated
-`POST` to it: a live hosted server answers `401` with a `WWW-Authenticate` header.
+Install the [Artfct plugin](https://github.com/artfct-dev/artfct-plugin) (`artfct-dev/artfct-plugin`)
+in Agent Plugins clients, or add the hosted MCP server and approve browser sign-in. There is no npm
+or CLI install (`npx artfct` is an unrelated package). The server address is `<site>/mcp`:
+`https://artfct.dev/mcp` for production and `https://staging.artfct.dev/mcp` for staging. To check
+that a route is live, send an unauthenticated `POST` to it: a live hosted server answers `401` with
+a `WWW-Authenticate` header. Live setup guides: [artfct.dev/docs](https://artfct.dev/docs) and
+[artfct.dev/connect](https://artfct.dev/connect).
 
-| Tool        | Add the server                                           | Sign in                                       |
+Verified clients (sign-in through a finished request): Claude Code, Codex, Hermes Agent, OpenClaw
+and OpenCode. Cursor, Antigravity, VS Code, ChatGPT and others have setup guides on `/connect/*`.
+
+| Tool        | Plugin / add the server                                  | Sign in                                       |
 | ----------- | -------------------------------------------------------- | --------------------------------------------- |
-| Claude Code | `claude mcp add --transport http artfct <address>`       | `/mcp` → `artfct` → Authenticate              |
-| Codex       | `codex mcp add artfct --url <address>`                   | `codex mcp login artfct`                      |
+| Claude Code | `/plugin marketplace add artfct-dev/artfct-plugin` then `/plugin install artfct@artfct` (or without the plugin: `claude mcp add --transport http artfct <address>`) | `/mcp` → `artfct` → Authenticate |
+| Codex       | `codex plugin marketplace add artfct-dev/artfct-plugin` then `codex plugin add artfct@artfct` (or without the plugin: `codex mcp add artfct --url <address>`) | `codex mcp login artfct` |
 | OpenCode    | `opencode mcp add artfct --url <address>`                | `opencode mcp auth artfct` (approve once)     |
-| Antigravity | `agy mcp add artfct <address>`, then add `"oauth": {}` to the entry in `~/.gemini/config/mcp_config.json` | `/mcp` → `artfct` |
+| Cursor      | Clone into `~/.cursor/plugins/local/artfct`, or use the one-click install on [/connect/connect-cursor](https://artfct.dev/connect/connect-cursor) | Connect `artfct` / `cursor-agent mcp login artfct` |
 
-Then ask the tool "Which Artfct workspace am I connected to?" to confirm. Other tools (Cursor,
-desktop apps) take the same address as a remote server but have not been verified yet. The `/docs`
-page shows these steps with the right address filled in, plus troubleshooting. If you used the
-retired `artfct` command-line app, remove its old `artfct` entry first (`claude mcp remove artfct`,
+Then ask the tool "Which Artfct workspace am I connected to?" to confirm. The `/docs` page shows
+these steps with the right address filled in, plus troubleshooting. If you used the retired
+`artfct` command-line app, remove its old `artfct` entry first (`claude mcp remove artfct`,
 `codex mcp remove artfct`).
 
 An AI tool that cannot use a hosted server is not supported. Workspace administrators download an

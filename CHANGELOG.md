@@ -4,6 +4,10 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- [#277](https://github.com/rubybear-lgtm/artfct/pull/277): `/docs` renders all 21 AI-tool tab panels in server HTML (inactive panels use `hidden`); `/blog/artfct-pstack` uses `/artfct-pstack:` and `artfct-pstack:` setup prefixes; README Connect section documents `artfct-dev/artfct-plugin` and verified clients from `AiToolSetup`; homepage HTML/markdown/JSON-LD include monthly and yearly prices plus enforced Free plan limits; connect markdown includes Cursor/VS Code deeplinks; `connect-other` markdown H1 matches HTML; `llms-full.txt` drops the duplicated agent-token intro; `/docs#rest-api` expands aliased request schemas, omits internal/unimplemented routes, and links public `/openapi.json`; docs and llms clarify there is no npm/CLI install. Why: close cold-start gaps from the 2026-12-22 live-site audit (`jqasur39uwhqs`). Impact: public docs, connect markdown, pricing copy, and OpenAPI discovery only. Verification: local SSR `/docs` 21 panels / 20 hidden; public `/openapi.json` omits unused `SearchRequest`; landing Free-limit tests strip JSON-LD so the crawler fallback line is required; `php artisan test --compact tests/Feature/DocsTest.php tests/Feature/MarkdownNegotiationTest.php tests/Feature/LandingSearchVisibilityTest.php tests/Feature/SeoContentMapDocsConnectTest.php` after review fixes; browser assertions for rendered Free limits and tab panels. Status: pending merge.
+
 ### Changed
 
 - [#281](https://github.com/rubybear-lgtm/artfct/pull/281): The advisory Claude reviewer in CI runs on Sonnet 5.6 instead of Opus 5.6. Why: owner decision. Impact: CI only. Verification: `actionlint`, and the reviewer job on the pull request itself. Status: pending merge.

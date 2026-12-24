@@ -12,6 +12,12 @@ test('agents asking for markdown get the homepage as markdown with a token count
     expect($response->getContent())
         ->toStartWith('# Artfct: shared context and AI artifacts for every agent')
         ->toContain(AiToolSetup::forCurrentEnvironment()->agentSetupPrompt())
+        ->toContain('## Pricing')
+        ->toContain('$5/month')
+        ->toContain('$50/year')
+        ->toContain('$49/month')
+        ->toContain('$490/year')
+        ->toContain('50 artifacts per month')
         ->not->toContain('<html')
         ->and((int) $response->headers->get('x-markdown-tokens'))->toBeGreaterThan(100);
 });
@@ -38,15 +44,29 @@ test('every setup guide, the hub, the blog and the docs have a markdown version'
         ->assertHeader('Content-Type', 'text/markdown; charset=UTF-8')->getContent();
 
     foreach (AiToolSetup::forCurrentEnvironment()->guides() as $guide) {
-        expect($markdown("/connect/{$guide['id']}"))->toStartWith("# Connect {$guide['label']} to Artfct");
+        $heading = $guide['id'] === 'connect-other'
+            ? '# Connect any other agent to Artfct'
+            : "# Connect {$guide['label']} to Artfct";
+
+        expect($markdown("/connect/{$guide['id']}"))->toStartWith($heading);
     }
 
     $post = app(BlogContent::class)->all()[0];
+    $setup = AiToolSetup::forCurrentEnvironment();
 
     expect($markdown('/connect'))->toContain('/connect/connect-claude-code')
         ->and($markdown('/blog'))->toContain("/blog/{$post->slug}")
         ->and($markdown("/blog/{$post->slug}"))->toStartWith("# {$post->title}")
-        ->and($markdown('/docs'))->toStartWith('# Artfct documentation');
+        ->and($markdown('/docs'))->toStartWith('# Artfct documentation')
+        ->and($markdown('/connect/connect-cursor'))
+        ->toContain($setup->cursorInstallLink())
+        ->toContain($setup->cursorWebInstallLink())
+        ->and($markdown('/connect/connect-vscode'))
+        ->toContain($setup->vscodeInstallLink())
+        ->toContain($setup->vscodeWebInstallLink())
+        ->and($markdown('/docs'))
+        ->toContain($setup->cursorInstallLink())
+        ->toContain($setup->vscodeWebInstallLink());
 });
 
 test('pages without a markdown version and unknown guides fall through to the normal response', function () {

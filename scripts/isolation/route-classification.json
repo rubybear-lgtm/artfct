@@ -45,6 +45,7 @@
         "GET {key}.txt": "public",
         "GET llms-full.txt": "public",
         "GET llms.txt": "public",
+        "GET openapi.json": "public",
         "GET login": "guest",
         "POST logout": "user",
         "DELETE mcp": "token",

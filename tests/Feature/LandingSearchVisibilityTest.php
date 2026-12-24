@@ -3,6 +3,7 @@
 use App\Services\Blog\BlogContent;
 use App\Support\AiToolSetup;
 use App\Support\LandingAnswers;
+use App\Support\PublicPricing;
 use Inertia\Ssr\Gateway;
 use Inertia\Ssr\Response as SsrResponse;
 use Inertia\Testing\AssertableInertia;
@@ -60,7 +61,8 @@ test('structured data names Artfct with WebApplication, SoftwareApplication and 
         ->and($byType['WebApplication']['description'])->toContain('each other’s work')
         ->and($byType['SoftwareApplication']['name'])->toBe('Artfct')
         ->and($byType['SoftwareApplication']['applicationCategory'])->toBe('DeveloperApplication')
-        ->and($byType['SoftwareApplication']['offers']['price'])->toBe('0')
+        ->and(collect($byType['SoftwareApplication']['offers'])->pluck('price')->all())
+        ->toBe(['0', '5', '50', '49', '490'])
         ->and($byType['Organization']['name'])->toBe('Artfct');
 
     $schemas = collect(allStructuredData($html))->keyBy(fn (array $item): string => $item['@type'] ?? 'graph');
@@ -119,13 +121,44 @@ test('homepage canonical and og:url include a trailing slash matching the sitema
         ->and($html)->toContain('<meta property="og:url" content="'.$expectedHome.'" />');
 });
 
+function htmlWithoutInertiaPage(string $html): string
+{
+    $html = preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+
+    return preg_replace('#<script[^>]*type="application/(ld\+)?json"[^>]*>.*?</script>#s', '', $html) ?? $html;
+}
+
 test('without server rendering the crawler fallback carries the one headline', function () {
-    $html = test()->get(route('home'))->getContent();
+    $html = htmlWithoutInertiaPage(test()->get(route('home'))->getContent());
 
     expect($html)->toContain('id="ssr-fallback"')
         ->and(substr_count($html, '<h1'))->toBe(1)
         ->and($html)->toContain('<h1>Every agent sees what the others made.</h1>')
+        ->and($html)->toContain('$5/month or $50/year')
+        ->and($html)->toContain('$49/month or $490/year')
+        ->and($html)->toContain(PublicPricing::freePlanSummary())
         ->and($html)->not->toContain('export everything any time');
+});
+
+test('homepage SSR HTML shows Free limits and both billing periods when the SSR server is available', function () {
+    $html = htmlWithoutInertiaPage(test()->get(route('home'))->assertOk()->getContent());
+
+    expect($html)->toContain('data-server-rendered')
+        ->and($html)->toContain(PublicPricing::freePlanSummary())
+        ->and($html)->toContain('or $50/year (2 months free)')
+        ->and($html)->toContain('or $490/year (2 months free)');
+})->skip(fn () => getenv('TEST_INERTIA_SSR') !== 'true', 'Needs TEST_INERTIA_SSR=true so feature requests use the Inertia SSR daemon.');
+
+test('homepage Free limits follow billing config', function () {
+    config(['billing.plans.free.artifacts_per_month' => 41]);
+
+    $html = htmlWithoutInertiaPage(test()->get(route('home'))->getContent());
+    $markdown = test()->get('/', ['Accept' => 'text/markdown'])->getContent();
+
+    expect($html)->toContain('41 artifacts per month')
+        ->and($markdown)->toContain('41 artifacts per month')
+        ->and($html)->toContain('$50/year')
+        ->and($html)->toContain('$490/year');
 });
 
 test('with server rendering the crawler fallback is left out', function () {

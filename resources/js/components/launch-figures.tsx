@@ -639,7 +639,7 @@ export function PstackPipelineFigure() {
                             animationPlayState: isPaused ? 'paused' : 'running',
                         }}
                     >
-                        /publish-evidence
+                        /artfct-pstack:publish-evidence
                     </span>
                 </div>
 
