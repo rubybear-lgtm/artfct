@@ -329,6 +329,9 @@ jobs:
       - name: Check rendered-DOM SEO link graph
         run: npm run seo:link-graph
 
+      - name: Test the self-hosted renderer
+        run: npm run test:renderer
+
   # The React #418 hydration errors fixed in PRs #182, #184, #185 and #186
   # only show up with server rendering, because they come from the server
   # (UTC, en-US) text and the browser text differing. pest_browser runs with
