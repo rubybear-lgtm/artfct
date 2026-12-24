@@ -4,18 +4,29 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Announcements — briefing board</title>
+        <meta name="color-scheme" content="light dark" />
+        <link rel="stylesheet" href="/__artfct/fonts/manrope.css" />
+        <link rel="stylesheet" href="/__artfct/fonts/newsreader.css" />
+        <script src="/__artfct/runtime.js" defer></script>
         <style>
             :root {
-                --bone: #f7f5f2;
-                --paper: #fbfaf8;
-                --hairline: #dedad2;
-                --ink: #262624;
-                --muted: #55544e;
-                --quiet: #69675f;
-                --oxblood: #701a24;
-                --oxblood-deep: #58141c;
-                --tint: #f1e4e5;
-                --row: #efece6;
+                color-scheme: light dark;
+                --bone: light-dark(#f7f5f2, #161513);
+                --paper: light-dark(#fbfaf8, #1f1e1b);
+                --hairline: light-dark(#dedad2, #32302b);
+                --ink: light-dark(#262624, #eceae4);
+                --muted: light-dark(#55544e, #a8a49a);
+                --quiet: light-dark(#69675f, #8f8b82);
+                --oxblood: light-dark(#701a24, #e06c79);
+                --oxblood-deep: light-dark(#58141c, #f08893);
+                --tint: light-dark(#f1e4e5, #321d20);
+                --row: light-dark(#efece6, #262420);
+            }
+            :root[data-theme='light'] {
+                color-scheme: light;
+            }
+            :root[data-theme='dark'] {
+                color-scheme: dark;
             }
             * {
                 box-sizing: border-box;

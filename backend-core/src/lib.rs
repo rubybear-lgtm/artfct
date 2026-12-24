@@ -30,6 +30,7 @@ mod sharing;
 mod signing_vectors_tests;
 mod validation;
 mod version_routes;
+mod viewer_runtime;
 
 pub use auth::{denylist_hit, denylist_kv_key, rate_limit_allows};
 
@@ -317,6 +318,10 @@ pub async fn handle_request<E: EngineEnv>(req: EngineRequest, env: &E) -> Engine
     }
 
     if let Some(response) = fonts::fonts_route(&req) {
+        return response;
+    }
+
+    if let Some(response) = viewer_runtime::runtime_js_route(&req, env) {
         return response;
     }
 

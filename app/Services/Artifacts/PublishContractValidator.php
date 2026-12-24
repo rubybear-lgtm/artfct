@@ -263,6 +263,7 @@ final class PublishContractValidator
     private function isAllowedFirstPartyAsset(string $ref): bool
     {
         return in_array($ref, [
+            '/__artfct/runtime.js',
             '/__artfct/fonts/newsreader.css',
             '/__artfct/fonts/instrument-sans.css',
             '/__artfct/fonts/manrope.css',
