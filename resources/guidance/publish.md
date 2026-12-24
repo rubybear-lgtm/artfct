@@ -107,7 +107,7 @@ Publish the bundle with `deploy_artifact` as `files`, `entrypoint: index.html` a
 
 - `version` is a non-empty string. Bump it on each revision.
 - `color`, `spacing` and `radius` are flat lists. `type.families` and `type.sizes` are flat lists too. Each token has exactly `name`, `value` and `usage`.
-- A token `name` starts with `--doc-`, `--deck-` or `--type-`, and matches a custom property the doc and deck starters declare. Each name appears once.
+- A token `name` starts with `--doc-`, `--deck-`, `--type-` or `--chart-`, and matches a custom property the doc, deck and dashboard starters declare (`--chart-series-1`..`--chart-series-8`, `--chart-surface`, `--chart-grid`, `--chart-axis`, `--chart-status-good`, `--chart-status-warning`, `--chart-status-serious`, `--chart-status-critical`). Each name appears once.
 - A `value` is one non-empty string with no `var(` and no nesting.
 - `type.fonts` has one entry per file in `fonts/`, with exactly `file`, `family`, `weight` and `style`. Each `file` is a path in the bundle.
 
