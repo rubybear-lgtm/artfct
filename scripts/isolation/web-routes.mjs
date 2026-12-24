@@ -50,7 +50,7 @@ export async function webRoutes(world) {
             'alice' => $alice->id,
             'collection' => App\\Models\\Collection::where('team_id', $team->id)->value('id'),
             'connection' => App\\Models\\McpConnection::where('team_id', $team->id)->value('public_id'),
-            'token' => App\\Models\\OrgToken::factory()->create(['team_id' => $team->id, 'user_id' => $alice->id])->id,
+            'token' => App\\Models\\OrgToken::forceCreate(['team_id' => $team->id, 'user_id' => $alice->id, 'name' => 'Isolation', 'kind' => App\\Enums\\OrgTokenKind::Api, 'jti' => (string) Str::uuid(), 'role' => App\\Enums\\TeamRole::Admin, 'last_four' => 'iso0', 'expires_at' => now()->addMinutes(5)])->id,
         ]);
     `),
     );

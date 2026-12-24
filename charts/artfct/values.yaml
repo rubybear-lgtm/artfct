@@ -1,0 +1,193 @@
+# The full list of settings. examples/ has a starting point for EKS, AKS, GKE
+# and on-prem or OpenShift. Bring your own PostgreSQL 17 with pgvector and an
+# S3, Azure Blob or Google Cloud Storage bucket.
+
+# Where people open Artfct.
+appHost: ''
+# Artifacts open on <team>--<id>.<artifactDomain>. Use a different registrable
+# domain from appHost, such as company-artifacts.com, so cookies that your
+# company sets for its own domain never reach an artifact.
+artifactDomain: ''
+
+images:
+    # Pin a tag or "repository@sha256:...".
+    web: ''
+    engine: ''
+    renderer: ''
+    polis: boxyhq/jackson:26.2.0
+    pullPolicy: IfNotPresent
+    pullSecrets: []
+
+# Existing Secrets, each holding environment variables. docs/self-hosted.md
+# lists the variables. Nothing secret belongs in this file.
+secrets:
+    # Read by the app and the engine: the values both must agree on.
+    shared: artfct-shared
+    # Read by the app only: APP_KEY, DB_PASSWORD, ORG_JWT_PRIVATE_KEY_B64, the license.
+    app: artfct-app
+    # Read by the engine only: ARTFCT_DATABASE_URL and storage keys, if any.
+    engine: artfct-engine
+    # Read by Polis only.
+    polis: artfct-polis
+
+tls:
+    # A kubernetes.io/tls Secret that covers appHost, *.artifactDomain and polis.host.
+    secretName: artfct-tls
+
+regulatedMode: false
+
+database:
+    host: ''
+    port: 5432
+    name: artfct
+    username: artfct
+    # `verify-full` also needs DB_SSLROOTCERT if your CA is private.
+    sslMode: require
+
+storage:
+    # s3://bucket, az://container or gs://bucket, with an optional /prefix.
+    url: ''
+    # Extra variables for the engine, such as AWS_REGION or AZURE_STORAGE_ACCOUNT_NAME.
+    env: {}
+
+web:
+    replicas: 2
+    workers: 4
+    resources:
+        requests: { cpu: 250m, memory: 512Mi }
+        limits: { memory: 2Gi }
+    # More variables for the app, such as MAIL_* or INDEXING_*.
+    env: {}
+
+queue:
+    replicas: 1
+    resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { memory: 1Gi }
+
+scheduler:
+    replicas: 1
+    resources:
+        requests: { cpu: 50m, memory: 128Mi }
+        limits: { memory: 512Mi }
+
+# Pictures uploaded for bot teammates. Every web pod mounts this, so more than
+# one node needs a ReadWriteMany class.
+avatars:
+    existingClaim: ''
+    storageClass: ''
+    accessMode: ReadWriteMany
+    size: 1Gi
+
+engine:
+    replicas: 2
+    resources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 1Gi }
+    # The pod network, such as 10.244.0.0/16. The engine believes the client
+    # address that these peers report. Empty records the proxy's address instead.
+    trustedProxies: ''
+    env: {}
+
+# Opens artifacts to read their text for search. It gets no route anywhere but
+# to the engine.
+renderer:
+    enabled: true
+    replicas: 1
+    resources:
+        requests: { cpu: 250m, memory: 512Mi }
+        limits: { memory: 2Gi }
+    # Chromium's own sandbox needs a seccomp profile that lets it create user
+    # namespaces. Copy files/renderer-seccomp.json to
+    # /var/lib/kubelet/seccomp/artfct/renderer.json on each node, or use the
+    # Security Profiles Operator. Where neither is possible, set
+    # type: RuntimeDefault, localhostProfile: null and chromiumSandbox: false, and
+    # prefer a sandboxed runtimeClassName such as gvisor.
+    seccompProfile:
+        type: Localhost
+        localhostProfile: artfct/renderer.json
+    chromiumSandbox: true
+    runtimeClassName: ''
+    # Ubuntu 24.04 nodes also need
+    # kernel.apparmor_restrict_unprivileged_userns=0.
+    nodeSelector: {}
+
+# Local sign-in needs Polis for SAML, OpenID Connect, invitations and SCIM.
+# Disable the bundled service only if you use WorkOS or run Polis separately.
+polis:
+    enabled: true
+    # The name the identity provider and browsers use, such as sso.company.com.
+    host: ''
+    resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { memory: 1Gi }
+
+# The front door for people and AI tools.
+proxy:
+    replicas: 2
+    # Anyone outside these ranges is disconnected. "0.0.0.0/0 ::/0" is the internet.
+    allowedRanges: private_ranges
+    # Narrower ranges for AI tools (/mcp). Empty lets in everyone above.
+    mcpRanges: ''
+    # Ranges of a load balancer or Ingress that sets X-Forwarded-For. With one of
+    # those in front, both ranges are checked against the address it reports.
+    trustedProxies: ''
+    service:
+        type: LoadBalancer
+        annotations: {}
+        # Local keeps the client's address, which allowedRanges needs.
+        externalTrafficPolicy: Local
+        loadBalancerSourceRanges: []
+    resources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+
+# Optional. Sends an Ingress controller's traffic to the proxy over TLS. Set
+# proxy.service.type to ClusterIP, and tell the controller that the backend
+# speaks HTTPS (examples/ shows the annotation for each).
+ingress:
+    enabled: false
+    className: ''
+    annotations: {}
+
+# The internet side of a split deployment. It serves public artifacts and
+# refuses sign-in, settings, MCP and the API.
+dmz:
+    enabled: false
+    replicas: 2
+    # As for proxy. It serves everyone, so this only matters for audit records.
+    trustedProxies: ''
+    service:
+        type: LoadBalancer
+        annotations: {}
+        externalTrafficPolicy: Local
+        loadBalancerSourceRanges: []
+    resources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+
+networkPolicy:
+    enabled: true
+    # Where the app, queue and scheduler may connect outside this release: the
+    # database, mail, models. Each entry is a NetworkPolicy egress rule.
+    appEgress: []
+    # Where the engine may connect: the database and object storage.
+    engineEgress: []
+    # Where Polis may connect: the database and your identity provider.
+    polisEgress: []
+
+serviceAccount:
+    # Only the engine needs a cloud identity, for object storage.
+    engineAnnotations: {}
+    enginePodLabels: {}
+
+# On OpenShift set runAsUser and fsGroup to null and it assigns its own.
+podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 0
+    fsGroup: 0
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,77 @@
+# Throwaway PostgreSQL and MinIO for the cluster test. They stand in for the
+# managed database and bucket that a real install brings.
+apiVersion: v1
+kind: Namespace
+metadata: { name: stores }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres, namespace: stores }
+spec: { selector: { app: postgres }, ports: [{ port: 5432 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: minio, namespace: stores }
+spec: { selector: { app: minio }, ports: [{ port: 9000 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres, namespace: stores }
+spec:
+    selector: { matchLabels: { app: postgres } }
+    template:
+        metadata: { labels: { app: postgres } }
+        spec:
+            containers:
+                - name: postgres
+                  image: pgvector/pgvector:pg17
+                  imagePullPolicy: Never
+                  envFrom: [{ secretRef: { name: stores } }]
+                  readinessProbe:
+                      exec:
+                          {
+                              command:
+                                  [
+                                      psql,
+                                      -h,
+                                      127.0.0.1,
+                                      -U,
+                                      artfct,
+                                      -d,
+                                      polis,
+                                      -c,
+                                      select 1,
+                                  ],
+                          }
+                  volumeMounts:
+                      [{ name: init, mountPath: /docker-entrypoint-initdb.d }]
+            volumes: [{ name: init, configMap: { name: polis-database } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: minio, namespace: stores }
+spec:
+    selector: { matchLabels: { app: minio } }
+    template:
+        metadata: { labels: { app: minio } }
+        spec:
+            initContainers:
+                - name: bucket
+                  image: pgvector/pgvector:pg17
+                  imagePullPolicy: Never
+                  command:
+                      [
+                          sh,
+                          -c,
+                          mkdir -p /data/artfct && chown -R 65532:65532 /data,
+                      ]
+                  volumeMounts: [{ name: data, mountPath: /data }]
+            containers:
+                - name: minio
+                  image: artfct-test/minio:local
+                  imagePullPolicy: Never
+                  args: [server, /data]
+                  envFrom: [{ secretRef: { name: stores } }]
+                  readinessProbe: { tcpSocket: { port: 9000 } }
+                  volumeMounts: [{ name: data, mountPath: /data }]
+            volumes: [{ name: data, emptyDir: {} }]

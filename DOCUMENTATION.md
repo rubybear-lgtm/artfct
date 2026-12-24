@@ -351,6 +351,10 @@ tested Laravel code, not a description of intended behavior.
 
 Everything here needs `ARTFCT_SELF_HOSTED=true`. Hosted Artfct ignores it.
 
+Installing it is covered in [docs/self-hosted.md](docs/self-hosted.md): images,
+Kubernetes, network layouts, secrets, Regulated Mode and signed releases.
+`scripts/self-hosted-local.sh up` runs all of it on one machine.
+
 **Sign-in without WorkOS.** Leave `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` empty.
 If either is set, the deployment uses WorkOS, and a partial configuration
 fails.
@@ -404,6 +408,28 @@ command covers only artifacts that were never indexed.
 
 Run the renderer on an internal network that reaches only the engine, with
 `scripts/renderer/seccomp.json`. It opens pages that people and AI tools wrote.
+
+### Packaging and its checks (RUB-693)
+
+| Path | What it is |
+|---|---|
+| `scripts/self-hosted/*.Dockerfile`, `scripts/renderer/Dockerfile` | The three images. None may be named `Dockerfile` at the root, because Railway would build hosted Artfct from it |
+| `scripts/self-hosted/Caddyfile`, `Caddyfile.dmz` | The two front doors. The chart links to the same files |
+| `docker-compose.self-hosted.yml` | The local stack, with a test identity provider and test models |
+| `charts/artfct` | The Helm chart. `scripts/self-hosted/kubernetes-seccomp.mjs` writes its seccomp profile again after `scripts/renderer/seccomp.json` changes |
+| `scripts/self-hosted/test/` | The checks that `scripts/self-hosted-local.sh` runs |
+
+Caddy runs `handle` before `abort` and `respond`, whatever their order in the
+file. Keep front door rules inside `route`, which runs them as written, or an
+address check can end up after the proxy that it should guard.
+
+In CI, `Self-hosted images` builds on amd64 and arm64, and the air-gap, chart and
+storage jobs test those same images. All of them count toward `application`. The
+vulnerability scan is a separate check that does not, so a newly published
+vulnerability cannot block an unrelated fix. `self-hosted-release.yml` scans
+again before it pushes. It needs the production license public key in
+`EnterpriseLicenseService`, the `SELF_HOSTED_REGISTRY` variable and the
+`SELF_HOSTED_REGISTRY_USER` and `SELF_HOSTED_REGISTRY_TOKEN` secrets.
 
 ## Governance (spec 11)
 

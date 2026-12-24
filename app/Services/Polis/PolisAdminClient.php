@@ -134,7 +134,7 @@ class PolisAdminClient
 
     private function baseUrl(): string
     {
-        $baseUrl = config('services.polis.base_url');
+        $baseUrl = config('services.polis.internal_url') ?: config('services.polis.base_url');
 
         if (! $baseUrl || ! config('services.polis.api_key')) {
             throw new RuntimeException('services.polis.base_url and api_key must be configured to manage SSO connections.');

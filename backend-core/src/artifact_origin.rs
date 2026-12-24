@@ -261,7 +261,16 @@ pub(crate) fn access_token_from_cookie(header: Option<&str>) -> Option<String> {
 /// Returns a short-lived host-only cookie for a token that has already been
 /// verified for the current artifact. No `Domain` attribute is intentional:
 /// the browser must not send this credential to another artifact origin.
-pub(crate) fn access_token_cookie(token: &str, now: chrono::DateTime<Utc>) -> Option<String> {
+///
+/// `cross_site` is for a deployment that keeps artifacts on a different
+/// registrable domain from the app. A browser withholds a `Strict` cookie in the
+/// app's viewer there, so the cookie is `Partitioned` instead: it is sent only
+/// under the site that opened the link, never inside another site's page.
+pub(crate) fn access_token_cookie(
+    token: &str,
+    now: chrono::DateTime<Utc>,
+    cross_site: bool,
+) -> Option<String> {
     if !token
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
@@ -271,11 +280,39 @@ pub(crate) fn access_token_cookie(token: &str, now: chrono::DateTime<Utc>) -> Op
 
     let expires_at_unix = token.split('.').nth(1)?.parse::<i64>().ok()?;
     let max_age = expires_at_unix - now.timestamp();
+    let same_site = if cross_site {
+        "None; Partitioned"
+    } else {
+        "Strict"
+    };
     (max_age > 0).then(|| {
         format!(
-            "{ARTIFACT_ACCESS_COOKIE}={token}; Max-Age={max_age}; Path=/; HttpOnly; Secure; SameSite=Strict"
+            "{ARTIFACT_ACCESS_COOKIE}={token}; Max-Age={max_age}; Path=/; HttpOnly; Secure; SameSite={same_site}"
         )
     })
+}
+
+/// Whether the app may be on another site than the artifacts. The app host has
+/// to equal the domain under the artifact wildcard, or sit below it, to count
+/// as the same site. Guessing "cross-site" for two hosts that do share a site
+/// is harmless, because a partitioned cookie works there too.
+pub(crate) fn artifacts_are_cross_site(app_origin: Option<&str>, suffix: &str) -> bool {
+    let Some(app) = app_origin.and_then(frame_ancestor_source) else {
+        return false;
+    };
+    let without_port = |authority: &str| {
+        authority
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let app_host = without_port(app.split_once("://").map_or("", |(_, authority)| authority));
+    let Some((_, domain)) = suffix.split_once('.') else {
+        return false;
+    };
+    let domain = without_port(domain);
+    app_host != domain && !app_host.ends_with(&format!(".{domain}"))
 }
 
 /// Derives the per-artifact CSP from the manifest's `external_origins` and

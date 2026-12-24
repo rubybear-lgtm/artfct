@@ -1,0 +1,150 @@
+{{- /* Ranges that are checked against a balancer's own address let everyone in. */}}
+{{- $open := contains "0.0.0.0/0" .Values.proxy.allowedRanges }}
+{{- $limited := or (not $open) .Values.proxy.mcpRanges }}
+{{- $hidden := or .Values.ingress.enabled (and (ne .Values.proxy.service.type "ClusterIP") (ne .Values.proxy.service.externalTrafficPolicy "Local")) }}
+{{- if and $limited $hidden (not .Values.proxy.trustedProxies) }}
+{{- fail "proxy.allowedRanges and proxy.mcpRanges need the caller's address, and an Ingress or externalTrafficPolicy: Cluster hides it. Set proxy.trustedProxies to the ranges of what sits in front, or open allowedRanges with \"0.0.0.0/0 ::/0\"." }}
+{{- end }}
+{{- $root := . }}
+{{- $name := include "artfct.name" . }}
+{{- $doors := list (dict "component" "proxy" "file" "files/Caddyfile" "settings" .Values.proxy) }}
+{{- if .Values.dmz.enabled }}
+{{- $doors = append $doors (dict "component" "dmz" "file" "files/Caddyfile.dmz" "settings" .Values.dmz) }}
+{{- end }}
+{{- range $doors }}
+{{- $config := $root.Files.Get .file }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  {{- include "artfct.meta" (dict "root" $root "component" .component) | nindent 2 }}
+data:
+  Caddyfile: |
+    {{- required (printf "%s is missing from the chart" .file) $config | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "artfct.meta" (dict "root" $root "component" .component) | nindent 2 }}
+  {{- with .settings.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .settings.service.type }}
+  {{- if ne .settings.service.type "ClusterIP" }}
+  externalTrafficPolicy: {{ .settings.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with .settings.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    {{- include "artfct.selector" (dict "root" $root "component" .component) | nindent 4 }}
+  ports:
+    - { name: https, port: 443, targetPort: https }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "artfct.meta" (dict "root" $root "component" .component) | nindent 2 }}
+spec:
+  replicas: {{ .settings.replicas }}
+  selector:
+    matchLabels:
+      {{- include "artfct.selector" (dict "root" $root "component" .component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "artfct.labels" (dict "root" $root "component" .component) | nindent 8 }}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      {{- include "artfct.pod" (dict "root" $root) | nindent 6 }}
+      {{- with $root.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        # The web image's server is Caddy, so no other image is needed.
+        - name: {{ .component }}
+          image: {{ $root.Values.images.web | quote }}
+          imagePullPolicy: {{ $root.Values.images.pullPolicy }}
+          command: [frankenphp, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+          env:
+            - { name: ARTFCT_APP_HOST, value: "{{ $root.Values.appHost }}:8443" }
+            - { name: ARTFCT_ARTIFACT_HOST, value: "*{{ include "artfct.originSuffix" $root }}:8443" }
+            - { name: ARTFCT_POLIS_HOST, value: "{{ include "artfct.polisHost" $root | default "polis.invalid" }}:8443" }
+            - { name: ARTFCT_TLS, value: /certs/tls.crt /certs/tls.key }
+            - { name: ARTFCT_WEB, value: "{{ $name }}-web:8080" }
+            - { name: ARTFCT_ENGINE, value: "{{ $name }}-engine:8080" }
+            - { name: ARTFCT_POLIS, value: "{{ $name }}-polis:5225" }
+            {{- with .settings.allowedRanges }}
+            - { name: ARTFCT_ALLOWED_RANGES, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .settings.mcpRanges }}
+            - { name: ARTFCT_MCP_RANGES, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .settings.trustedProxies }}
+            - { name: ARTFCT_LOAD_BALANCERS, value: {{ . | quote }} }
+            {{- end }}
+          securityContext:
+            {{- include "artfct.container" $root | nindent 12 }}
+          resources:
+            {{- toYaml .settings.resources | nindent 12 }}
+          ports:
+            - { name: https, containerPort: 8443 }
+          readinessProbe:
+            tcpSocket: { port: https }
+          livenessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 20
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: config, mountPath: /etc/caddy, readOnly: true }
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - name: config
+          configMap: { name: {{ $name }}-{{ .component }} }
+        - name: certs
+          secret: { secretName: {{ $root.Values.tls.secretName | quote }} }
+{{- end }}
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "proxy") | nindent 2 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- $hosts := list .Values.appHost (printf "*%s" (include "artfct.originSuffix" .)) }}
+  {{- if .Values.polis.enabled }}
+  {{- $hosts = append $hosts .Values.polis.host }}
+  {{- end }}
+  tls:
+    - secretName: {{ .Values.tls.secretName | quote }}
+      hosts:
+        {{- toYaml $hosts | nindent 8 }}
+  rules:
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}-proxy
+                port: { name: https }
+    {{- end }}
+{{- end }}

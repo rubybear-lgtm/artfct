@@ -1,0 +1,11 @@
+*
+!Cargo.toml
+!Cargo.lock
+!backend
+!backend-core
+!backend-server
+**/target
+**/.wrangler
+**/.env*
+**/.dev.vars*
+backend/build

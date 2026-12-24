@@ -1,0 +1,54 @@
+# AWS EKS with RDS for PostgreSQL 17, S3 and an internal Network Load Balancer.
+# Network policies need the VPC CNI with ENABLE_NETWORK_POLICY, or Calico.
+appHost: artfct.company.com
+artifactDomain: company-artifacts.com
+images:
+    web: registry.example.com/artfct-web:0.1.0
+    engine: registry.example.com/artfct-engine:0.1.0
+    renderer: registry.example.com/artfct-renderer:0.1.0
+
+database:
+    host: artfct.cluster-abc.us-east-1.rds.amazonaws.com
+storage:
+    url: s3://company-artfct
+    env: { AWS_REGION: us-east-1 }
+
+# IAM Roles for Service Accounts: the role needs GetObject, PutObject,
+# DeleteObject and ListBucket on the bucket. No access key is stored.
+serviceAccount:
+    engineAnnotations:
+        eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/artfct-engine
+
+avatars:
+    storageClass: efs-sc
+
+polis:
+    host: sso.company.com
+
+proxy:
+    service:
+        annotations:
+            service.beta.kubernetes.io/aws-load-balancer-type: external
+            service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+            service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+            service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
+
+engine:
+    trustedProxies: 10.0.0.0/16
+
+networkPolicy:
+    appEgress:
+        - &database
+          to: [{ ipBlock: { cidr: 10.0.0.0/16 } }]
+          ports: [{ port: 5432 }]
+    polisEgress:
+        - *database
+        # Replace this example IP with your identity provider's HTTPS endpoints.
+        - to: [{ ipBlock: { cidr: 192.0.2.10/32 } }]
+          ports: [{ port: 443 }]
+    engineEgress:
+        - to: [{ ipBlock: { cidr: 10.0.0.0/16 } }]
+          ports: [{ port: 5432 }]
+        # S3 and STS. With VPC endpoints for both, narrow this to the VPC.
+        - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [169.254.169.254/32] } }]
+          ports: [{ port: 443 }]

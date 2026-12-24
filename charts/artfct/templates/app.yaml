@@ -1,0 +1,137 @@
+{{- $root := . }}
+{{- $name := include "artfct.name" . }}
+{{- $revision := .Release.Revision }}
+# Creates the tables and gives the engine the app's signing keys. Safe to repeat,
+# so every install and upgrade runs one.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-setup-{{ $revision }}
+  labels:
+    {{- include "artfct.labels" (dict "root" . "component" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        {{- include "artfct.labels" (dict "root" . "component" "setup") | nindent 8 }}
+    spec:
+      {{- include "artfct.pod" (dict "root" .) | nindent 6 }}
+      restartPolicy: OnFailure
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: setup
+          image: {{ required "images.web is required" .Values.images.web | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: [setup]
+          {{- include "artfct.webEnv" . | nindent 10 }}
+          securityContext:
+            {{- include "artfct.container" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+{{- range $role, $settings := dict "web" .Values.web "queue" .Values.queue "scheduler" .Values.scheduler }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "artfct.meta" (dict "root" $root "component" $role) | nindent 2 }}
+spec:
+  replicas: {{ $settings.replicas }}
+  {{- if eq $role "scheduler" }}
+  # Two schedulers would run each task twice.
+  strategy: { type: Recreate }
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "artfct.selector" (dict "root" $root "component" $role) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "artfct.labels" (dict "root" $root "component" $role) | nindent 8 }}
+    spec:
+      {{- include "artfct.pod" (dict "root" $root) | nindent 6 }}
+      {{- with $root.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-for-setup
+          image: {{ $root.Values.images.web | quote }}
+          imagePullPolicy: {{ $root.Values.images.pullPolicy }}
+          args: [wait-for-setup]
+          {{- include "artfct.webEnv" $root | nindent 10 }}
+          securityContext:
+            {{- include "artfct.container" $root | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: {{ $role }}
+          image: {{ $root.Values.images.web | quote }}
+          imagePullPolicy: {{ $root.Values.images.pullPolicy }}
+          args: [{{ $role }}]
+          {{- include "artfct.webEnv" $root | nindent 10 }}
+          securityContext:
+            {{- include "artfct.container" $root | nindent 12 }}
+          resources:
+            {{- toYaml $settings.resources | nindent 12 }}
+          {{- if eq $role "web" }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          startupProbe:
+            httpGet: { path: /up, port: http }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /up, port: http }
+          livenessProbe:
+            httpGet: { path: /up, port: http }
+            periodSeconds: 20
+            failureThreshold: 5
+          {{- end }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- if eq $role "web" }}
+            - { name: avatars, mountPath: /app/storage/app/public }
+            {{- end }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        {{- if eq $role "web" }}
+        - name: avatars
+          persistentVolumeClaim:
+            claimName: {{ $root.Values.avatars.existingClaim | default (printf "%s-avatars" $name) }}
+        {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "web") | nindent 2 }}
+spec:
+  selector:
+    {{- include "artfct.selector" (dict "root" . "component" "web") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+{{- if not .Values.avatars.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "avatars") | nindent 2 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.avatars.accessMode }}]
+  {{- with .Values.avatars.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.avatars.size }}
+{{- end }}

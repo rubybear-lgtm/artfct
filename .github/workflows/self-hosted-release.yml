@@ -1,0 +1,134 @@
+# Builds, scans, pushes and signs the self-hosted images (RUB-693). A person
+# starts it. It needs the SELF_HOSTED_REGISTRY variable, such as
+# ghcr.io/company, and the SELF_HOSTED_REGISTRY_USER and
+# SELF_HOSTED_REGISTRY_TOKEN secrets.
+name: Release self-hosted images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version tag for the images, such as 0.1.0
+        required: true
+        type: string
+
+concurrency:
+  group: self-hosted-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ${{ vars.SELF_HOSTED_REGISTRY }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  gates:
+    name: Check the release can be made
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check the branch, version, registry and license key
+        run: |
+          set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || stop 'Release from main.'
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop 'The version must look like 0.1.0.'
+          grep -qFx "appVersion: '$VERSION'" charts/artfct/Chart.yaml || stop "charts/artfct/Chart.yaml has another appVersion."
+          [ -n "$REGISTRY" ] || stop 'Set the SELF_HOSTED_REGISTRY variable.'
+          # Without it every license is invalid.
+          grep -qE "const PUBLIC_KEY = '[A-Za-z0-9+/]{43}='" app/Services/Billing/EnterpriseLicenseService.php \
+            || stop 'EnterpriseLicenseService has no production license public key.'
+
+  build:
+    name: Build, scan and push (${{ matrix.arch }})
+    needs: gates
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build the images
+        run: scripts/self-hosted-local.sh build
+
+      - name: Refuse critical and high vulnerabilities, and write the SBOMs
+        run: scripts/self-hosted-local.sh scan
+
+      - name: Sign in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ vars.SELF_HOSTED_REGISTRY }}
+          username: ${{ secrets.SELF_HOSTED_REGISTRY_USER }}
+          password: ${{ secrets.SELF_HOSTED_REGISTRY_TOKEN }}
+
+      - name: Push the images for this processor
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          for image in web engine renderer; do
+            docker tag "artfct-$image:local" "$REGISTRY/artfct-$image:$VERSION-$ARCH"
+            docker push "$REGISTRY/artfct-$image:$VERSION-$ARCH"
+          done
+
+      - name: Upload the SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: self-hosted-sbom-${{ matrix.arch }}
+          path: .self-hosted-reports/*.cdx.json
+          include-hidden-files: true
+          if-no-files-found: error
+
+  sign:
+    name: Join the processors and sign
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Cosign signs as this workflow, so there is no signing key to keep.
+      id-token: write
+    steps:
+      - name: Sign in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ vars.SELF_HOSTED_REGISTRY }}
+          username: ${{ secrets.SELF_HOSTED_REGISTRY_USER }}
+          password: ${{ secrets.SELF_HOSTED_REGISTRY_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download the SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: self-hosted-sbom-*
+          path: sbom
+
+      - name: Publish one tag for both processors, sign it and attach the SBOMs
+        run: |
+          set -euo pipefail
+          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          for image in web engine renderer; do
+            name="$REGISTRY/artfct-$image"
+            docker buildx imagetools create --tag "$name:$VERSION" "$name:$VERSION-amd64" "$name:$VERSION-arm64"
+            signed="$name@$(digest "$name:$VERSION")"
+            cosign sign --yes --recursive "$signed"
+            for arch in amd64 arm64; do
+              cosign attest --yes --type cyclonedx --predicate "sbom/self-hosted-sbom-$arch/artfct-$image.cdx.json" \
+                "$name@$(digest "$name:$VERSION-$arch")"
+            done
+            echo "$signed" >> "$GITHUB_STEP_SUMMARY"
+          done

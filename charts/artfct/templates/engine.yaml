@@ -1,0 +1,82 @@
+{{- $name := include "artfct.name" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "engine") | nindent 2 }}
+  {{- with .Values.serviceAccount.engineAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "engine") | nindent 2 }}
+spec:
+  selector:
+    {{- include "artfct.selector" (dict "root" . "component" "engine") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "engine") | nindent 2 }}
+spec:
+  replicas: {{ .Values.engine.replicas }}
+  selector:
+    matchLabels:
+      {{- include "artfct.selector" (dict "root" . "component" "engine") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "artfct.labels" (dict "root" . "component" "engine") | nindent 8 }}
+        {{- with .Values.serviceAccount.enginePodLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "artfct.pod" (dict "root" .) | nindent 6 }}
+      serviceAccountName: {{ $name }}-engine
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: engine
+          image: {{ required "images.engine is required" .Values.images.engine | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          envFrom:
+            - secretRef: { name: {{ .Values.secrets.shared | quote }} }
+            - secretRef: { name: {{ .Values.secrets.engine | quote }} }
+          env:
+            - { name: ARTFCT_STORAGE_URL, value: {{ required "storage.url is required" .Values.storage.url | quote }} }
+            - { name: ARTFCT_PUBLIC_BASE_URL, value: {{ include "artfct.appUrl" . | quote }} }
+            - { name: ARTFCT_APP_ORIGIN, value: {{ include "artfct.appUrl" . | quote }} }
+            - { name: ARTFCT_ARTIFACT_ORIGIN_SUFFIX, value: {{ include "artfct.originSuffix" . | quote }} }
+            - { name: ARTFCT_JWT_ISSUER, value: {{ include "artfct.appUrl" . | quote }} }
+            - { name: ARTFCT_JWT_AUDIENCE, value: artfct-engine }
+            - { name: ARTFCT_WORKER_EVENT_URL, value: "http://{{ $name }}-web:8080/internal/worker-events" }
+            - { name: ARTFCT_REGULATED_MODE, value: {{ .Values.regulatedMode | quote }} }
+            - { name: ARTFCT_TRUSTED_PROXIES, value: {{ .Values.engine.trustedProxies | quote }} }
+            {{- range $key, $value := merge (dict) .Values.engine.env .Values.storage.env }}
+            - { name: {{ $key }}, value: {{ $value | quote }} }
+            {{- end }}
+          securityContext:
+            {{- include "artfct.container" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.engine.resources | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 20
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }

@@ -1,0 +1,4 @@
+https://{$ARTFCT_IDP_HOST} {
+	tls {$ARTFCT_TLS:internal}
+	reverse_proxy idp:4000
+}

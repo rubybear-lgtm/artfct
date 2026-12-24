@@ -1,0 +1,13 @@
+Artfct: {{ include "artfct.appUrl" . }}
+
+1. Point {{ .Values.appHost }}{{ if .Values.polis.enabled }}, {{ .Values.polis.host }}{{ end }} and *{{ include "artfct.originSuffix" . }} at the {{ include "artfct.name" . }}-proxy service.
+2. Wait for the setup job: kubectl -n {{ .Release.Namespace }} wait --for=condition=complete job/{{ include "artfct.name" . }}-setup-{{ .Release.Revision }} --timeout=10m
+3. Open {{ include "artfct.appUrl" . }}/setup and enter ARTFCT_SETUP_TOKEN.
+{{- if .Values.dmz.enabled }}
+
+{{ include "artfct.name" . }}-dmz is the internet side. Public DNS for {{ .Values.appHost }} and *{{ include "artfct.originSuffix" . }} points there, and your internal DNS points at {{ include "artfct.name" . }}-proxy.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: network policies are off, so the renderer can reach your network and the internet.
+{{- end }}

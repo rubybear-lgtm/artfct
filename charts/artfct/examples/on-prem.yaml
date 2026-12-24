@@ -1,0 +1,45 @@
+# Your own cluster or OpenShift, internal only, with nothing on the internet:
+# a private registry, PostgreSQL 17 and S3-compatible storage such as MinIO.
+appHost: artfct.company.internal
+artifactDomain: company-artifacts.internal
+images:
+    web: registry.company.internal/artfct/web:0.1.0
+    engine: registry.company.internal/artfct/engine:0.1.0
+    renderer: registry.company.internal/artfct/renderer:0.1.0
+    polis: registry.company.internal/artfct/jackson:26.2.0
+    pullSecrets: [{ name: registry }]
+
+regulatedMode: true
+
+database:
+    host: postgres.company.internal
+storage:
+    url: s3://artfct
+    # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY go in the artfct-engine Secret.
+    env:
+        AWS_ENDPOINT: https://minio.company.internal
+        AWS_REGION: us-east-1
+        AWS_VIRTUAL_HOSTED_STYLE_REQUEST: 'false'
+
+avatars:
+    storageClass: nfs-client
+
+polis:
+    host: sso.company.internal
+
+# OpenShift assigns the user, so clear these. On plain Kubernetes remove this
+# block to keep the defaults.
+podSecurityContext:
+    runAsUser: null
+    runAsGroup: null
+    fsGroup: null
+
+engine:
+    trustedProxies: 10.128.0.0/14
+
+networkPolicy:
+    appEgress: &internal
+        - to: [{ ipBlock: { cidr: 10.0.0.0/8, except: [10.128.0.0/14] } }]
+          ports: [{ port: 5432 }, { port: 443 }]
+    polisEgress: *internal
+    engineEgress: *internal

@@ -1,0 +1,29 @@
+# The app server inside artfct-web. It matches Octane's own FrankenPHP setup.
+# `php artisan octane:start` is not used because it discards what the app prints
+# to standard output, and that is where audit events go.
+{
+	admin off
+	auto_https off
+	frankenphp {
+		worker {
+			file /app/public/frankenphp-worker.php
+			num {$OCTANE_WORKERS:4}
+		}
+	}
+}
+
+http://:{$PORT:8080} {
+	route {
+		root * /app/public
+		encode zstd br gzip
+		# Laravel would answer /index.php/mcp as /mcp, which goes around any rule
+		# that a proxy has for /mcp.
+		@script path_regexp (?i)\.php(/|$)
+		respond @script 404
+		php_server {
+			index frankenphp-worker.php
+			try_files {path} frankenphp-worker.php
+			resolve_root_symlink
+		}
+	}
+}

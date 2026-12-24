@@ -1,0 +1,67 @@
+# Google GKE with Cloud SQL for PostgreSQL 17 and Cloud Storage, split into an
+# internal side (everything) and an internet side (public artifacts only).
+# Turn on Dataplane V2, which enforces network policies.
+appHost: artfct.company.com
+artifactDomain: company-artifacts.com
+images:
+    web: registry.example.com/artfct-web:0.1.0
+    engine: registry.example.com/artfct-engine:0.1.0
+    renderer: registry.example.com/artfct-renderer:0.1.0
+
+database:
+    host: 10.20.0.3
+storage:
+    url: gs://company-artfct
+
+# Workload Identity Federation: the account needs Storage Object Admin.
+serviceAccount:
+    engineAnnotations:
+        iam.gke.io/gcp-service-account: artfct-engine@company.iam.gserviceaccount.com
+
+avatars:
+    storageClass: standard-rwx
+
+polis:
+    host: sso.company.com
+
+proxy:
+    service:
+        annotations:
+            networking.gke.io/load-balancer-type: Internal
+
+dmz:
+    enabled: true
+
+# GKE Sandbox isolates the renderer, and does not take a seccomp profile file.
+renderer:
+    runtimeClassName: gvisor
+    chromiumSandbox: false
+    seccompProfile:
+        type: RuntimeDefault
+        localhostProfile: null
+
+engine:
+    trustedProxies: 10.8.0.0/14
+
+networkPolicy:
+    appEgress:
+        - &database
+          to: [{ ipBlock: { cidr: 10.20.0.0/16 } }]
+          ports: [{ port: 5432 }]
+    polisEgress:
+        - *database
+        # Replace this example IP with your identity provider's HTTPS endpoints.
+        - to: [{ ipBlock: { cidr: 192.0.2.10/32 } }]
+          ports: [{ port: 443 }]
+    engineEgress:
+        - to: [{ ipBlock: { cidr: 10.20.0.0/16 } }]
+          ports: [{ port: 5432 }]
+        # The metadata server hands the engine its identity.
+        - to:
+              [
+                  { ipBlock: { cidr: 169.254.169.254/32 } },
+                  { ipBlock: { cidr: 169.254.169.252/32 } },
+              ]
+          ports: [{ port: 80 }, { port: 988 }]
+        - to: [{ ipBlock: { cidr: 0.0.0.0/0 } }]
+          ports: [{ port: 443 }]

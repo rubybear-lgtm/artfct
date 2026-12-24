@@ -564,11 +564,11 @@ pub(crate) fn org_quota_lock_key(org: &str) -> String {
 mod tests {
     use super::*;
     use crate::artifact_origin::{
-        access_token_cookie, access_token_from_cookie, frame_ancestor_source,
-        isolated_access_check, isolated_artifact_hostname, isolated_content_security_policy,
-        mint_access_token, mint_viewer_access_token, parse_isolated_hostname,
-        permanent_file_response_headers, verified_token_viewer, verify_access_token,
-        IsolatedAccess, TokenViewer,
+        access_token_cookie, access_token_from_cookie, artifacts_are_cross_site,
+        frame_ancestor_source, isolated_access_check, isolated_artifact_hostname,
+        isolated_content_security_policy, mint_access_token, mint_viewer_access_token,
+        parse_isolated_hostname, permanent_file_response_headers, verified_token_viewer,
+        verify_access_token, IsolatedAccess, TokenViewer,
     };
     use crate::artifact_routes::{
         build_public_artifact_metadata, isolated_access_for_artifact, public_entrypoint_redirect,
@@ -2196,12 +2196,46 @@ mod tests {
     fn isolated_access_cookie_is_host_only_and_bounded_by_token_expiry() {
         let now = Utc::now();
         let token = mint_access_token("secret", "artifact-a", now + chrono::Duration::minutes(5));
-        let cookie = access_token_cookie(&token, now).expect("valid token gets a cookie");
+        let cookie = access_token_cookie(&token, now, false).expect("valid token gets a cookie");
 
         assert!(cookie.starts_with("artfct_access="));
         assert!(cookie.contains("; Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Strict"));
         assert!(!cookie.contains("Domain="));
         assert_eq!(access_token_from_cookie(Some(&cookie)), Some(token));
+    }
+
+    #[test]
+    fn isolated_access_cookie_is_partitioned_when_artifacts_have_their_own_domain() {
+        let now = Utc::now();
+        let token = mint_access_token("secret", "artifact-a", now + chrono::Duration::minutes(5));
+        let cookie = access_token_cookie(&token, now, true).expect("valid token gets a cookie");
+
+        assert!(cookie.ends_with("; HttpOnly; Secure; SameSite=None; Partitioned"));
+        assert!(!cookie.contains("Domain="));
+    }
+
+    #[test]
+    fn artifacts_are_cross_site_only_when_the_app_is_outside_their_domain() {
+        for (app, suffix, cross_site) in [
+            ("https://artfct.dev", "--prod.artfct.dev", false),
+            ("https://staging.artfct.dev", "--stg.artfct.dev", false),
+            ("https://artfct.dev", ".artfct.dev", false),
+            ("https://artfct.company.com", ".company-artifacts.com", true),
+            ("https://artfct.company.com", ".evilcompany.com", true),
+            ("https://notcompany.com", ".company.com", true),
+            (
+                "https://artfct.localhost:8443",
+                ".artfct-sandbox.localhost:8443",
+                true,
+            ),
+        ] {
+            assert_eq!(
+                artifacts_are_cross_site(Some(app), suffix),
+                cross_site,
+                "{app} with {suffix}"
+            );
+        }
+        assert!(!artifacts_are_cross_site(None, ".company-artifacts.com"));
     }
 
     #[test]
@@ -2215,7 +2249,10 @@ mod tests {
             access_token_from_cookie(Some("artfct_access=bad%0d%0a")),
             None
         );
-        assert_eq!(access_token_cookie("not a cookie value", Utc::now()), None);
+        assert_eq!(
+            access_token_cookie("not a cookie value", Utc::now(), false),
+            None
+        );
     }
 
     #[test]

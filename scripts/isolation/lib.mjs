@@ -174,9 +174,45 @@ export class Session {
         return response;
     }
 
-    /** Dev-login, finish /authenticate, accept the terms. */
+    /** Sign in and accept the terms. */
     async signIn() {
         this.capture(await fetch(`${laravel}/login`, { redirect: 'manual' }));
+
+        if (process.env.SUITE_PASSWORD) {
+            await this.signInWithPassword(process.env.SUITE_PASSWORD);
+        } else {
+            await this.signInAsDeveloper();
+        }
+
+        const terms = await this.request('/terms/accept', {
+            method: 'POST',
+            json: { accepted: true },
+        });
+
+        if (![200, 302, 303].includes(terms.status)) {
+            throw new Error(`terms acceptance answered ${terms.status}`);
+        }
+    }
+
+    /** Self-hosted has no dev-login and no open sign-up, so the account is made first. */
+    async signInWithPassword(password) {
+        tinker(
+            `$user = App\\Models\\User::firstOrCreate(["email" => "${this.email}"], ["name" => "${this.email}", "password" => "${password}", "email_verified_at" => now()]); if ($user->wasRecentlyCreated) { event(new Illuminate\\Auth\\Events\\Registered($user)); }`,
+        );
+        const login = await this.request('/login', {
+            method: 'POST',
+            json: { email: this.email, password },
+        });
+
+        if (
+            login.status !== 302 ||
+            login.headers.get('Location')?.endsWith('/login')
+        ) {
+            throw new Error(`password sign-in answered ${login.status}`);
+        }
+    }
+
+    async signInAsDeveloper() {
         const login = await this.request('/authkit/dev-login', {
             method: 'POST',
             json: { email: this.email, provider: 'MagicAuth' },
@@ -192,15 +228,6 @@ export class Session {
 
         if (authenticate.status !== 302) {
             throw new Error(`/authenticate answered ${authenticate.status}`);
-        }
-
-        const terms = await this.request('/terms/accept', {
-            method: 'POST',
-            json: { accepted: true },
-        });
-
-        if (![200, 302, 303].includes(terms.status)) {
-            throw new Error(`terms acceptance answered ${terms.status}`);
         }
     }
 

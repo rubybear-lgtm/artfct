@@ -72,8 +72,8 @@ export async function originLink(world) {
         link.searchParams.get('token') ?? link.searchParams.get('t') ?? '';
     check(
         'the link is on its own per-artifact host',
-        link.hostname.startsWith(`${slugA}--${idA}`),
-        link.hostname,
+        link.host.startsWith(`${slugA}--${idA}`),
+        link.host,
     );
     check(
         'the link carries a signed token',
@@ -81,7 +81,7 @@ export async function originLink(world) {
         `query was ${link.search.slice(0, 80)}`,
     );
 
-    const valid = await viaHost(link.hostname, pathAndQuery);
+    const valid = await viaHost(link.host, pathAndQuery);
     check(
         'the signed link opens the artifact on its own host',
         [200, 302].includes(valid.status),
@@ -89,10 +89,7 @@ export async function originLink(world) {
     );
 
     // The same token, aimed at a different artifact's host.
-    const otherHost = link.hostname.replace(
-        `${slugA}--${idA}`,
-        `${slugB}--${idB}`,
-    );
+    const otherHost = link.host.replace(`${slugA}--${idA}`, `${slugB}--${idB}`);
     const crossHost = await viaHost(otherHost, pathAndQuery);
     check(
         "alice's link does not open bob's artifact host",
@@ -101,7 +98,7 @@ export async function originLink(world) {
     );
 
     // The same token, aimed at another artifact id on the same team's host pattern.
-    const wrongId = link.hostname.replace(idA, 'f'.repeat(idA.length));
+    const wrongId = link.host.replace(idA, 'f'.repeat(idA.length));
     const wrongArtifact = await viaHost(wrongId, pathAndQuery);
     check(
         'the link does not open another artifact id',
@@ -110,7 +107,7 @@ export async function originLink(world) {
     );
 
     // Without the token, and with an altered one.
-    const bare = await viaHost(link.hostname, link.pathname);
+    const bare = await viaHost(link.host, link.pathname);
     check(
         'the host alone, without the token, does not open',
         [401, 403, 404].includes(bare.status),
@@ -125,7 +122,7 @@ export async function originLink(world) {
             flipped,
         );
         const tampered = await viaHost(
-            link.hostname,
+            link.host,
             `${altered.pathname}${altered.search}`,
         );
         check(

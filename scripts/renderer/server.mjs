@@ -57,7 +57,7 @@ function artifactUrl(value) {
         url.protocol !== 'https:' ||
         url.username !== '' ||
         url.password !== '' ||
-        !url.hostname.endsWith(originSuffix)
+        !url.host.endsWith(originSuffix)
     ) {
         throw new RenderError(422, 'not_an_artifact_url');
     }
