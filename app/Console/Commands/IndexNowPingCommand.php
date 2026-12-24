@@ -17,11 +17,13 @@ use Throwable;
  * Submits the canonical public sitemap URLs to IndexNow so Bing and other
  * participating engines learn about adds and updates without waiting on crawl.
  */
-#[Signature('indexnow:ping {--dry-run : Print the payload without submitting} {--force : Allow running outside production or when disabled} {--strict : Exit non-zero on HTTP or network failure} {--require-live-key : Skip submit unless keyLocation already returns this exact key} {--url=* : Submit these URLs instead of the full sitemap}')]
+#[Signature('indexnow:ping {--dry-run : Print the payload without submitting} {--force : Allow running outside production or when disabled} {--strict : Exit non-zero on HTTP or network failure} {--require-live-key : Skip submit unless keyLocation already returns this exact key} {--live-key-wait=0 : Seconds to poll keyLocation when --require-live-key is set} {--url=* : Submit these URLs instead of the full sitemap}')]
 #[Description('Submit sitemap (or explicit) URLs to IndexNow')]
 class IndexNowPingCommand extends Command
 {
     private const int CHUNK_SIZE = 10_000;
+
+    private const int LIVE_KEY_POLL_INTERVAL_SECONDS = 15;
 
     public function handle(SitemapUrls $sitemapUrls): int
     {
@@ -31,6 +33,7 @@ class IndexNowPingCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
         $strict = (bool) $this->option('strict');
         $requireLiveKey = (bool) $this->option('require-live-key');
+        $liveKeyWait = max(0, (int) $this->option('live-key-wait'));
 
         if (! $force) {
             if (! app()->isProduction()) {
@@ -80,8 +83,8 @@ class IndexNowPingCommand extends Command
 
         // Post-release CI can finish before Railway serves the new revision.
         // Never advertise a keyLocation that is not already exact on the live host.
-        if ($requireLiveKey && ! $dryRun && ! $this->liveKeyMatches($keyLocation, $key)) {
-            $this->components->info('Skipping IndexNow: key file not live at '.$keyLocation);
+        if ($requireLiveKey && ! $dryRun && ! $this->waitForLiveKey($keyLocation, $key, $liveKeyWait)) {
+            $this->components->warn('Skipping IndexNow: key file not live at '.$keyLocation);
 
             return self::SUCCESS;
         }
@@ -149,19 +152,61 @@ class IndexNowPingCommand extends Command
     }
 
     /**
-     * True when the live host already returns HTTP 200 with the exact key body.
-     * Used so CI never submits a keyLocation that IndexNow would 404.
+     * Poll until the live host returns HTTP 200 with the exact key body, or the
+     * wait budget is exhausted. A 200 with a different body is permanent config
+     * drift (not a deploy race) and stops immediately.
      */
-    private function liveKeyMatches(string $keyLocation, string $key): bool
+    private function waitForLiveKey(string $keyLocation, string $key, int $waitSeconds): bool
+    {
+        $deadline = microtime(true) + $waitSeconds;
+
+        while (true) {
+            $result = $this->probeLiveKey($keyLocation, $key);
+
+            if ($result === 'match') {
+                return true;
+            }
+
+            if ($result === 'mismatch') {
+                $this->components->warn(
+                    'Live key file body does not match INDEXNOW_KEY; Railway and GitHub vars/config diverge.',
+                );
+
+                return false;
+            }
+
+            if (microtime(true) >= $deadline) {
+                return false;
+            }
+
+            $remaining = (int) ceil($deadline - microtime(true));
+            $sleep = min(self::LIVE_KEY_POLL_INTERVAL_SECONDS, max(1, $remaining));
+            $this->components->info(sprintf(
+                'Key file not live yet at %s; retrying in %ds (wait budget %ds).',
+                $keyLocation,
+                $sleep,
+                $waitSeconds,
+            ));
+            sleep($sleep);
+        }
+    }
+
+    /**
+     * @return 'match'|'mismatch'|'missing'
+     */
+    private function probeLiveKey(string $keyLocation, string $key): string
     {
         try {
             $response = Http::timeout(10)->get($keyLocation);
         } catch (Throwable) {
-            return false;
+            return 'missing';
         }
 
-        return $response->status() === 200
-            && hash_equals($key, $response->body());
+        if ($response->status() !== 200) {
+            return 'missing';
+        }
+
+        return hash_equals($key, $response->body()) ? 'match' : 'mismatch';
     }
 
     /**

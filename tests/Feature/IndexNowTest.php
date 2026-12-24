@@ -137,6 +137,7 @@ test('indexnow ping --require-live-key skips when the live body does not match',
         '--require-live-key' => true,
         '--url' => ['https://artfct.dev/'],
     ])
+        ->expectsOutputToContain('Live key file body does not match INDEXNOW_KEY')
         ->expectsOutputToContain('Skipping IndexNow: key file not live')
         ->assertSuccessful();
 
@@ -165,6 +166,30 @@ test('indexnow ping --require-live-key submits only after an exact live key matc
             && $payload['key'] === $key
             && $payload['keyLocation'] === 'https://artfct.dev/'.$key.'.txt';
     });
+});
+
+test('indexnow ping --live-key-wait retries until the key file becomes live', function () {
+    $key = '50d96f4c059cd7c2cc3a3478915e491e';
+
+    Http::fake([
+        'artfct.dev/'.$key.'.txt' => Http::sequence()
+            ->push('not-ready', 404)
+            ->push($key, 200),
+        'api.indexnow.org/indexnow' => Http::response('', 200),
+    ]);
+
+    $this->artisan('indexnow:ping', [
+        '--force' => true,
+        '--require-live-key' => true,
+        // Small budget so the single retry sleeps ~1s instead of the 15s prod interval.
+        '--live-key-wait' => 2,
+        '--url' => ['https://artfct.dev/'],
+    ])
+        ->expectsOutputToContain('Key file not live yet')
+        ->assertSuccessful();
+
+    Http::assertSentCount(3);
+    Http::assertSent(fn ($request): bool => $request->url() === 'https://api.indexnow.org/indexnow');
 });
 
 test('indexnow ping skips outside production by default', function () {
