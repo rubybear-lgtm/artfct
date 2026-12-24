@@ -23,12 +23,12 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when you have finished or skipped a set-up step the server cannot see, so Artfct onboarding can resume later. Call it only during set-up, after the person\'s consent, never for ordinary publish or search work. Steps from get_guidance (topic onboarding): read_usage_rules, explain_tool_approvals, save_memory_note (chat apps only; pass host) and ask_save_preference. Use done when you did it and skipped when the person declined or it did not apply. Pass a real host, not unknown, to get the next step back. The connection check, a saved preference and add_project_instructions cannot be recorded here.')]
+#[Description('Use when you have finished or skipped a set-up step the server cannot see, so Artfct onboarding can resume later. It is only for set-up, after the person\'s consent. Steps from get_guidance (topic onboarding): read_usage_rules, explain_tool_approvals (coding agents only) and ask_save_preference. Use done when you did it and skipped when the person declined or it did not apply. Pass a real host, not unknown, to get the next step back. The connection check and a saved preference cannot be recorded here.')]
 #[Name('record_onboarding_step')]
 #[Title('Record onboarding step')]
 #[IsReadOnly(false)]
 #[IsIdempotent(true)]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class RecordOnboardingStepTool extends Tool
 {
@@ -84,14 +84,18 @@ final class RecordOnboardingStepTool extends Tool
         $mode = $host === null ? null : ArtifactGuidance::HOST_MODES[$host];
         $progress = $mode === null || $mode === 'hybrid' ? null : $checklist->report($actor, $team, $mode);
 
-        $analytics->onboardingStepRecorded(
-            $actor,
-            $team,
-            $validated['step'],
-            $validated['outcome'],
-            $host,
-            $progress['complete'] ?? false,
-        );
+        $isRetired = in_array($validated['step'], OnboardingChecklist::RETIRED, true);
+
+        if (! $isRetired) {
+            $analytics->onboardingStepRecorded(
+                $actor,
+                $team,
+                $validated['step'],
+                $validated['outcome'],
+                $host,
+                $progress['complete'] ?? false,
+            );
+        }
 
         app(McpTelemetry::class)->record('record_onboarding_step', 'success', $startedAt);
 
@@ -100,6 +104,8 @@ final class RecordOnboardingStepTool extends Tool
             'outcome' => $validated['outcome'],
             'next_step' => $progress['next_step'] ?? null,
             'complete' => $progress['complete'] ?? null,
+            'recorded' => ! $isRetired,
+            ...($isRetired ? ['reason' => 'retired', 'note' => 'This step is no longer part of set-up, so nothing was stored. Continue with next_step.'] : []),
         ]);
     }
 

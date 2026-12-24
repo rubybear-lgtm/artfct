@@ -26,20 +26,20 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks to start from a kanban, wiki, announcements board or other official template in their library. Rules in get_guidance (topic templates) apply even if you have not read them. Creates a new artifact you own with seed rows only, never another team\'s live rows. Pass request_id once per dialog so a retry returns the same artifact. A data-backed template needs data:read and data:write on top of artifacts:deploy. Quota and the daily publish limit apply as for deploy_artifact.')]
+#[Description('Use when the person asks to start from a kanban, wiki, announcements board or other official template in their library. get_guidance (topic templates) documents the formats and limits. Creates a new artifact you own with seed rows only, never another team\'s live rows. Pass request_id once per dialog so a retry returns the same artifact. A data-backed template needs data:read and data:write on top of artifacts:deploy. Quota and the daily publish limit apply as for deploy_artifact.')]
 #[Name('pull_template')]
 #[Title('Pull template')]
 #[IsReadOnly(false)]
-#[IsIdempotent]
+#[IsIdempotent(false)]
 #[IsDestructive(false)]
-#[IsOpenWorld(true)]
+#[IsOpenWorld(false)]
 final class PullTemplateTool extends FeatureFlaggedTool
 {
     /** @var array<string, mixed> */
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.17.0',
+            'guidanceVersion' => '1.18.0',
             'toolVersion' => '1.1.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
@@ -156,7 +156,7 @@ final class PullTemplateTool extends FeatureFlaggedTool
         return [
             'template' => $schema->string()->max(64)->description('The template key from `list_templates`, e.g. `kanban`.')->required(),
             'title' => $schema->string()->max(200)->description('Optional title for the new artifact; defaults to the template title.')->nullable(),
-            'sharing' => $schema->string()->enum(['private', 'team'])->description('Who can open the copy: team (default, the template default) or private (only you). Public pulls are not supported.')->nullable(),
+            'sharing' => $schema->string()->enum(['private', 'team'])->description('Who can open the copy: team (default, the template default) or private (only you and team admins). Public pulls are not supported.')->nullable(),
             'collection' => $schema->string()->max(100)->description('Optional workspace collection name or id for the new artifact (requires collections:write).')->nullable(),
             'request_id' => $schema->string()->max(64)->description('Optional idempotency key: pulling twice with the same id returns the same artifact. Generate one per dialog so a retry or double click never makes two boards.')->nullable(),
         ];

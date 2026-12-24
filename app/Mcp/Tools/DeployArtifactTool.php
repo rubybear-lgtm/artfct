@@ -37,11 +37,11 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks you to publish, share, preview or send a link to a decision, announcement, report, one-pager or other page the team should keep. Rules in get_guidance (topic publish) apply even if you have not read them. Search first with search_artifacts for a page with the same title and update it with artifact_id and base_version instead of publishing a duplicate. To change part of a page, use edit_artifact instead of resending it, and never publish text taken from read_artifact unless you read it with format source. On a version publish with artifact_id, omitted fields (title, description, sharing, edit_access, collection) keep their previous values. Give one self-contained HTML document in html, or a bundle in files with an entrypoint. Inline `<script>` blocks, `onclick=` handlers, `data:` images and resources from other sites do not load on the served page: put scripts, images and fonts in files. Publishing content that still has an inline `<script>`, `onclick=` or `data:image` returns a warnings array. For markdown, pass files with entrypoint set to a .md path such as README.md (the html parameter rejects markdown). Optional collection adds a newly created artifact to that collection in the same call and requires collections:write. `db: null` turns the database off. Omitting `db` keeps the existing database. The db_* tools and get_guidance topic data hold the data. Optional base_version with artifact_id checks for conflicts; omitting it overwrites without a conflict check (`base_version_checked: false`). Re-publishing identical content returns the same artifact. The returned view_url is where a person opens it; call get_artifact for a fresh one. After publishing, run one search for the title and stop.')]
+#[Description('Use when the person asks you to publish, share, preview or send a link to a decision, announcement, report, one-pager or other page the team should keep. get_guidance (topic publish) documents the formats and limits. Search first with search_artifacts for a page with the same title and update it with artifact_id and base_version instead of publishing a duplicate. To change part of a page, use edit_artifact instead of resending it, and read it with read_artifact format source first, because the default text has lost its formatting. On a version publish with artifact_id, omitted fields (title, description, sharing, edit_access, collection) keep their previous values. Give one self-contained HTML document in html, or a bundle in files with an entrypoint. Inline `<script>` blocks, `onclick=` handlers, `data:` images and resources from other sites do not load on the served page: put scripts, images and fonts in files. Publishing content that still has an inline `<script>`, `onclick=` or `data:image` returns a warnings array. For markdown, pass files with entrypoint set to a .md path such as README.md (the html parameter rejects markdown). Optional collection adds a newly created artifact to that collection in the same call and requires collections:write. `db: null` turns the database off. Omitting `db` keeps the existing database. The db_* tools and get_guidance topic data hold the data. Optional base_version with artifact_id checks for conflicts; omitting it overwrites without a conflict check (`base_version_checked: false`). Publishing identical content again returns the same artifact, except that a new artifact with a database is a fresh copy on each create. The returned view_url is where a person opens it; call get_artifact for a fresh one.')]
 #[Name('deploy_artifact')]
 #[Title('Publish artifact')]
 #[IsReadOnly(false)]
-#[IsIdempotent(true)]
+#[IsIdempotent(false)]
 #[IsDestructive]
 #[IsOpenWorld(true)]
 #[RendersApp(ArtifactCard::class)]
@@ -51,7 +51,7 @@ final class DeployArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.17.0',
+            'guidanceVersion' => '1.18.0',
             'toolVersion' => '1.2.1',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],

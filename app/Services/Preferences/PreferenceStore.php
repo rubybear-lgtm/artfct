@@ -22,7 +22,7 @@ use InvalidArgumentException;
 final class PreferenceStore
 {
     /**
-     * @return array<string, array{value: string, source: 'user'|'team'|'default', scopes: list<string>, allowed_values: list<string>}>
+     * @return array<string, array{value: string, source: 'user'|'team'|'default', scopes: list<string>, allowed_values: list<string>, notice?: string}>
      */
     public function effective(?User $user, Team $team): array
     {
@@ -37,17 +37,19 @@ final class PreferenceStore
         $effective = [];
 
         foreach (PreferenceKey::cases() as $key) {
-            [$value, $source] = $this->resolve(
+            [$stored, $source] = $this->resolve(
                 $key,
                 $own[$key->value] ?? null,
                 $shared[$key->value] ?? null,
             );
 
             $effective[$key->value] = [
-                'value' => $value,
+                'value' => $key->canonical($stored),
                 'source' => $source,
                 'scopes' => array_map(static fn (PreferenceScope $scope): string => $scope->value, $key->scopes()),
                 'allowed_values' => $key->values(),
+                // The stored row is left as it was, so say why it reads differently.
+                ...array_filter(['notice' => $key->retiredNotice($stored)]),
             ];
         }
 
@@ -65,6 +67,8 @@ final class PreferenceStore
         if (! $key->accepts($value)) {
             throw new InvalidArgumentException("{$key->value} accepts: ".implode(', ', $key->values()).'.');
         }
+
+        $value = $key->canonical($value);
 
         // One atomic statement per key: two writes to different keys, or the
         // same key from two agents at once, never fail on the unique index.

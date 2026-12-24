@@ -23,12 +23,6 @@ use InvalidArgumentException;
  * steps no server can see (the agent read the rules, it explained the tool
  * approvals) are stored, one row per person and step.
  *
- * A step that belongs to one project (the project instructions) is neither
- * stored nor counted. The server knows the person, not which repository they
- * are in, so remembering it per person would skip every project after the
- * first. The agent checks that project's own file instead, and the marker
- * block makes doing it again safe.
- *
  * What the server saw comes from MCP activity, which is pruned after its
  * retention window. A connection check or a first publish older than that is
  * not seen, so the step reads as pending until the agent checks again, which
@@ -46,36 +40,26 @@ final class OnboardingChecklist
     public const SELF_REPORTED = [
         'read_usage_rules',
         'ask_save_preference',
-        'save_memory_note',
         'explain_tool_approvals',
     ];
 
     /**
-     * Steps done once per project, not once per person. They are reported as
-     * `per_project`, never stored, and never block `complete`.
+     * Steps an older plugin may still report. The report is accepted so its
+     * set-up can finish, and nothing is stored, because no playbook has them.
      *
      * @var list<string>
      */
-    public const PER_PROJECT = ['add_project_instructions'];
-
-    /**
-     * Steps that exist for one kind of app only, and the kind. A report for one
-     * of them must name a host of that kind, so a coding agent cannot use up a
-     * chat app's step (the record is person-wide and would hide the step there).
-     *
-     * @var array<string, string>
-     */
-    public const MODE_ONLY = ['save_memory_note' => 'connector_only'];
+    public const RETIRED = ['save_memory_note', 'add_project_instructions'];
 
     /** @var list<string> */
     public const OUTCOMES = ['done', 'skipped'];
 
     /**
      * @return array{
-     *     steps: list<array{id: string, requires_consent: bool, status: 'done'|'skipped'|'pending'|'per_project', source: 'server'|'agent'|null}>,
+     *     steps: list<array{id: string, requires_consent: bool, status: 'done'|'skipped'|'pending', source: 'server'|'agent'|null}>,
      *     next_step: string|null,
      *     complete: bool,
-     *     per_project_steps: list<string>,
+     *     per_project_steps: array{},
      *     milestones: array<string, array{done: bool, at: string|null}>
      * }
      */
@@ -96,13 +80,8 @@ final class OnboardingChecklist
             'steps' => $steps,
             'next_step' => $pending[0]['id'] ?? null,
             'complete' => $steps !== [] && $pending === [],
-            // Steps the person's own set-up never covers, so `complete` can be
-            // true and the agent must still check this project's own file. The
-            // data names them so the agent does not have to infer it.
-            'per_project_steps' => array_values(array_map(
-                static fn (array $step): string => $step['id'],
-                array_filter($steps, static fn (array $step): bool => $step['status'] === 'per_project'),
-            )),
+            // Always empty. Older plugins read it to decide whether set-up is finished.
+            'per_project_steps' => [],
             'milestones' => $this->milestones($user, $team),
         ];
     }
@@ -112,21 +91,19 @@ final class OnboardingChecklist
      */
     public function record(User $user, string $step, string $outcome, ?string $host): void
     {
-        if (! in_array($step, self::SELF_REPORTED, true)) {
-            throw new InvalidArgumentException(in_array($step, self::PER_PROJECT, true)
-                ? 'That step is done once per project, so the server does not keep it. Check the project\'s own file instead.'
-                : 'That step is watched by the server. Report one of: '.implode(', ', self::SELF_REPORTED).'.');
+        if (! in_array($step, [...self::SELF_REPORTED, ...self::RETIRED], true)) {
+            throw new InvalidArgumentException('That step is watched by the server. Report one of: '.implode(', ', self::SELF_REPORTED).'.');
         }
 
         if (! in_array($outcome, self::OUTCOMES, true)) {
             throw new InvalidArgumentException('outcome must be one of: '.implode(', ', self::OUTCOMES).'.');
         }
 
-        $mode = $host === null ? null : (ArtifactGuidance::HOST_MODES[$host] ?? null);
-
-        if (isset(self::MODE_ONLY[$step]) && $mode !== self::MODE_ONLY[$step]) {
-            throw new InvalidArgumentException('That step is only part of set-up in a chat app. Pass your host (for example claude-app) if it is one; otherwise it does not apply to you.');
+        if (in_array($step, self::RETIRED, true)) {
+            return;
         }
+
+        $mode = $host === null ? null : (ArtifactGuidance::HOST_MODES[$host] ?? null);
 
         if ($mode !== null && $mode !== 'hybrid' && ! in_array($step, array_column(ArtifactGuidance::stepsFor($mode), 'id'), true)) {
             throw new InvalidArgumentException("That step is not part of set-up for {$host}.");
@@ -149,14 +126,10 @@ final class OnboardingChecklist
 
     /**
      * @param  array<string, string>  $reported
-     * @return array{0: 'done'|'skipped'|'pending'|'per_project', 1: 'server'|'agent'|null}
+     * @return array{0: 'done'|'skipped'|'pending', 1: 'server'|'agent'|null}
      */
     private function resolve(string $step, User $user, Team $team, array $reported): array
     {
-        if (in_array($step, self::PER_PROJECT, true)) {
-            return ['per_project', null];
-        }
-
         if ($step === 'verify_connection' && $this->firstSuccess($user, $team, 'get_connection') !== null) {
             return ['done', 'server'];
         }
