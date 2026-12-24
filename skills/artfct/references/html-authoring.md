@@ -2,36 +2,23 @@
 
 ## Permanent artifacts: a bundle with its own files
 
-`deploy_artifact` serves each artifact from its own isolated origin with `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'`. Only the artifact's own files load. An inline `<script>` block, an `onclick=` attribute and any script, image or font from another site are blocked, and so are base64 `data:` images and fonts. The page still shows, just without them, and nothing on the page says why. Inline `<style>` and `style=` attributes work.
+`deploy_artifact` serves each artifact from its own isolated origin with `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'`. Only the artifact's own files load. An inline `<script>` block, an `onclick=` attribute, any script, image or font from another site, and base64 `data:` images or fonts are blocked. The page still renders without them, and nothing on the page says why. Inline `<style>` blocks and `style=` attributes work.
 
-For anything interactive, or with images or fonts, pass `files` and reference each by a relative path:
+For anything interactive, or with images, data files, or fonts, pass `files` (an array of `{ path, content }` objects) and reference each asset by relative path:
 
 ```
-index.html      <script src="app.js"></script>, <img src="hero.png">
-app.js          all application JavaScript
-hero.png        images and fonts as files, not data: URIs
-vendor/chart.umd.min.js   any library, vendored into the bundle
+index.html      <link rel="stylesheet" href="styles.css"> and <script src="app.js" defer></script>
+styles.css      shared stylesheet (or inline <style> in index.html)
+app.js          all application JavaScript (event listeners via addEventListener, never onclick=)
+data.json       optional sibling data file loaded with fetch('./data.json')
+hero.png        images and fonts as bundle files, not data: URIs
 ```
 
-A page with no script, no images and no outside fonts can be a single `html` string. Checked on a live staging artifact on 2026-10-18: an inline script, a base64 image, an image from another site and a Google Fonts stylesheet were all blocked. See RUB-444.
+A page with no script, no images, and no outside fonts can be a single `html` string.
 
-## Single-file form (do not use for deploy_artifact)
+## Canonical Multi-File Bundle
 
-Everything below describes one HTML file that inlines its resources or loads public CDNs. Do not use it for `deploy_artifact`: its inline scripts, CDN libraries, Google Fonts and `data:` images are blocked there. Prefer the bundle layout above.
-
-## Inlining Rules
-
-| Resource | How to inline |
-|----------|--------------|
-| CSS | `<style>` block in `<head>` |
-| JavaScript | `<script>` block before `</body>` |
-| Images | Base64 data URIs (`data:image/png;base64,...`) or public CDN URLs |
-| Fonts | Google Fonts `@import` or a system font stack |
-| Libraries | CDN `<script src>` with Subresource Integrity (see below) |
-
-Never reference local paths (`./style.css`, `../img/logo.png`) — they will 404 once hosted.
-
-## Canonical HTML Template
+### `index.html`
 
 ```html
 <!DOCTYPE html>
@@ -39,69 +26,62 @@ Never reference local paths (`./style.css`, `../img/logo.png`) — they will 404
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>Artifact Title</title>
-  <!-- Google Fonts (no SRI needed — served over HTTPS from Google) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
-  <style>
-    /* All styles here */
-    body { font-family: 'Inter', sans-serif; margin: 0; padding: 2rem; }
-  </style>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-
-  <!-- Content -->
-
-  <!-- CDN libraries with SRI (see below for how to get hashes) -->
-  <script
-    src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"
-    integrity="sha384-rvSzRCMGEfROMCJBQv/7SqRg/b3PpGXRk3nrKkHFy3mqlm7iIXOazd8usb+N5Xh"
-    crossorigin="anonymous"
-  ></script>
-  <script>
-    // All application JS here
-  </script>
+  <main class="wrap">
+    <h1>Artifact Title</h1>
+    <button id="refresh" type="button">Refresh</button>
+    <div id="output" aria-live="polite">Loading...</div>
+  </main>
+  <script src="app.js" defer></script>
 </body>
 </html>
 ```
 
-## Subresource Integrity (SRI)
+### `styles.css`
 
-Always pin a specific version and add `integrity` + `crossorigin="anonymous"` to CDN `<script>` and `<link>` tags. This protects against CDN compromise.
+```css
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#faf9f6, #161614);
+  --fg: light-dark(#1f1f1c, #ecebe6);
+  --muted: light-dark(#5c5a52, #a8a59b);
+}
 
-**Getting hashes — two methods:**
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.55;
+}
 
-**1. jsDelivr integrity API** (preferred — returns the hash directly):
-```
-https://data.jsdelivr.com/v1/packages/npm/<pkg>@<version>/integrity
-```
-Example: `https://data.jsdelivr.com/v1/packages/npm/chart.js@4.4.9/integrity`
-
-**2. jsDelivr package page:**  
-Navigate to `https://www.jsdelivr.com/package/npm/<pkg>`, select the version, click a file — the SRI hash is shown in the panel.
-
-## Common Library CDN Snippets
-
-### Chart.js 4
-```html
-<script
-  src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"
-  integrity="sha384-rvSzRCMGEfROMCJBQv/7SqRg/b3PpGXRk3nrKkHFy3mqlm7iIXOazd8usb+N5Xh"
-  crossorigin="anonymous"
-></script>
-```
-
-### Alpine.js 3
-```html
-<script
-  src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"
-  integrity="sha384-..."
-  crossorigin="anonymous"
-  defer
-></script>
+.wrap {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
 ```
 
-> Always fetch the current hash from the jsDelivr integrity API before using — hashes change with versions.
+### `app.js`
+
+```js
+const button = document.getElementById('refresh');
+const output = document.getElementById('output');
+
+function render(message) {
+  output.textContent = message;
+}
+
+button.addEventListener('click', () => {
+  render(`Updated at ${new Date().toLocaleTimeString()}`);
+});
+
+render('Ready.');
+```
 
 ## Responsive & Accessible Defaults
 
@@ -112,9 +92,6 @@ Include these in every artifact:
 <meta name="color-scheme" content="light dark">
 ```
 
-For dark mode support:
-```css
-@media (prefers-color-scheme: dark) {
-  body { background: #1a1a1a; color: #e0e0e0; }
-}
-```
+- Keep body text contrast at WCAG AA (at least 4.5:1) in both light and dark modes.
+- Bind interactions with `addEventListener` inside an external `.js` file in the bundle, never inline `<script>` or `onclick=`.
+- Never reference external CDN URLs or base64 `data:` images unless the workspace explicitly configures `external_origins`.
