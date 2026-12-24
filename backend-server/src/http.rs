@@ -1,0 +1,298 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use artfct_backend_core::events::SignedEvent;
+use artfct_backend_core::{EngineEnv, EngineRequest, EngineResponse, EventSink, HttpMethod};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+
+use crate::pg::{PgAuthStore, PgSqlDb};
+use crate::storage::ObjectStoreBlobStore;
+
+const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct ReqwestEventSink {
+    client: reqwest::Client,
+}
+
+impl ReqwestEventSink {
+    pub fn new() -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("reqwest client builds");
+        Self { client }
+    }
+}
+
+impl Default for ReqwestEventSink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EventSink for ReqwestEventSink {
+    fn emit(&self, url: String, _secret: String, event: SignedEvent) {
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            let result = client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("X-Artfct-Timestamp", event.timestamp.to_string())
+                .header("X-Artfct-Signature", event.signature)
+                .body(event.body)
+                .send()
+                .await;
+            if let Err(error) = result {
+                tracing::warn!(error = %error, url = %url, "event delivery failed");
+            }
+        });
+    }
+}
+
+#[derive(Clone)]
+pub struct ServerEnv {
+    db: PgSqlDb,
+    blobs: ObjectStoreBlobStore,
+    auth: PgAuthStore,
+    events: ReqwestEventSink,
+    vars: Arc<HashMap<String, String>>,
+}
+
+impl ServerEnv {
+    pub fn new(
+        db: PgSqlDb,
+        blobs: ObjectStoreBlobStore,
+        auth: PgAuthStore,
+        events: ReqwestEventSink,
+        vars: HashMap<String, String>,
+    ) -> Self {
+        Self {
+            db,
+            blobs,
+            auth,
+            events,
+            vars: Arc::new(vars),
+        }
+    }
+
+    pub fn from_process_env(db: PgSqlDb, blobs: ObjectStoreBlobStore, auth: PgAuthStore) -> Self {
+        Self::new(
+            db,
+            blobs,
+            auth,
+            ReqwestEventSink::new(),
+            std::env::vars().collect(),
+        )
+    }
+}
+
+impl EngineEnv for ServerEnv {
+    type Db = PgSqlDb;
+    type Blobs = ObjectStoreBlobStore;
+    type Auth = PgAuthStore;
+    type Events = ReqwestEventSink;
+
+    fn var(&self, key: &str) -> Option<String> {
+        self.vars.get(key).cloned()
+    }
+
+    fn db(&self) -> &Self::Db {
+        &self.db
+    }
+
+    fn blobs(&self) -> &Self::Blobs {
+        &self.blobs
+    }
+
+    fn auth(&self) -> &Self::Auth {
+        &self.auth
+    }
+
+    fn events(&self) -> &Self::Events {
+        &self.events
+    }
+}
+
+pub fn build_router(env: ServerEnv) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .fallback(handle_engine_request)
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+        .with_state(env)
+}
+
+async fn healthz(State(env): State<ServerEnv>) -> impl IntoResponse {
+    match sqlx::query("SELECT 1").execute(env.db.pool()).await {
+        Ok(_) => (
+            StatusCode::OK,
+            axum::Json(serde_json::json!({"status": "ok"})),
+        ),
+        Err(error) => {
+            tracing::error!(error = %error, "healthz database check failed");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({"status": "error"})),
+            )
+        }
+    }
+}
+
+fn convert_method(method: &Method) -> HttpMethod {
+    match *method {
+        Method::GET => HttpMethod::Get,
+        Method::POST => HttpMethod::Post,
+        Method::PUT => HttpMethod::Put,
+        Method::PATCH => HttpMethod::Patch,
+        Method::DELETE => HttpMethod::Delete,
+        Method::HEAD => HttpMethod::Head,
+        Method::OPTIONS => HttpMethod::Options,
+        ref other => HttpMethod::Other(other.as_str().to_string()),
+    }
+}
+
+fn collect_headers(
+    headers: &HeaderMap,
+    authority: Option<&str>,
+) -> (Vec<(String, String)>, String) {
+    let mut header_pairs = Vec::with_capacity(headers.len());
+    let mut cookies: Vec<&str> = Vec::new();
+    let mut has_host = false;
+    let mut host_value: Option<String> = None;
+
+    for (name, value) in headers.iter() {
+        let Ok(v) = value.to_str() else {
+            continue;
+        };
+        let name_str = name.as_str();
+        if name_str.eq_ignore_ascii_case("cookie") {
+            cookies.push(v);
+            continue;
+        }
+        if name_str.eq_ignore_ascii_case("host") {
+            has_host = true;
+            host_value = Some(v.to_string());
+        }
+        header_pairs.push((name_str.to_string(), v.to_string()));
+    }
+    if !cookies.is_empty() {
+        header_pairs.push(("cookie".to_string(), cookies.join("; ")));
+    }
+    let host = host_value
+        .or_else(|| authority.map(str::to_string))
+        .unwrap_or_else(|| "localhost".to_string());
+    if !has_host && authority.is_some() {
+        header_pairs.push(("host".to_string(), host.clone()));
+    }
+    (header_pairs, host)
+}
+
+async fn handle_engine_request(
+    State(env): State<ServerEnv>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (header_pairs, host) = collect_headers(&headers, uri.authority().map(|a| a.as_str()));
+    let scheme = env
+        .var("ARTFCT_PUBLIC_BASE_URL")
+        .and_then(|base| base.split_once("://").map(|(s, _)| s.to_ascii_lowercase()))
+        .filter(|s| s == "https" || s == "http")
+        .unwrap_or_else(|| "https".to_string());
+    let path = uri.path().to_string();
+    let query = uri.query().map(str::to_string);
+    let path_and_query = uri
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or(path.as_str());
+    let full_url = format!("{scheme}://{host}{path_and_query}");
+
+    let engine_req = EngineRequest {
+        method: convert_method(&method),
+        url: full_url,
+        path,
+        query,
+        headers: header_pairs,
+        body: body.to_vec(),
+    };
+    let engine_res = artfct_backend_core::handle_request(engine_req, &env).await;
+    into_axum_response(engine_res)
+}
+
+fn into_axum_response(response: EngineResponse) -> Response {
+    let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut headers = HeaderMap::new();
+    for (name, value) in response.headers {
+        if let (Ok(h_name), Ok(h_value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            headers.append(h_name, h_value);
+        }
+    }
+    (status, headers, response.body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coalesces_multiple_cookie_headers_and_uses_authority_fallback() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            HeaderName::from_static("cookie"),
+            HeaderValue::from_static("other=1"),
+        );
+        headers.append(
+            HeaderName::from_static("cookie"),
+            HeaderValue::from_static("artfct_access=tok1"),
+        );
+        headers.append(
+            HeaderName::from_static("cookie"),
+            HeaderValue::from_static("artfct_access=tok2"),
+        );
+
+        let (pairs, host) = collect_headers(&headers, Some("org--abc.artfct.test"));
+        assert_eq!(host, "org--abc.artfct.test");
+        let cookie_values: Vec<&str> = pairs
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(
+            cookie_values,
+            vec!["other=1; artfct_access=tok1; artfct_access=tok2"]
+        );
+        let host_values: Vec<&str> = pairs
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("host"))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(host_values, vec!["org--abc.artfct.test"]);
+    }
+
+    #[test]
+    fn prefers_explicit_host_header_over_authority() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("host"),
+            HeaderValue::from_static("explicit.artfct.test"),
+        );
+        let (pairs, host) = collect_headers(&headers, Some("authority.artfct.test"));
+        assert_eq!(host, "explicit.artfct.test");
+        let host_values: Vec<&str> = pairs
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("host"))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(host_values, vec!["explicit.artfct.test"]);
+    }
+}

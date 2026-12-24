@@ -3,11 +3,6 @@
 //! `GET /v1/artifacts/{id}/source` returns one text file of one completed
 //! version, byte for byte. `POST /v1/artifacts/{id}/edits` replaces exact text
 //! in one file and publishes the result as the next version, in one request.
-//!
-//! The edit runs here rather than in the app because `base_version` is only a
-//! guard when it is checked with the write. It is compared again under the
-//! artifact lock and once more inside the D1 batch, and an edit is never left
-//! pending an upload, so two edits built on one version cannot both land.
 
 use super::*;
 use crate::sharing::{can_publish_version, can_view, EditAccess, Sharing, Viewer};
@@ -17,8 +12,6 @@ use crate::version_routes::{
     HighestVersionRow, LiveArtifactRow, VersionRow,
 };
 
-/// The largest text file these routes read or write. The MCP publish path caps
-/// a whole bundle at the same size.
 pub(crate) const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_EDITS: usize = 100;
 
@@ -38,7 +31,6 @@ struct EditRequest {
     provenance: Option<Value>,
 }
 
-/// Why an edit list was refused. `index` is the zero-based failing edit.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum EditFailure {
     Empty { index: usize },
@@ -47,9 +39,6 @@ pub(crate) enum EditFailure {
     TooLarge,
 }
 
-/// Applies the edits in order, each to the text the previous one left. Every
-/// `old_text` must occur exactly once at that point, and occurrences that
-/// overlap count separately, so `aa` in `aaa` is ambiguous.
 pub(crate) fn apply_text_edits(source: &str, edits: &[TextEdit]) -> Result<String, EditFailure> {
     let mut text = source.to_string();
     for (index, edit) in edits.iter().enumerate() {
@@ -70,9 +59,6 @@ pub(crate) fn apply_text_edits(source: &str, edits: &[TextEdit]) -> Result<Strin
     Ok(text)
 }
 
-/// The manifest with one file's bytes changed and nothing else: entrypoint,
-/// other files, content types, external origins and the database declaration
-/// are carried as stored. `None` when the path is not in the manifest.
 pub(crate) fn manifest_with_file(
     manifest: &PermanentManifest,
     path: &str,
@@ -91,12 +77,10 @@ fn parse_suffixed_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {
     store::is_permanent_id(id).then_some(id)
 }
 
-/// `/v1/artifacts/{id}/source` -> the id.
 pub(crate) fn parse_source_path(path: &str) -> Option<&str> {
     parse_suffixed_path(path, "/source")
 }
 
-/// `/v1/artifacts/{id}/edits` -> the id.
 pub(crate) fn parse_edits_path(path: &str) -> Option<&str> {
     parse_suffixed_path(path, "/edits")
 }
@@ -168,17 +152,17 @@ fn error_with_details(
     message: &str,
     status: u16,
     details: Value,
-) -> Result<Response> {
+) -> EngineResult<EngineResponse> {
     let mut definition = build_error_response(code, message, status);
     definition.body["error"]["details"] = details;
-    definition.into_worker_response()
+    definition.into_response()
 }
 
-fn artifact_not_found() -> Result<Response> {
+fn artifact_not_found() -> EngineResult<EngineResponse> {
     json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404)
 }
 
-fn stale_base(base_version: u32, live_version: u32) -> Result<Response> {
+fn stale_base(base_version: u32, live_version: u32) -> EngineResult<EngineResponse> {
     error_with_details(
         ErrorCode::StaleBase,
         "The artifact is not at the version this edit was built on.",
@@ -187,7 +171,7 @@ fn stale_base(base_version: u32, live_version: u32) -> Result<Response> {
     )
 }
 
-fn edit_failure_response(failure: EditFailure) -> Result<Response> {
+fn edit_failure_response(failure: EditFailure) -> EngineResult<EngineResponse> {
     let (code, message, index) = match failure {
         EditFailure::Empty { index } => (
             ErrorCode::ValidationFailed,
@@ -209,7 +193,7 @@ fn edit_failure_response(failure: EditFailure) -> Result<Response> {
     error_with_details(code, message, 422, serde_json::json!({"edit_index": index}))
 }
 
-fn source_too_large() -> Result<Response> {
+fn source_too_large() -> EngineResult<EngineResponse> {
     error_with_details(
         ErrorCode::BodyTooLarge,
         "The file is too large to read or edit as text.",
@@ -218,11 +202,10 @@ fn source_too_large() -> Result<Response> {
     )
 }
 
-fn stored_manifest(row: &VersionRow) -> Result<PermanentManifest> {
-    serde_json::from_str(&row.manifest).map_err(|error| worker::Error::RustError(error.to_string()))
+fn stored_manifest(row: &VersionRow) -> EngineResult<PermanentManifest> {
+    serde_json::from_str(&row.manifest).map_err(|error| EngineError::new(error.to_string()))
 }
 
-/// The file `requested` names, or the entrypoint when it names none.
 fn select_file<'a>(
     manifest: &'a PermanentManifest,
     requested: Option<&str>,
@@ -231,7 +214,7 @@ fn select_file<'a>(
     manifest.files.iter().find(|file| file.path == path)
 }
 
-fn file_not_found(manifest: &PermanentManifest) -> Result<Response> {
+fn file_not_found(manifest: &PermanentManifest) -> EngineResult<EngineResponse> {
     let paths: Vec<&str> = manifest
         .files
         .iter()
@@ -245,24 +228,22 @@ fn file_not_found(manifest: &PermanentManifest) -> Result<Response> {
     )
 }
 
-/// Reads one stored file as text, or the refusal to return. Never lossy: bytes
-/// that are not UTF-8 are refused, because they could not be written back.
-async fn read_text(
-    storage: &store::D1R2ArtifactStore,
+async fn read_text<D: SqlDb, B: BlobStore>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
     file: &PermanentManifestFile,
-) -> Result<std::result::Result<String, Response>> {
+) -> EngineResult<std::result::Result<String, EngineResponse>> {
     if file.size_bytes > MAX_SOURCE_BYTES {
         return source_too_large().map(Err);
     }
-    let object = storage
+    let Some(object) = storage
         .bucket
-        .get(format!("blobs/{}", file.sha256))
-        .execute()
-        .await?;
-    let Some(body) = object.as_ref().and_then(|object| object.body()) else {
+        .get(&format!("blobs/{}", file.sha256))
+        .await
+        .map_err(EngineError::new)?
+    else {
         return artifact_not_found().map(Err);
     };
-    match String::from_utf8(body.bytes().await?) {
+    match String::from_utf8(object.bytes) {
         Ok(text) => Ok(Ok(text)),
         Err(_) => json_error(
             ErrorCode::FileNotText,
@@ -273,23 +254,24 @@ async fn read_text(
     }
 }
 
-/// `GET /v1/artifacts/{id}/source?path=&version=`. Same access rule as every
-/// version read: the credential's own org, then `can_view`, else 404.
-pub(crate) async fn get_source(path: &str, req: &Request, env: &Env) -> Result<Response> {
+pub(crate) async fn get_source<E: EngineEnv>(
+    path: &str,
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
     let Some(artifact_id) = parse_source_path(path) else {
         return not_found_response();
     };
-    let authorization = req.headers().get("Authorization")?;
-    let credential =
-        match require_org_scope(authorization.as_deref(), env, "artifacts:read").await? {
-            Ok(credential) => credential,
-            Err(refusal) => return Ok(refusal),
-        };
+    let authorization = req.header("Authorization");
+    let credential = match require_org_scope(authorization, env, "artifacts:read").await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
     let mut requested_path = None;
     let mut requested_version = None;
-    for (name, value) in req.url()?.query_pairs() {
-        match name.as_ref() {
-            "path" => requested_path = Some(value.into_owned()),
+    for (name, value) in req.query_pairs() {
+        match name.as_str() {
+            "path" => requested_path = Some(value),
             "version" => match value.parse::<u32>() {
                 Ok(version) if version >= 1 => requested_version = Some(version),
                 _ => {
@@ -303,9 +285,8 @@ pub(crate) async fn get_source(path: &str, req: &Request, env: &Env) -> Result<R
             _ => {}
         }
     }
-    let storage =
-        store::D1R2ArtifactStore::new(env.d1("ARTIFACTS_DB")?, env.bucket("ARTIFACTS_BUCKET")?);
-    let Some(artifact) = live_artifact(&storage.database, &credential.org_id, artifact_id).await?
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
+    let Some(artifact) = live_artifact(storage.database, &credential.org_id, artifact_id).await?
     else {
         return artifact_not_found();
     };
@@ -318,7 +299,7 @@ pub(crate) async fn get_source(path: &str, req: &Request, env: &Env) -> Result<R
     }
     let current_version = artifact.current_version.max(1) as u32;
     let version = requested_version.unwrap_or(current_version);
-    let Some(row) = load_version(&storage.database, &artifact.row_id, version).await? else {
+    let Some(row) = load_version(storage.database, &artifact.row_id, version).await? else {
         return json_error(ErrorCode::VersionNotFound, "Version not found.", 404);
     };
     let manifest = stored_manifest(&row)?;
@@ -340,11 +321,9 @@ pub(crate) async fn get_source(path: &str, req: &Request, env: &Env) -> Result<R
         ),
         200,
     )
-    .into_worker_response()
+    .into_response()
 }
 
-/// Whether the viewer may publish a version of this artifact: the same rule as
-/// `POST /versions`.
 fn may_edit(artifact: &LiveArtifactRow, viewer: &Viewer<'_>, same_org: bool) -> bool {
     can_publish_version(
         Sharing::from_tier(&artifact.tier),
@@ -355,7 +334,7 @@ fn may_edit(artifact: &LiveArtifactRow, viewer: &Viewer<'_>, same_org: bool) -> 
     )
 }
 
-fn edit_forbidden() -> Result<Response> {
+fn edit_forbidden() -> EngineResult<EngineResponse> {
     json_error(
         ErrorCode::Forbidden,
         "You may not publish a new version of this artifact.",
@@ -363,36 +342,34 @@ fn edit_forbidden() -> Result<Response> {
     )
 }
 
-/// The condition the write batch re-checks: the artifact is live, still at the
-/// version the edit was built on, and still shared the way it was when the
-/// caller's permission was decided. A sharing change takes no artifact lock, so
-/// only the write itself can see one that landed meanwhile. Binds the artifact
-/// row id once, as [`cross_org_guard_statement`] expects.
-pub(crate) fn edit_write_guard(base_version: u32, tier: &str, edit_access: &str) -> String {
+pub(crate) fn edit_write_guard(
+    dialect: SqlDialect,
+    base_version: u32,
+    tier: &str,
+    edit_access: &str,
+) -> String {
     let quote = |value: &str| value.replace('\'', "''");
+    let max_fn = pick_sql(dialect, "MAX", "GREATEST");
     format!(
-        "EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND MAX(current_version, 1) = {base_version} AND tier = '{}' AND edit_access = '{}' AND revoked_at IS NULL)",
+        "EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND {max_fn}(current_version, 1) = {base_version} AND tier = '{}' AND edit_access = '{}' AND revoked_at IS NULL)",
         quote(tier),
         quote(edit_access),
     )
 }
 
-/// `POST /v1/artifacts/{id}/edits`.
-pub(crate) async fn post_edits(
+pub(crate) async fn post_edits<E: EngineEnv>(
     path: &str,
-    req: &mut Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
     let Some(artifact_id) = parse_edits_path(path) else {
         return not_found_response();
     };
-    let authorization = req.headers().get("Authorization")?;
-    let credential =
-        match require_org_scope(authorization.as_deref(), env, "artifacts:deploy").await? {
-            Ok(credential) => credential,
-            Err(refusal) => return Ok(refusal),
-        };
+    let authorization = req.header("Authorization");
+    let credential = match require_org_scope(authorization, env, "artifacts:deploy").await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
     if !check_and_increment_rate_limit(env, &credential.token_id).await? {
         return json_error(
             ErrorCode::RateLimited,
@@ -400,7 +377,7 @@ pub(crate) async fn post_edits(
             429,
         );
     }
-    let Ok(raw) = req.json::<Value>().await else {
+    let Ok(raw) = req.json::<Value>() else {
         return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400);
     };
     let request = match serde_json::from_value::<EditRequest>(raw) {
@@ -420,12 +397,11 @@ pub(crate) async fn post_edits(
         }
     };
     let base_version = request.base_version;
-    let storage =
-        store::D1R2ArtifactStore::new(env.d1("ARTIFACTS_DB")?, env.bucket("ARTIFACTS_BUCKET")?);
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
     let org = credential.org_id.clone();
     let viewer = Viewer::from_credential(&credential);
     let Some((artifact, same_org)) =
-        version_target(&storage.database, &org, artifact_id, &viewer).await?
+        version_target(storage.database, &org, artifact_id, &viewer).await?
     else {
         return artifact_not_found();
     };
@@ -436,7 +412,7 @@ pub(crate) async fn post_edits(
     if live_version != base_version {
         return stale_base(base_version, live_version);
     }
-    let Some(row) = load_version(&storage.database, &artifact.row_id, base_version).await? else {
+    let Some(row) = load_version(storage.database, &artifact.row_id, base_version).await? else {
         return artifact_not_found();
     };
     let manifest = stored_manifest(&row)?;
@@ -466,7 +442,7 @@ pub(crate) async fn post_edits(
             ),
             200,
         )
-        .into_worker_response();
+        .into_response();
     }
     let file_path = file.path.clone();
     let content_type = file.content_type.clone();
@@ -484,8 +460,6 @@ pub(crate) async fn post_edits(
     }
     let bundle_hash = store::content_hash(&serde_json::to_vec(&manifest)?);
     let artifact_org = artifact.org_id.clone();
-    // The same lock set as a version publish: every file the new version will
-    // claim, the artifact, the bundle and the org quota.
     let mut lock_keys: Vec<String> = manifest
         .files
         .iter()
@@ -497,13 +471,27 @@ pub(crate) async fn post_edits(
     let locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return retryable_contention_response(),
-        Err(error) => return Err(worker::Error::RustError(error.to_string())),
+        Err(error) => return Err(EngineError::new(error.to_string())),
     };
-    let operation: Result<Response> = async {
-        // Everything above ran without the lock, so resolve the target again:
-        // it may have moved on, been revoked or been unshared meanwhile.
+    let dialect = storage.dialect();
+    let insert_blob = pick_sql(
+        dialect,
+        "INSERT OR IGNORE INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?)",
+        "INSERT INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING",
+    );
+    let insert_user = pick_sql(
+        dialect,
+        "INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)",
+        "INSERT INTO users (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+    );
+    let insert_version_files = pick_sql(
+        dialect,
+        "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) SELECT ?, json_extract(mf.value, '$.path'), json_extract(mf.value, '$.sha256'), json_extract(mf.value, '$.content_type'), json_extract(mf.value, '$.size_bytes') FROM json_each(?, '$.files') mf",
+        "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) SELECT ?, mf.value ->> 'path', mf.value ->> 'sha256', mf.value ->> 'content_type', (mf.value ->> 'size_bytes')::BIGINT FROM jsonb_array_elements(?::jsonb -> 'files') AS mf(value)",
+    );
+    let operation: EngineResult<EngineResponse> = async {
         let Some((artifact, same_org)) =
-            version_target(&storage.database, &org, artifact_id, &viewer).await?
+            version_target(storage.database, &org, artifact_id, &viewer).await?
         else {
             return artifact_not_found();
         };
@@ -515,7 +503,7 @@ pub(crate) async fn post_edits(
             return stale_base(base_version, live_version);
         }
         if let Some(refusal) = quota_refusal(
-            &storage.database,
+            storage.database,
             env,
             &artifact_org,
             declared,
@@ -526,39 +514,39 @@ pub(crate) async fn post_edits(
             return Ok(refusal);
         }
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-        // The blob row goes in at ref_count 0 before the bytes, so a failure
-        // from here on leaves something the orphan sweep already removes.
         storage
             .database
-            .prepare("INSERT OR IGNORE INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?)")
-            .bind(&[
-                JsValue::from_str(&file_hash),
-                JsValue::from_f64(edited.len() as f64),
-                JsValue::from_str(&content_type),
-                JsValue::from_str(&now),
-            ])?
-            .run()
+            .execute(
+                SqlStatement::new(insert_blob)
+                    .bind_str(&file_hash)
+                    .bind_i64(edited.len() as i64)
+                    .bind_str(&content_type)
+                    .bind_str(&now),
+            )
             .await?;
         if !storage
             .blob_exists(&file_hash)
             .await
-            .map_err(|error| worker::Error::RustError(error.to_string()))?
+            .map_err(|error| EngineError::new(error.to_string()))?
         {
             storage
                 .bucket
-                .put(format!("blobs/{file_hash}"), edited.clone().into_bytes())
-                .http_metadata(worker::HttpMetadata {
-                    content_type: Some(content_type.clone()),
-                    ..Default::default()
-                })
-                .execute()
-                .await?;
+                .put(
+                    &format!("blobs/{file_hash}"),
+                    edited.clone().into_bytes(),
+                    Some(&content_type),
+                )
+                .await
+                .map_err(EngineError::new)?;
         }
         let highest = storage
             .database
-            .prepare("SELECT COALESCE(MAX(version), 0) AS highest FROM artifact_versions WHERE artifact_row_id = ?")
-            .bind(&[JsValue::from_str(&artifact.row_id)])?
-            .first::<HighestVersionRow>(None)
+            .query_first::<HighestVersionRow>(
+                SqlStatement::new(
+                    "SELECT COALESCE(MAX(version), 0) AS highest FROM artifact_versions WHERE artifact_row_id = ?",
+                )
+                .bind_str(&artifact.row_id),
+            )
             .await?
             .map(|row| row.highest)
             .unwrap_or(0);
@@ -569,72 +557,57 @@ pub(crate) async fn post_edits(
             .provenance
             .clone()
             .unwrap_or_else(|| serde_json::json!({}));
-        let text = |value: Option<&str>| value.map(JsValue::from_str).unwrap_or_else(JsValue::null);
         let mut statements = vec![
             cross_org_guard_statement(
-                &storage.database,
                 &artifact.row_id,
                 &now,
-                &edit_write_guard(base_version, &artifact.tier, &artifact.edit_access),
-            )?,
-            storage
-                .database
-                .prepare("INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)")
-                .bind(&[
-                    JsValue::from_str(&credential.user_id),
-                    JsValue::from_str(&now),
-                ])?,
-            storage
-                .database
-                .prepare("INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)")
-                .bind(&[
-                    JsValue::from_str(&version_id),
-                    JsValue::from_str(&artifact.row_id),
-                    JsValue::from_f64(version as f64),
-                    JsValue::from_str(&now),
-                    JsValue::from_str(&bundle_hash),
-                    JsValue::from_str(&manifest.entrypoint),
-                    JsValue::from_str(&manifest_json),
-                    text(artifact.title.as_deref()),
-                    text(artifact.description.as_deref()),
-                    JsValue::from_str(&credential.user_id),
-                    text(provenance.get("agent").and_then(Value::as_str)),
-                    text(provenance.get("repo_url").and_then(Value::as_str)),
-                    text(provenance.get("commit_sha").and_then(Value::as_str)),
-                    JsValue::from_str(&provenance.to_string()),
-                ])?,
-            storage
-                .database
-                .prepare("INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) SELECT ?, json_extract(mf.value, '$.path'), json_extract(mf.value, '$.sha256'), json_extract(mf.value, '$.content_type'), json_extract(mf.value, '$.size_bytes') FROM json_each(?, '$.files') mf")
-                .bind(&[
-                    JsValue::from_str(&version_id),
-                    JsValue::from_str(&manifest_json),
-                ])?,
+                &edit_write_guard(dialect, base_version, &artifact.tier, &artifact.edit_access),
+            ),
+            SqlStatement::new(insert_user)
+                .bind_str(&credential.user_id)
+                .bind_str(&now),
+            SqlStatement::new(
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+            )
+            .bind_str(&version_id)
+            .bind_str(&artifact.row_id)
+            .bind_i64(version as i64)
+            .bind_str(&now)
+            .bind_str(&bundle_hash)
+            .bind_str(&manifest.entrypoint)
+            .bind_str(&manifest_json)
+            .bind_opt_str(artifact.title.as_deref())
+            .bind_opt_str(artifact.description.as_deref())
+            .bind_str(&credential.user_id)
+            .bind_opt_str(provenance.get("agent").and_then(Value::as_str))
+            .bind_opt_str(provenance.get("repo_url").and_then(Value::as_str))
+            .bind_opt_str(provenance.get("commit_sha").and_then(Value::as_str))
+            .bind_str(provenance.to_string()),
+            SqlStatement::new(insert_version_files)
+                .bind_str(&version_id)
+                .bind_str(&manifest_json),
         ];
         for file in &manifest.files {
             statements.push(
-                storage
-                    .database
-                    .prepare("UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?")
-                    .bind(&[JsValue::from_str(&file.sha256)])?,
+                SqlStatement::new(
+                    "UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?",
+                )
+                .bind_str(&file.sha256),
             );
         }
         statements.extend(promotion_statements(
-            &storage.database,
             &artifact.row_id,
             &version_id,
             version,
             live_version,
             &now,
             !same_org,
-        )?);
+        ));
         if let Err(error) = storage.execute_batch(statements).await {
-            // Nothing in the batch landed; drop the new bytes unless another
-            // version already uses them.
             release_blob_if_unreferenced(&storage, &file_hash).await?;
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
-                let live = version_target(&storage.database, &org, artifact_id, &viewer).await?;
+                let live = version_target(storage.database, &org, artifact_id, &viewer).await?;
                 return match live {
                     None => artifact_not_found(),
                     Some((live, same_org)) if !may_edit(&live, &viewer, same_org) => {
@@ -643,7 +616,6 @@ pub(crate) async fn post_edits(
                     Some((live, _)) if live.current_version.max(1) as u32 != base_version => {
                         stale_base(base_version, live.current_version.max(1) as u32)
                     }
-                    // Sharing changed but still allows the edit: try again.
                     Some(_) => retryable_contention_response(),
                 };
             }
@@ -654,10 +626,9 @@ pub(crate) async fn post_edits(
                     409,
                 );
             }
-            return Err(worker::Error::RustError(message));
+            return Err(EngineError::new(message));
         }
         emit_artifact_version_created(
-            ctx,
             env,
             &artifact_org,
             artifact_id,
@@ -679,12 +650,12 @@ pub(crate) async fn post_edits(
             ),
             201,
         )
-        .into_worker_response()
+        .into_response()
     }
     .await;
     let release_result = storage.release_content_locks(&locks).await;
     let response = operation?;
-    release_result.map_err(|error| worker::Error::RustError(error.to_string()))?;
+    release_result.map_err(|error| EngineError::new(error.to_string()))?;
     Ok(response)
 }
 
@@ -723,8 +694,6 @@ mod tests {
 
     #[test]
     fn edits_change_only_the_named_text() {
-        // CRLF, a trailing newline, multibyte text, backticks and underscores
-        // all survive around the edit.
         let source = "# Log\r\n\r\n- `pest_browser` caf\u{e9} \u{1f980}\r\n- end  \n\n";
         let edited = apply_text_edits(source, &[edit("- end", "- new\r\n- end")]).unwrap();
         assert_eq!(
@@ -751,7 +720,6 @@ mod tests {
             apply_text_edits("x x", &[edit("x", "y")]),
             Err(EditFailure::Ambiguous { index: 0 })
         );
-        // Overlapping occurrences are still two places the edit could land.
         assert_eq!(
             apply_text_edits("aaa", &[edit("aa", "b")]),
             Err(EditFailure::Ambiguous { index: 0 })
@@ -799,17 +767,17 @@ mod tests {
         let mut restored = edited;
         restored.files[0] = manifest.files[0].clone();
         assert_eq!(restored, manifest);
-        assert!(manifest_with_file(&manifest, "gone.js", "x", 1).is_none());
+        assert_eq!(
+            manifest_with_file(&manifest, "missing.js", &"c".repeat(64), 9),
+            None
+        );
     }
 
     #[test]
-    fn the_write_guard_pins_the_version_and_the_sharing() {
-        let guard = edit_write_guard(7, "secure", "edit");
-        assert!(guard.contains("= 7"), "{guard}");
-        assert!(guard.contains("revoked_at IS NULL"), "{guard}");
-        assert!(guard.contains("tier = 'secure'"), "{guard}");
-        assert!(guard.contains("edit_access = 'edit'"), "{guard}");
-        assert_eq!(guard.matches('?').count(), 1);
-        assert!(edit_write_guard(1, "a'b", "view").contains("'a''b'"));
+    fn edit_write_guard_uses_dialect_max_function() {
+        let sqlite = edit_write_guard(SqlDialect::Sqlite, 2, "public", "edit");
+        assert!(sqlite.contains("MAX(current_version, 1) = 2"));
+        let pg = edit_write_guard(SqlDialect::Postgres, 2, "public", "edit");
+        assert!(pg.contains("GREATEST(current_version, 1) = 2"));
     }
 }

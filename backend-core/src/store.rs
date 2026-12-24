@@ -5,7 +5,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Mutex,
     },
-    time::Duration,
 };
 
 use chrono::Utc;
@@ -13,9 +12,9 @@ use getrandom::getrandom;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
-use worker::{d1::D1Database, Bucket, Delay};
 
 use crate::governance::GovernanceError;
+use crate::runtime::{pick_sql, BlobStore, SqlDb, SqlDbExt, SqlDialect, SqlStatement};
 
 pub const MAX_TENANT_SLUG_LENGTH: usize = 24;
 pub const PUBLIC_ID_LENGTH: usize = 32;
@@ -522,6 +521,8 @@ impl fmt::Display for StoreError {
 impl std::error::Error for StoreError {}
 
 #[allow(async_fn_in_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 pub trait ArtifactStore {
     async fn put(&self, artifact: NewArtifact) -> Result<StoredRef, StoreError>;
     async fn get(&self, id: &ArtifactId) -> Result<Option<Artifact>, StoreError>;
@@ -529,57 +530,56 @@ pub trait ArtifactStore {
     async fn list(&self, filter: ListFilter) -> Result<Page<ArtifactSummary>, StoreError>;
 }
 
-/// ArtifactStore implementation backed by D1 metadata and R2 content blobs.
-pub struct D1R2ArtifactStore {
-    pub(crate) database: D1Database,
-    pub(crate) bucket: Bucket,
+/// ArtifactStore implementation backed by a `SqlDb` and `BlobStore`.
+pub struct DbBlobArtifactStore<'a, D: SqlDb, B: BlobStore> {
+    pub(crate) database: &'a D,
+    pub(crate) bucket: &'a B,
 }
 
-impl D1R2ArtifactStore {
-    pub fn new(database: D1Database, bucket: Bucket) -> Self {
+impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
+    pub fn new(database: &'a D, bucket: &'a B) -> Self {
         Self { database, bucket }
+    }
+
+    pub fn dialect(&self) -> SqlDialect {
+        self.database.dialect()
     }
 
     pub async fn acquire_content_lock(&self, content_hash: &str) -> Result<String, StoreError> {
         let owner = Uuid::new_v4().simple().to_string();
+        let insert_lock = pick_sql(
+            self.dialect(),
+            "INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?)",
+            "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        );
         for attempt in 0..100 {
             let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
             let now = Utc::now().to_rfc3339();
             self.database
                 .batch(vec![
-                    self.database
-                        .prepare("INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?)")
-                        .bind(&[
-                            worker::wasm_bindgen::JsValue::from_str(content_hash),
-                            worker::wasm_bindgen::JsValue::from_str(&owner),
-                            worker::wasm_bindgen::JsValue::from_str(&expires_at),
-                        ])
-                        .map_err(|error| StoreError::Backend(error.to_string()))?,
-                    self.database
-                        .prepare("UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash = ? AND (expires_at <= ? OR owner = ?)")
-                        .bind(&[
-                            worker::wasm_bindgen::JsValue::from_str(&owner),
-                            worker::wasm_bindgen::JsValue::from_str(&expires_at),
-                            worker::wasm_bindgen::JsValue::from_str(content_hash),
-                            worker::wasm_bindgen::JsValue::from_str(&now),
-                            worker::wasm_bindgen::JsValue::from_str(&owner),
-                        ])
-                        .map_err(|error| StoreError::Backend(error.to_string()))?,
+                    SqlStatement::new(insert_lock)
+                        .bind_str(content_hash)
+                        .bind_str(&owner)
+                        .bind_str(&expires_at),
+                    SqlStatement::new(
+                        "UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash = ? AND (expires_at <= ? OR owner = ?)",
+                    )
+                    .bind_str(&owner)
+                    .bind_str(&expires_at)
+                    .bind_str(content_hash)
+                    .bind_str(&now)
+                    .bind_str(&owner),
                 ])
                 .await
                 .map_err(|error| StoreError::Backend(error.to_string()))?;
-            let held_statement = match self
+            let held = match self
                 .database
-                .prepare("SELECT owner FROM blob_locks WHERE content_hash = ?")
-                .bind(&[worker::wasm_bindgen::JsValue::from_str(content_hash)])
+                .query_first::<LockOwnerRow>(
+                    SqlStatement::new("SELECT owner FROM blob_locks WHERE content_hash = ?")
+                        .bind_str(content_hash),
+                )
+                .await
             {
-                Ok(statement) => statement,
-                Err(error) => {
-                    let _ = self.release_content_lock(content_hash, &owner).await;
-                    return Err(StoreError::Backend(error.to_string()));
-                }
-            };
-            let held = match held_statement.first::<LockOwnerRow>(None).await {
                 Ok(value) => value,
                 Err(error) => {
                     let _ = self.release_content_lock(content_hash, &owner).await;
@@ -590,7 +590,7 @@ impl D1R2ArtifactStore {
                 return Ok(owner);
             }
             if attempt < 99 {
-                Delay::from(Duration::from_millis(25)).await;
+                self.database.sleep_ms(25).await;
             }
         }
         Err(StoreError::Contention)
@@ -602,13 +602,11 @@ impl D1R2ArtifactStore {
         owner: &str,
     ) -> Result<(), StoreError> {
         self.database
-            .prepare("DELETE FROM blob_locks WHERE content_hash = ? AND owner = ?")
-            .bind(&[
-                worker::wasm_bindgen::JsValue::from_str(content_hash),
-                worker::wasm_bindgen::JsValue::from_str(owner),
-            ])
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .run()
+            .execute(
+                SqlStatement::new("DELETE FROM blob_locks WHERE content_hash = ? AND owner = ?")
+                    .bind_str(content_hash)
+                    .bind_str(owner),
+            )
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         Ok(())
@@ -652,17 +650,15 @@ impl D1R2ArtifactStore {
     }
 
     pub async fn blob_exists(&self, content_hash: &str) -> Result<bool, StoreError> {
-        Ok(self
-            .bucket
-            .head(format!("blobs/{content_hash}"))
+        self.bucket
+            .head(&format!("blobs/{content_hash}"))
             .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .is_some())
+            .map_err(StoreError::Backend)
     }
 
     /// Whether `org` may skip uploading `content_hash`: a live, non-revoked
     /// artifact of this org already references it at `declared_size`. Global
-    /// R2 presence alone is not enough — that would be a cross-tenant
+    /// object presence alone is not enough — that would be a cross-tenant
     /// existence oracle (RUB-464).
     pub async fn blob_reusable_in_org(
         &self,
@@ -677,28 +673,27 @@ impl D1R2ArtifactStore {
         }
         let row = self
             .database
-            .prepare(
-                "SELECT 1 AS present FROM blobs b \
-                 WHERE b.content_hash = ?1 AND b.size_bytes = ?2 AND ( \
-                   EXISTS ( \
-                     SELECT 1 FROM version_files vf \
-                     JOIN artifact_versions v ON v.id = vf.version_id \
-                     JOIN artifacts a ON a.row_id = v.artifact_row_id \
-                     WHERE vf.content_hash = b.content_hash AND a.org_id = ?3 AND a.revoked_at IS NULL \
-                   ) OR EXISTS ( \
-                     SELECT 1 FROM files f \
-                     JOIN artifacts a ON a.row_id = f.artifact_row_id \
-                     WHERE f.content_hash = b.content_hash AND a.org_id = ?3 AND a.revoked_at IS NULL \
-                   ) \
-                 ) LIMIT 1",
+            .query_first::<PresenceRow>(
+                SqlStatement::new(
+                    "SELECT 1 AS present FROM blobs b \
+                     WHERE b.content_hash = ? AND b.size_bytes = ? AND ( \
+                       EXISTS ( \
+                         SELECT 1 FROM version_files vf \
+                         JOIN artifact_versions v ON v.id = vf.version_id \
+                         JOIN artifacts a ON a.row_id = v.artifact_row_id \
+                         WHERE vf.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
+                       ) OR EXISTS ( \
+                         SELECT 1 FROM files f \
+                         JOIN artifacts a ON a.row_id = f.artifact_row_id \
+                         WHERE f.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
+                       ) \
+                     ) LIMIT 1",
+                )
+                .bind_str(content_hash)
+                .bind_i64(declared_size as i64)
+                .bind_str(org)
+                .bind_str(org),
             )
-            .bind(&[
-                worker::wasm_bindgen::JsValue::from_str(content_hash),
-                worker::wasm_bindgen::JsValue::from_f64(declared_size as f64),
-                worker::wasm_bindgen::JsValue::from_str(org),
-            ])
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .first::<PresenceRow>(None)
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         if row.is_none() {
@@ -707,10 +702,7 @@ impl D1R2ArtifactStore {
         self.blob_exists(content_hash).await
     }
 
-    pub async fn execute_batch(
-        &self,
-        statements: Vec<worker::d1::D1PreparedStatement>,
-    ) -> Result<(), StoreError> {
+    pub async fn execute_batch(&self, statements: Vec<SqlStatement>) -> Result<(), StoreError> {
         self.database
             .batch(statements)
             .await
@@ -720,82 +712,69 @@ impl D1R2ArtifactStore {
 
     /// Admin console list (spec 8). Filters and paginates in SQL against the
     /// indexed `(org_id, created_at, id)` column set added by
-    /// `0002_revocation.sql`, plus provenance's `agent`/`repo_url` — bounded
-    /// page size, no N+1 query per row (one query fetches the page and its
-    /// provenance/size columns via joins/a correlated subquery). See
-    /// `ArtifactListFilter`/`paginate_sorted` in this module for the pure
-    /// specification this SQL is built to match; that specification is what
-    /// the unit tests exercise, since this method itself needs a live D1.
+    /// `0002_revocation.sql`, plus provenance's `agent`/`repo_url`.
     pub async fn list_org_artifacts(
         &self,
         filter: &ArtifactListFilter,
         cursor: Option<&ListCursor>,
         page_size: usize,
     ) -> Result<(Vec<ArtifactListItem>, Option<ListCursor>), StoreError> {
+        let dialect = self.dialect();
+        let like_op = pick_sql(dialect, "LIKE", "ILIKE");
         let mut clauses = vec!["o.slug = ?".to_string()];
-        let mut binds = vec![worker::wasm_bindgen::JsValue::from_str(&filter.org)];
-        // Private rows are filtered in SQL so a cursor over the filtered set
-        // never points past a hidden row and skips visible ones. When the
-        // viewer may read every private artifact the clause is omitted.
+        let mut stmt = SqlStatement::new("").bind_str(&filter.org);
         if !filter.viewer_reads_private {
             clauses.push("(a.tier IN ('public', 'secure') OR a.user_id = ?)".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(
-                filter.viewer_user_id.as_deref().unwrap_or(""),
-            ));
+            stmt = stmt.bind_str(filter.viewer_user_id.as_deref().unwrap_or(""));
         }
         if let Some(repo_url) = &filter.repo_url {
             clauses.push("p.repo_url = ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(repo_url));
+            stmt = stmt.bind_str(repo_url);
         }
         if let Some(agent) = &filter.agent {
             clauses.push("p.agent = ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(agent));
+            stmt = stmt.bind_str(agent);
         }
         if let Some(after) = &filter.created_after {
             clauses.push("a.created_at >= ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(after));
+            stmt = stmt.bind_str(after);
         }
         if let Some(before) = &filter.created_before {
             clauses.push("a.created_at <= ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(before));
+            stmt = stmt.bind_str(before);
         }
         if let Some(query) = &filter.query {
-            clauses.push(
-                "(a.title LIKE ? ESCAPE '\\' OR a.description LIKE ? ESCAPE '\\')".to_string(),
-            );
+            clauses.push(format!(
+                "(a.title {like_op} ? ESCAPE '\\' OR a.description {like_op} ? ESCAPE '\\')"
+            ));
             let pattern = like_pattern(query);
-            binds.push(worker::wasm_bindgen::JsValue::from_str(&pattern));
-            binds.push(worker::wasm_bindgen::JsValue::from_str(&pattern));
+            stmt = stmt.bind_str(&pattern).bind_str(&pattern);
         }
         if let Some(after) = &filter.updated_after {
             clauses.push("COALESCE(a.updated_at, a.created_at) >= ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(after));
+            stmt = stmt.bind_str(after);
         }
         if let Some(before) = &filter.updated_before {
             clauses.push("COALESCE(a.updated_at, a.created_at) <= ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(before));
+            stmt = stmt.bind_str(before);
         }
         if let Some(owner) = &filter.owner_user_id {
             clauses.push("a.user_id = ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(owner));
+            stmt = stmt.bind_str(owner);
         }
         if let Some(sharing) = &filter.sharing {
             clauses.push("a.tier = ?".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(sharing));
+            stmt = stmt.bind_str(sharing);
         }
         if let Some(needle) = &filter.title_contains {
-            // ASCII-only lowercasing matches SQLite's built-in `lower()`,
-            // which `entrypoint_kind` and the pure filter also mirror.
             clauses.push("lower(a.title) LIKE ? ESCAPE '\\'".to_string());
             let pattern = like_pattern(&needle.to_ascii_lowercase());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(&pattern));
+            stmt = stmt.bind_str(&pattern);
         }
         if let Some(kind) = &filter.kind {
             let patterns = kind_like_patterns(kind);
             if patterns.is_empty() {
-                // An unknown kind matches nothing rather than producing an
-                // empty `()` clause; the route rejects it with 422 first.
-                clauses.push("0".to_string());
+                clauses.push("1 = 0".to_string());
             } else {
                 let comparisons = patterns
                     .iter()
@@ -804,24 +783,24 @@ impl D1R2ArtifactStore {
                     .join(" OR ");
                 clauses.push(format!("({comparisons})"));
                 for pattern in patterns {
-                    binds.push(worker::wasm_bindgen::JsValue::from_str(pattern));
+                    stmt = stmt.bind_str(*pattern);
                 }
             }
         }
         if let Some(ids) = &filter.ids {
-            // A JSON array through `json_each` keeps the bind count fixed at
-            // one regardless of how many of the (at most 200) ids are given.
-            clauses.push("a.id IN (SELECT value FROM json_each(?))".to_string());
-            binds.push(worker::wasm_bindgen::JsValue::from_str(
-                &serde_json::Value::from(ids.clone()).to_string(),
-            ));
+            clauses.push(
+                pick_sql(
+                    dialect,
+                    "a.id IN (SELECT value FROM json_each(?))",
+                    "a.id IN (SELECT value FROM jsonb_array_elements_text(?::jsonb) AS t(value))",
+                )
+                .to_string(),
+            );
+            stmt = stmt.bind_str(serde_json::Value::from(ids.clone()).to_string());
         }
         if filter.live {
             clauses.push("(a.revoked_at IS NULL AND a.expires_at IS NULL)".to_string());
         }
-        // A cursor is only meaningful for the sort it was issued for. A
-        // cursor from another sort is ignored so paging restarts, matching
-        // `paginate_sorted`.
         if let Some(cursor) = cursor.filter(|cursor| cursor.sort == filter.sort) {
             match filter.sort {
                 ListSort::CreatedAsc => {
@@ -846,33 +825,39 @@ impl D1R2ArtifactStore {
                     ));
                 }
             }
-            binds.push(worker::wasm_bindgen::JsValue::from_str(&cursor.key));
-            binds.push(worker::wasm_bindgen::JsValue::from_str(&cursor.key));
-            binds.push(worker::wasm_bindgen::JsValue::from_str(&cursor.id));
+            stmt = stmt
+                .bind_str(&cursor.key)
+                .bind_str(&cursor.key)
+                .bind_str(&cursor.id);
         }
-        // Fetch one extra row so presence of a next page is known without a
-        // second COUNT query.
-        let fetch_limit = page_size as f64 + 1.0;
+        let fetch_limit = page_size as i64 + 1;
         let order_by = match filter.sort {
             ListSort::CreatedAsc => "a.created_at ASC, a.id ASC".to_string(),
             ListSort::CreatedDesc => "a.created_at DESC, a.id DESC".to_string(),
             ListSort::UpdatedDesc => {
                 "COALESCE(a.updated_at, a.created_at) DESC, a.id DESC".to_string()
             }
-            // The sentinel is a compile-time constant with no caller input,
-            // so embedding it in the SQL text is safe; the keyset clause
-            // above uses the same literal.
             ListSort::TitleAsc => {
                 format!("COALESCE(lower(a.title), '{NULL_TITLE_SORT_KEY}') ASC, a.id ASC")
             }
         };
+        let model_expr = pick_sql(
+            dialect,
+            "json_extract(p.payload, '$.model')",
+            "p.payload::jsonb ->> 'model'",
+        );
+        let size_expr = pick_sql(
+            dialect,
+            "COALESCE(SUM(f.size_bytes), 0)",
+            "COALESCE(SUM(f.size_bytes)::BIGINT, 0)",
+        );
         let query = format!(
             "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
-             p.agent, p.repo_url, p.commit_sha, json_extract(p.payload, '$.model') AS model, \
+             p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
              a.title, a.description, \
              a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, \
              a.current_version, COALESCE(a.updated_at, a.created_at) AS updated_at, \
-             (SELECT COALESCE(SUM(f.size_bytes), 0) FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
+             (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
              FROM artifacts a \
              JOIN orgs o ON o.id = a.org_id \
              LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
@@ -882,16 +867,12 @@ impl D1R2ArtifactStore {
             clauses.join(" AND "),
             order_by
         );
-        binds.push(worker::wasm_bindgen::JsValue::from_f64(fetch_limit));
+        stmt.sql = query.into();
+        stmt = stmt.bind_i64(fetch_limit);
         let mut items = self
             .database
-            .prepare(&query)
-            .bind(&binds)
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .all()
+            .query_all::<D1ListRow>(stmt)
             .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .results::<D1ListRow>()
             .map_err(|error| StoreError::Backend(error.to_string()))?
             .into_iter()
             .map(ArtifactListItem::from)
@@ -905,14 +886,6 @@ impl D1R2ArtifactStore {
         Ok((items, next_cursor))
     }
 
-    /// Revocation (spec 8): a soft delete. Sets `revoked_at` if unset —
-    /// idempotent, a second revoke of an already-revoked artifact is a
-    /// no-op rather than an error — and never touches `artifacts`' other
-    /// columns or the `blobs`/`files` rows, so the row and blob are
-    /// retained exactly as spec 8's "Revocation" section requires. Returns
-    /// the updated row so the caller can hand the console the fresh
-    /// `revoked_at`, or `None` if no artifact with that id exists in this
-    /// org (the caller maps that to 404).
     pub async fn revoke_artifact(
         &self,
         org: &str,
@@ -920,46 +893,54 @@ impl D1R2ArtifactStore {
     ) -> Result<Option<ArtifactListItem>, StoreError> {
         let now = Utc::now().to_rfc3339();
         self.database
-            .prepare(
-                "UPDATE artifacts SET revoked_at = COALESCE(revoked_at, ?) \
-                 WHERE id = ? AND org_id = (SELECT id FROM orgs WHERE slug = ? LIMIT 1)",
+            .execute(
+                SqlStatement::new(
+                    "UPDATE artifacts SET revoked_at = COALESCE(revoked_at, ?) \
+                     WHERE id = ? AND org_id = (SELECT id FROM orgs WHERE slug = ? LIMIT 1)",
+                )
+                .bind_str(&now)
+                .bind_str(&id.0)
+                .bind_str(org),
             )
-            .bind(&[
-                worker::wasm_bindgen::JsValue::from_str(&now),
-                worker::wasm_bindgen::JsValue::from_str(&id.0),
-                worker::wasm_bindgen::JsValue::from_str(org),
-            ])
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .run()
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
+        let model_expr = pick_sql(
+            self.dialect(),
+            "json_extract(p.payload, '$.model')",
+            "p.payload::jsonb ->> 'model'",
+        );
+        let size_expr = pick_sql(
+            self.dialect(),
+            "COALESCE(SUM(f.size_bytes), 0)",
+            "COALESCE(SUM(f.size_bytes)::BIGINT, 0)",
+        );
         let row = self
             .database
-            .prepare(
-                "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
-                 p.agent, p.repo_url, p.commit_sha, json_extract(p.payload, '$.model') AS model, \
-                 a.tier, a.user_id, a.edit_access, \
-                 a.entrypoint, a.expires_at, a.current_version, \
-                 COALESCE(a.updated_at, a.created_at) AS updated_at, \
-                 (SELECT COALESCE(SUM(f.size_bytes), 0) FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
-                 FROM artifacts a \
-                 JOIN orgs o ON o.id = a.org_id \
-                 LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
-                 WHERE a.id = ? AND o.slug = ? ORDER BY a.row_id LIMIT 1",
+            .query_first::<D1ListRow>(
+                SqlStatement::new(format!(
+                    "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
+                     p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
+                     a.tier, a.user_id, a.edit_access, \
+                     a.entrypoint, a.expires_at, a.current_version, \
+                     COALESCE(a.updated_at, a.created_at) AS updated_at, \
+                     (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
+                     FROM artifacts a \
+                     JOIN orgs o ON o.id = a.org_id \
+                     LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
+                     WHERE a.id = ? AND o.slug = ? ORDER BY a.row_id LIMIT 1"
+                ))
+                .bind_str(&id.0)
+                .bind_str(org),
             )
-            .bind(&[
-                worker::wasm_bindgen::JsValue::from_str(&id.0),
-                worker::wasm_bindgen::JsValue::from_str(org),
-            ])
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .first::<D1ListRow>(None)
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         Ok(row.map(ArtifactListItem::from))
     }
 }
 
-impl ArtifactStore for D1R2ArtifactStore {
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+impl<'a, D: SqlDb, B: BlobStore> ArtifactStore for DbBlobArtifactStore<'a, D, B> {
     async fn put(&self, artifact: NewArtifact) -> Result<StoredRef, StoreError> {
         validate_slug(&artifact.org).map_err(StoreError::InvalidSlug)?;
         let hash = content_hash(&artifact.content);
@@ -983,55 +964,67 @@ impl ArtifactStore for D1R2ArtifactStore {
             }],
             "external_origins": [],
         });
+        let insert_org = pick_sql(
+            self.dialect(),
+            "INSERT OR IGNORE INTO orgs (id, slug, created_at) VALUES (?, ?, ?)",
+            "INSERT INTO orgs (id, slug, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        );
+        let insert_blob = pick_sql(
+            self.dialect(),
+            "INSERT OR IGNORE INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?)",
+            "INSERT INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING",
+        );
         let lock_owner = self.acquire_content_lock(&hash).await?;
         let operation: Result<(), StoreError> = async {
             self.bucket
-                .put(format!("blobs/{hash}"), artifact.content)
-                .http_metadata(worker::HttpMetadata {
-                    content_type: Some(artifact.content_type.clone()),
-                    ..Default::default()
-                })
-                .execute()
+                .put(
+                    &format!("blobs/{hash}"),
+                    artifact.content,
+                    Some(&artifact.content_type),
+                )
                 .await
-                .map_err(|error| StoreError::Backend(error.to_string()))?;
+                .map_err(StoreError::Backend)?;
             self.database
-            .batch(vec![
-                self.database
-                    .prepare("INSERT OR IGNORE INTO orgs (id, slug, created_at) VALUES (?, ?, ?)")
-                    .bind(&[worker::wasm_bindgen::JsValue::from_str(&artifact.org), worker::wasm_bindgen::JsValue::from_str(&artifact.org), worker::wasm_bindgen::JsValue::from_str(&now)])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?,
-                self.database
-                    .prepare("INSERT OR IGNORE INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?)")
-                    .bind(&[worker::wasm_bindgen::JsValue::from_str(&hash), worker::wasm_bindgen::JsValue::from_f64(size_bytes as f64), worker::wasm_bindgen::JsValue::from_str(&artifact.content_type), worker::wasm_bindgen::JsValue::from_str(&now)])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?,
-                self.database
-                    .prepare("UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?")
-                    .bind(&[worker::wasm_bindgen::JsValue::from_str(&hash)])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?,
-                self.database
-                    .prepare("INSERT INTO artifacts (row_id, id, org_id, content_hash, entrypoint, created_at, manifest) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                    .bind(&[worker::wasm_bindgen::JsValue::from_str(&row_id), worker::wasm_bindgen::JsValue::from_str(&id.0), worker::wasm_bindgen::JsValue::from_str(&artifact.org), worker::wasm_bindgen::JsValue::from_str(&hash), worker::wasm_bindgen::JsValue::from_str(&artifact.entrypoint), worker::wasm_bindgen::JsValue::from_str(&now), worker::wasm_bindgen::JsValue::from_str(&manifest.to_string())])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?,
-                self.database
-                    .prepare("INSERT INTO provenance (artifact_row_id, agent, repo_url, commit_sha, payload) VALUES (?, ?, ?, ?, ?)")
-                    .bind(&[
-                        worker::wasm_bindgen::JsValue::from_str(&row_id),
-                        agent.map(worker::wasm_bindgen::JsValue::from_str).unwrap_or_else(worker::wasm_bindgen::JsValue::null),
-                        repo_url.map(worker::wasm_bindgen::JsValue::from_str).unwrap_or_else(worker::wasm_bindgen::JsValue::null),
-                        commit_sha.map(worker::wasm_bindgen::JsValue::from_str).unwrap_or_else(worker::wasm_bindgen::JsValue::null),
-                        worker::wasm_bindgen::JsValue::from_str(&artifact.provenance.to_string()),
-                    ])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?,
-                self.database
-                    .prepare("INSERT INTO files (artifact_row_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)")
-                    .bind(&[
-                        worker::wasm_bindgen::JsValue::from_str(&row_id),
-                        worker::wasm_bindgen::JsValue::from_str(&artifact.entrypoint),
-                        worker::wasm_bindgen::JsValue::from_str(&hash),
-                        worker::wasm_bindgen::JsValue::from_str(&artifact.content_type),
-                        worker::wasm_bindgen::JsValue::from_f64(size_bytes as f64),
-                    ])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?,
+                .batch(vec![
+                    SqlStatement::new(insert_org)
+                        .bind_str(&artifact.org)
+                        .bind_str(&artifact.org)
+                        .bind_str(&now),
+                    SqlStatement::new(insert_blob)
+                        .bind_str(&hash)
+                        .bind_i64(size_bytes as i64)
+                        .bind_str(&artifact.content_type)
+                        .bind_str(&now),
+                    SqlStatement::new(
+                        "UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?",
+                    )
+                    .bind_str(&hash),
+                    SqlStatement::new(
+                        "INSERT INTO artifacts (row_id, id, org_id, content_hash, entrypoint, created_at, manifest) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind_str(&row_id)
+                    .bind_str(&id.0)
+                    .bind_str(&artifact.org)
+                    .bind_str(&hash)
+                    .bind_str(&artifact.entrypoint)
+                    .bind_str(&now)
+                    .bind_str(manifest.to_string()),
+                    SqlStatement::new(
+                        "INSERT INTO provenance (artifact_row_id, agent, repo_url, commit_sha, payload) VALUES (?, ?, ?, ?, ?)",
+                    )
+                    .bind_str(&row_id)
+                    .bind_opt_str(agent)
+                    .bind_opt_str(repo_url)
+                    .bind_opt_str(commit_sha)
+                    .bind_str(artifact.provenance.to_string()),
+                    SqlStatement::new(
+                        "INSERT INTO files (artifact_row_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)",
+                    )
+                    .bind_str(&row_id)
+                    .bind_str(&artifact.entrypoint)
+                    .bind_str(&hash)
+                    .bind_str(&artifact.content_type)
+                    .bind_i64(size_bytes as i64),
                 ])
                 .await
                 .map_err(|error| StoreError::Backend(error.to_string()))?;
@@ -1050,35 +1043,29 @@ impl ArtifactStore for D1R2ArtifactStore {
     async fn get(&self, id: &ArtifactId) -> Result<Option<Artifact>, StoreError> {
         let row = self
             .database
-            .prepare("SELECT a.org_id AS org, a.content_hash, f.content_hash AS file_hash, a.entrypoint, f.content_type, p.payload FROM artifacts a JOIN files f ON f.artifact_row_id = a.row_id AND f.path = a.entrypoint JOIN provenance p ON p.artifact_row_id = a.row_id WHERE a.id = ? ORDER BY a.row_id LIMIT 1")
-            .bind(&[worker::wasm_bindgen::JsValue::from_str(&id.0)])
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .first::<D1ArtifactRow>(None)
+            .query_first::<D1ArtifactRow>(
+                SqlStatement::new(
+                    "SELECT a.org_id AS org, a.content_hash, f.content_hash AS file_hash, a.entrypoint, f.content_type, p.payload FROM artifacts a JOIN files f ON f.artifact_row_id = a.row_id AND f.path = a.entrypoint JOIN provenance p ON p.artifact_row_id = a.row_id WHERE a.id = ? ORDER BY a.row_id LIMIT 1",
+                )
+                .bind_str(&id.0),
+            )
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         let Some(row) = row else { return Ok(None) };
         let object = self
             .bucket
-            .get(format!("blobs/{}", row.file_hash))
-            .execute()
+            .get(&format!("blobs/{}", row.file_hash))
             .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
+            .map_err(StoreError::Backend)?;
         let Some(object) = object else {
             return Ok(None);
         };
-        let Some(body) = object.body() else {
-            return Ok(None);
-        };
-        let content = body
-            .bytes()
-            .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
         Ok(Some(Artifact {
             row_id: 0,
             id: id.clone(),
             org: row.org,
             content_hash: row.content_hash,
-            content,
+            content: object.bytes,
             content_type: row.content_type,
             entrypoint: row.entrypoint,
             provenance: serde_json::from_str(&row.payload)
@@ -1089,10 +1076,12 @@ impl ArtifactStore for D1R2ArtifactStore {
     async fn delete(&self, id: &ArtifactId) -> Result<(), StoreError> {
         let row = self
             .database
-            .prepare("SELECT row_id, manifest FROM artifacts WHERE id = ? ORDER BY row_id LIMIT 1")
-            .bind(&[worker::wasm_bindgen::JsValue::from_str(&id.0)])
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .first::<D1DeleteRow>(None)
+            .query_first::<D1DeleteRow>(
+                SqlStatement::new(
+                    "SELECT row_id, manifest FROM artifacts WHERE id = ? ORDER BY row_id LIMIT 1",
+                )
+                .bind_str(&id.0),
+            )
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         let Some(row) = row else {
@@ -1111,13 +1100,18 @@ impl ArtifactStore for D1R2ArtifactStore {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let dec_sql = pick_sql(
+            self.dialect(),
+            "UPDATE blobs SET ref_count = MAX(ref_count - 1, 0) WHERE content_hash = ?",
+            "UPDATE blobs SET ref_count = GREATEST(ref_count - 1, 0) WHERE content_hash = ?",
+        );
         let locks = self.acquire_content_locks(&hashes).await?;
         let operation: Result<(), StoreError> = async {
             self.database
-                .prepare("DELETE FROM artifacts WHERE row_id = ?")
-                .bind(&[worker::wasm_bindgen::JsValue::from_str(&row.row_id)])
-                .map_err(|error| StoreError::Backend(error.to_string()))?
-                .run()
+                .execute(
+                    SqlStatement::new("DELETE FROM artifacts WHERE row_id = ?")
+                        .bind_str(&row.row_id),
+                )
                 .await
                 .map_err(|error| StoreError::Backend(error.to_string()))?;
             let files = manifest
@@ -1130,36 +1124,33 @@ impl ArtifactStore for D1R2ArtifactStore {
                     continue;
                 };
                 self.database
-                    .prepare(
-                        "UPDATE blobs SET ref_count = MAX(ref_count - 1, 0) WHERE content_hash = ?",
-                    )
-                    .bind(&[worker::wasm_bindgen::JsValue::from_str(hash)])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?
-                    .run()
+                    .execute(SqlStatement::new(dec_sql).bind_str(hash))
                     .await
                     .map_err(|error| StoreError::Backend(error.to_string()))?;
                 let refs = self
                     .database
-                    .prepare("SELECT ref_count AS count FROM blobs WHERE content_hash = ?")
-                    .bind(&[worker::wasm_bindgen::JsValue::from_str(hash)])
-                    .map_err(|error| StoreError::Backend(error.to_string()))?
-                    .first::<D1CountRow>(None)
+                    .query_first::<D1CountRow>(
+                        SqlStatement::new(
+                            "SELECT ref_count AS count FROM blobs WHERE content_hash = ?",
+                        )
+                        .bind_str(hash),
+                    )
                     .await
                     .map_err(|error| StoreError::Backend(error.to_string()))?
                     .map(|value| value.count)
                     .unwrap_or(0);
                 if refs == 0 {
                     self.database
-                        .prepare("DELETE FROM blobs WHERE content_hash = ?")
-                        .bind(&[worker::wasm_bindgen::JsValue::from_str(hash)])
-                        .map_err(|error| StoreError::Backend(error.to_string()))?
-                        .run()
+                        .execute(
+                            SqlStatement::new("DELETE FROM blobs WHERE content_hash = ?")
+                                .bind_str(hash),
+                        )
                         .await
                         .map_err(|error| StoreError::Backend(error.to_string()))?;
                     self.bucket
-                        .delete(format!("blobs/{hash}"))
+                        .delete(&format!("blobs/{hash}"))
                         .await
-                        .map_err(|error| StoreError::Backend(error.to_string()))?;
+                        .map_err(StoreError::Backend)?;
                 }
             }
             Ok(())
@@ -1172,23 +1163,17 @@ impl ArtifactStore for D1R2ArtifactStore {
     }
 
     async fn list(&self, filter: ListFilter) -> Result<Page<ArtifactSummary>, StoreError> {
-        let mut query = "SELECT a.id, o.slug AS org, a.content_hash FROM artifacts a JOIN orgs o ON o.id = a.org_id".to_string();
-        if filter.org.is_some() {
-            query.push_str(" WHERE o.slug = ?");
+        let mut stmt = SqlStatement::new(
+            "SELECT a.id, o.slug AS org, a.content_hash FROM artifacts a JOIN orgs o ON o.id = a.org_id",
+        );
+        if let Some(org) = filter.org {
+            stmt.sql = "SELECT a.id, o.slug AS org, a.content_hash FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE o.slug = ?".into();
+            stmt = stmt.bind_str(org);
         }
-        let statement = self.database.prepare(&query);
-        let statement = if let Some(org) = filter.org {
-            statement
-                .bind(&[worker::wasm_bindgen::JsValue::from_str(&org)])
-                .map_err(|error| StoreError::Backend(error.to_string()))?
-        } else {
-            statement
-        };
-        let rows = statement
-            .all()
+        let rows = self
+            .database
+            .query_all::<D1SummaryRow>(stmt)
             .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?
-            .results::<D1SummaryRow>()
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         Ok(Page {
             items: rows
@@ -1231,7 +1216,6 @@ struct D1SummaryRow {
     org: String,
     content_hash: String,
 }
-
 #[derive(Debug, Deserialize)]
 struct D1ListRow {
     id: String,
@@ -1488,6 +1472,8 @@ impl MemoryArtifactStore {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 impl ArtifactStore for MemoryArtifactStore {
     async fn put(&self, artifact: NewArtifact) -> Result<StoredRef, StoreError> {
         validate_slug(&artifact.org).map_err(StoreError::InvalidSlug)?;

@@ -11,19 +11,109 @@
 //! only silently skip the one test that proves a signed link opens. The stack
 //! that owns these variables (`scripts/mcp-e2e-stack.sh`) always sets it.
 
-use std::{env, error::Error, fs, process::Command};
+use std::{env, error::Error, fs, process::Command, sync::OnceLock};
 
 use ring::{digest, hmac};
 use serde_json::{json, Value};
+
+#[derive(Clone)]
+enum DbTarget {
+    Wrangler {
+        persist_to: String,
+        wrangler: String,
+    },
+    Postgres {
+        database_url: String,
+        storage_url: Option<String>,
+    },
+}
+
+fn pg_handle() -> &'static tokio::runtime::Handle {
+    static HANDLE: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+    HANDLE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .expect("pg helper runtime");
+            let _ = tx.send(rt.handle().clone());
+            loop {
+                std::thread::park();
+            }
+        });
+        rx.recv().expect("pg helper runtime handle")
+    })
+}
+
+fn pg_block_on<F>(fut: F) -> F::Output
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let handle = pg_handle();
+    std::thread::spawn(move || handle.block_on(fut))
+        .join()
+        .expect("pg helper thread panicked")
+}
+
+fn pg_pool(database_url: &str) -> Result<&'static sqlx::PgPool, Box<dyn Error>> {
+    static POOL: OnceLock<sqlx::PgPool> = OnceLock::new();
+    if let Some(pool) = POOL.get() {
+        return Ok(pool);
+    }
+    let url = database_url.to_string();
+    let pool = pg_block_on(async move {
+        let options: sqlx::postgres::PgConnectOptions = url.parse()?;
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(4)
+            .after_connect(|conn, _| {
+                Box::pin(async move {
+                    sqlx::query("SET search_path TO artfct_engine")
+                        .execute(conn)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect_with(options)
+            .await
+    })?;
+    let _ = POOL.set(pool);
+    Ok(POOL.get().expect("pool initialized"))
+}
+
+fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Result<Value, Box<dyn Error>> {
+    use sqlx::{Column, Row, TypeInfo, ValueRef};
+    let mut map = serde_json::Map::with_capacity(row.columns().len());
+    for (idx, col) in row.columns().iter().enumerate() {
+        let raw = row.try_get_raw(idx)?;
+        let value = if raw.is_null() {
+            Value::Null
+        } else {
+            match col.type_info().name() {
+                "BOOL" => Value::Bool(row.try_get::<bool, _>(idx)?),
+                "INT2" => Value::from(row.try_get::<i16, _>(idx)?),
+                "INT4" => Value::from(row.try_get::<i32, _>(idx)?),
+                "INT8" => Value::from(row.try_get::<i64, _>(idx)?),
+                "FLOAT4" => Value::from(f64::from(row.try_get::<f32, _>(idx)?)),
+                "FLOAT8" => Value::from(row.try_get::<f64, _>(idx)?),
+                "JSON" | "JSONB" => row.try_get::<sqlx::types::Json<Value>, _>(idx)?.0,
+                _ => Value::String(row.try_get::<String, _>(idx)?),
+            }
+        };
+        map.insert(col.name().to_string(), value);
+    }
+    Ok(Value::Object(map))
+}
 
 #[derive(Clone)]
 struct Context {
     base: String,
     token: String,
     org: String,
-    persist_to: String,
-    wrangler: String,
-    /// `ARTFCT_ARTIFACT_TOKEN_SECRET` on the live Worker: the key the Worker
+    db: DbTarget,
+    /// `ARTFCT_ARTIFACT_TOKEN_SECRET` on the live engine: the key it
     /// verifies `<artifact_id>.<expires_at>.<hmac>` link tokens with.
     token_secret: String,
     /// The Worker's `ARTFCT_ARTIFACT_ORIGIN_SUFFIX`, defaulting to the
@@ -115,39 +205,58 @@ fn require_member_token(context: &Context) -> Result<&str, Box<dyn Error>> {
 }
 
 fn context() -> Option<Context> {
-    let names = [
+    let pg_url = optional_env("ARTFCT_INTEGRATION_DATABASE_URL");
+    let common = [
         "ARTFCT_INTEGRATION_BASE_URL",
         "ARTFCT_INTEGRATION_TOKEN",
-        "ARTFCT_INTEGRATION_PERSIST_TO",
-        "ARTFCT_WRANGLER_BIN",
         "ARTFCT_ARTIFACT_TOKEN_SECRET",
         "ARTFCT_GOVERNANCE_SECRET",
     ];
-    let present = names
+    let wrangler_names = ["ARTFCT_INTEGRATION_PERSIST_TO", "ARTFCT_WRANGLER_BIN"];
+    let any_common = common.iter().any(|name| env::var_os(name).is_some());
+    let any_wrangler = wrangler_names
         .iter()
-        .filter(|name| env::var_os(name).is_some())
-        .count();
-    if present == 0 {
+        .any(|name| env::var_os(name).is_some());
+    if !any_common && !any_wrangler && pg_url.is_none() {
         return None;
     }
-    assert_eq!(
-        present,
-        names.len(),
-        "storage integration requires all six environment variables"
-    );
-    let base = env::var(names[0]).expect("base URL is configured");
+    for name in common {
+        assert!(
+            env::var_os(name).is_some(),
+            "storage integration requires {name}"
+        );
+    }
+    let db = if let Some(database_url) = pg_url {
+        assert!(
+            !any_wrangler,
+            "set either ARTFCT_INTEGRATION_DATABASE_URL or Wrangler vars, not both"
+        );
+        DbTarget::Postgres {
+            database_url,
+            storage_url: optional_env("ARTFCT_INTEGRATION_STORAGE_URL"),
+        }
+    } else {
+        assert!(
+            env::var_os(wrangler_names[0]).is_some() && env::var_os(wrangler_names[1]).is_some(),
+            "storage integration requires ARTFCT_INTEGRATION_PERSIST_TO and ARTFCT_WRANGLER_BIN (or ARTFCT_INTEGRATION_DATABASE_URL)"
+        );
+        DbTarget::Wrangler {
+            persist_to: env::var(wrangler_names[0]).expect("persistence path is configured"),
+            wrangler: env::var(wrangler_names[1]).expect("Wrangler binary is configured"),
+        }
+    };
+    let base = env::var(common[0]).expect("base URL is configured");
     assert!(
         !base.to_ascii_lowercase().contains("artfct.dev"),
         "refusing storage integration against production"
     );
     Some(Context {
         base: base.trim_end_matches('/').to_string(),
-        token: env::var(names[1]).expect("token is configured"),
+        token: env::var(common[1]).expect("token is configured"),
         org: env::var("ARTFCT_INTEGRATION_ORG").unwrap_or_else(|_| "default".to_string()),
-        persist_to: env::var(names[2]).expect("persistence path is configured"),
-        wrangler: env::var(names[3]).expect("Wrangler binary is configured"),
-        token_secret: env::var(names[4]).expect("artifact token secret is configured"),
-        governance_secret: env::var(names[5]).expect("governance secret is configured"),
+        db,
+        token_secret: env::var(common[2]).expect("artifact token secret is configured"),
+        governance_secret: env::var(common[3]).expect("governance secret is configured"),
         origin_suffix: env::var("ARTFCT_ARTIFACT_ORIGIN_SUFFIX")
             .ok()
             .filter(|value| !value.is_empty())
@@ -681,43 +790,57 @@ async fn create_and_upload_payload(
 }
 
 fn d1_row(context: &Context, sql: &str) -> Result<Value, Box<dyn Error>> {
-    let working_directory = env!("CARGO_MANIFEST_DIR").to_string();
-    let output = Command::new(&context.wrangler)
-        .current_dir(&working_directory)
-        .args([
-            "d1",
-            "execute",
-            "artfct-artifacts",
-            "--local",
-            "--persist-to",
-            &context.persist_to,
-            "--command",
-            sql,
-            "--json",
-        ])
-        .output()
-        .map_err(|error| {
-            format!(
-                "failed to launch Wrangler executable {} from {working_directory}: {error}",
-                context.wrangler
-            )
-        })?;
-    if !output.status.success() {
-        return Err(format!(
-            "Wrangler D1 query failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
+    match &context.db {
+        DbTarget::Wrangler {
+            persist_to,
+            wrangler,
+        } => {
+            let working_directory = env!("CARGO_MANIFEST_DIR").to_string();
+            let output = Command::new(wrangler)
+                .current_dir(&working_directory)
+                .args([
+                    "d1",
+                    "execute",
+                    "artfct-artifacts",
+                    "--local",
+                    "--persist-to",
+                    persist_to,
+                    "--command",
+                    sql,
+                    "--json",
+                ])
+                .output()
+                .map_err(|error| {
+                    format!(
+                        "failed to launch Wrangler executable {wrangler} from {working_directory}: {error}"
+                    )
+                })?;
+            if !output.status.success() {
+                return Err(format!(
+                    "Wrangler D1 query failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+                .into());
+            }
+            let value: Value = serde_json::from_slice(&output.stdout)?;
+            value
+                .as_array()
+                .and_then(|items| items.first())
+                .and_then(|item| item.get("results"))
+                .and_then(Value::as_array)
+                .and_then(|rows| rows.first())
+                .cloned()
+                .ok_or_else(|| format!("Wrangler D1 query returned no row: {value}").into())
+        }
+        DbTarget::Postgres { database_url, .. } => {
+            let pool = pg_pool(database_url)?;
+            let query_sql = sql.to_string();
+            let row =
+                pg_block_on(async move { sqlx::query(&query_sql).fetch_optional(pool).await })?;
+            let row = row.ok_or_else(|| format!("Postgres query returned no row: {sql}"))?;
+            pg_row_to_json(&row)
+        }
     }
-    let value: Value = serde_json::from_slice(&output.stdout)?;
-    value
-        .as_array()
-        .and_then(|items| items.first())
-        .and_then(|item| item.get("results"))
-        .and_then(Value::as_array)
-        .and_then(|rows| rows.first())
-        .cloned()
-        .ok_or_else(|| format!("Wrangler D1 query returned no row: {value}").into())
 }
 
 fn anonymous_viewer_keys(artifact_id: &str) -> Result<Vec<Option<String>>, Box<dyn Error>> {
@@ -750,61 +873,146 @@ fn anonymous_viewer_keys(artifact_id: &str) -> Result<Vec<Option<String>>, Box<d
 }
 
 fn d1_execute(context: &Context, sql: &str) -> Result<(), Box<dyn Error>> {
-    let working_directory = env!("CARGO_MANIFEST_DIR").to_string();
-    let output = Command::new(&context.wrangler)
-        .current_dir(&working_directory)
-        .args([
-            "d1",
-            "execute",
-            "artfct-artifacts",
-            "--local",
-            "--persist-to",
-            &context.persist_to,
-            "--command",
-            sql,
-        ])
-        .output()
-        .map_err(|error| {
-            format!(
-                "failed to launch Wrangler executable {} from {working_directory}: {error}",
-                context.wrangler
-            )
-        })?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Wrangler D1 execute failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into())
+    match &context.db {
+        DbTarget::Wrangler {
+            persist_to,
+            wrangler,
+        } => {
+            let working_directory = env!("CARGO_MANIFEST_DIR").to_string();
+            let output = Command::new(wrangler)
+                .current_dir(&working_directory)
+                .args([
+                    "d1",
+                    "execute",
+                    "artfct-artifacts",
+                    "--local",
+                    "--persist-to",
+                    persist_to,
+                    "--command",
+                    sql,
+                ])
+                .output()
+                .map_err(|error| {
+                    format!(
+                        "failed to launch Wrangler executable {wrangler} from {working_directory}: {error}"
+                    )
+                })?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Wrangler D1 execute failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+                .into())
+            }
+        }
+        DbTarget::Postgres { database_url, .. } => {
+            let pool = pg_pool(database_url)?;
+            let exec_sql = sql.to_string();
+            pg_block_on(async move { sqlx::query(&exec_sql).execute(pool).await })?;
+            Ok(())
+        }
     }
 }
 
-/// Reads an R2 object through Wrangler's local backend, bypassing the Worker's
-/// D1 metadata and HTTP routes. This is the direct storage proof required by
-/// RUB-317.
+struct ObjectProbeOutput {
+    status: std::process::ExitStatus,
+    stderr: Vec<u8>,
+}
+
+/// Reads an object directly from the backing store (R2 via Wrangler or
+/// S3/MinIO/file via `object_store`), bypassing the engine's metadata and HTTP
+/// routes. This is the direct storage proof required by RUB-317.
 fn r2_object_get(
     context: &Context,
     content_hash: &str,
-) -> Result<std::process::Output, Box<dyn Error>> {
-    let working_directory = env!("CARGO_MANIFEST_DIR").to_string();
-    let object_path = format!("artfct-blobs/blobs/{content_hash}");
-    let output = Command::new(&context.wrangler)
-        .current_dir(&working_directory)
-        .args([
-            "r2",
-            "object",
-            "get",
-            &object_path,
-            "--local",
-            "--persist-to",
-            &context.persist_to,
-            "--pipe",
-        ])
-        .output()
-        .map_err(|error| format!("failed to launch Wrangler R2 read: {error}"))?;
-    Ok(output)
+) -> Result<ObjectProbeOutput, Box<dyn Error>> {
+    match &context.db {
+        DbTarget::Wrangler {
+            persist_to,
+            wrangler,
+        } => {
+            let working_directory = env!("CARGO_MANIFEST_DIR").to_string();
+            let object_path = format!("artfct-blobs/blobs/{content_hash}");
+            let output = Command::new(wrangler)
+                .current_dir(&working_directory)
+                .args([
+                    "r2",
+                    "object",
+                    "get",
+                    &object_path,
+                    "--local",
+                    "--persist-to",
+                    persist_to,
+                    "--pipe",
+                ])
+                .output()
+                .map_err(|error| format!("failed to launch Wrangler R2 read: {error}"))?;
+            Ok(ObjectProbeOutput {
+                status: output.status,
+                stderr: output.stderr,
+            })
+        }
+        DbTarget::Postgres { storage_url, .. } => {
+            let raw = storage_url
+                .as_deref()
+                .ok_or("ARTFCT_INTEGRATION_STORAGE_URL is required for direct blob probes")?;
+            let exists = if let Some(path) = raw.strip_prefix("file://") {
+                std::path::Path::new(path)
+                    .join("blobs")
+                    .join(content_hash)
+                    .exists()
+            } else if let Some(rest) = raw.strip_prefix("s3://") {
+                let (bucket, prefix) = match rest.split_once('/') {
+                    Some((b, p)) => (b, p.trim_matches('/')),
+                    None => (rest, ""),
+                };
+                let mut builder =
+                    object_store::aws::AmazonS3Builder::from_env().with_bucket_name(bucket);
+                if env::var("AWS_ALLOW_HTTP")
+                    .ok()
+                    .is_some_and(|v| v == "true" || v == "1")
+                {
+                    builder = builder.with_allow_http(true);
+                }
+                let store = builder.build()?;
+                let key_path = if prefix.is_empty() {
+                    format!("blobs/{content_hash}")
+                } else {
+                    format!("{prefix}/blobs/{content_hash}")
+                };
+                let key = object_store::path::Path::from(key_path);
+                use object_store::ObjectStore as _;
+                pg_block_on(async move {
+                    match store.head(&key).await {
+                        Ok(_) => Ok::<bool, object_store::Error>(true),
+                        Err(object_store::Error::NotFound { .. }) => Ok(false),
+                        Err(err) => Err(err),
+                    }
+                })?
+            } else {
+                return Err(format!("unsupported ARTFCT_INTEGRATION_STORAGE_URL: {raw}").into());
+            };
+            #[cfg(unix)]
+            let status = {
+                use std::os::unix::process::ExitStatusExt;
+                std::process::ExitStatus::from_raw(if exists { 0 } else { 1 << 8 })
+            };
+            #[cfg(not(unix))]
+            let status = Command::new(if exists { "cmd" } else { "cmd" })
+                .args(["/C", if exists { "exit 0" } else { "exit 1" }])
+                .status()?;
+            Ok(ObjectProbeOutput {
+                status,
+                stderr: if exists {
+                    Vec::new()
+                } else {
+                    format!("object blobs/{content_hash} not found").into_bytes()
+                },
+            })
+        }
+    }
 }
 
 fn count_value(context: &Context, sql: &str, key: &str) -> Result<i64, Box<dyn Error>> {
@@ -4107,6 +4315,14 @@ fn db_request(
     )
 }
 
+fn origin_scheme(context: &Context) -> &'static str {
+    if matches!(context.db, DbTarget::Postgres { .. }) && context.base.starts_with("http://") {
+        "http"
+    } else {
+        "https"
+    }
+}
+
 fn db_request_with(
     client: &RetryingClient,
     method: &str,
@@ -4131,7 +4347,10 @@ fn db_request_with(
     if let Some(value) = headers.request_header.resolve(Some("1".into())) {
         request = request.header(header_name("x-artfct-db"), &value);
     }
-    if let Some(value) = headers.origin.resolve(Some(format!("https://{host}"))) {
+    if let Some(value) = headers
+        .origin
+        .resolve(Some(format!("{}://{host}", origin_scheme(context))))
+    {
         request = request.header(reqwest::header::ORIGIN, &value);
     }
     if let Some(value) = headers
@@ -4351,7 +4570,7 @@ async fn cross_artifact_write_is_blocked() -> Result<(), Box<dyn Error>> {
     // 3. An Origin naming B is refused where no fetch metadata is present.
     let headers = DbHeaders {
         sec_fetch_site: HeaderChoice::Omit,
-        origin: HeaderChoice::Value(format!("https://{host_b}")),
+        origin: HeaderChoice::Value(format!("{}://{host_b}", origin_scheme(&context))),
         ..DbHeaders::default()
     };
     let from_b = db_request_with(&client, "PUT", &context, &a, "cards/seed1", &headers)
@@ -4364,7 +4583,7 @@ async fn cross_artifact_write_is_blocked() -> Result<(), Box<dyn Error>> {
     // 3b. ...and so is a foreign Origin that arrives with same-origin fetch
     //     metadata, which no same-origin request would ever carry.
     let headers = DbHeaders {
-        origin: HeaderChoice::Value(format!("https://{host_b}")),
+        origin: HeaderChoice::Value(format!("{}://{host_b}", origin_scheme(&context))),
         ..DbHeaders::default()
     };
     let stray = db_request_with(&client, "PUT", &context, &a, "cards/seed1", &headers)
@@ -4424,7 +4643,10 @@ async fn cross_artifact_write_is_blocked() -> Result<(), Box<dyn Error>> {
     let preflight = client
         .options(format!("{}/__artfct/db/cards/seed1", context.base))
         .header(reqwest::header::HOST, host)
-        .header(reqwest::header::ORIGIN, &format!("https://{host_b}"))
+        .header(
+            reqwest::header::ORIGIN,
+            &format!("{}://{host_b}", origin_scheme(&context)),
+        )
         .header(header_name("access-control-request-method"), "PUT")
         .send()
         .await?;
@@ -4505,7 +4727,10 @@ async fn cross_artifact_write_is_blocked() -> Result<(), Box<dyn Error>> {
         .header(reqwest::header::HOST, other_tenant.as_str())
         .header(header_name("sec-fetch-site"), "same-origin")
         .header(header_name("x-artfct-db"), "1")
-        .header(reqwest::header::ORIGIN, &format!("https://{other_tenant}"))
+        .header(
+            reqwest::header::ORIGIN,
+            &format!("{}://{other_tenant}", origin_scheme(&context)),
+        )
         .bearer_auth(&writer_a)
         .send()
         .await?;
@@ -4631,7 +4856,10 @@ async fn artifact_db_enforces_quota_read_only_and_write_rate_limit() -> Result<(
             .header(reqwest::header::HOST, host.as_str())
             .header("sec-fetch-site", "same-origin")
             .header("x-artfct-db", "1")
-            .header(reqwest::header::ORIGIN, format!("https://{host}"))
+            .header(
+                reqwest::header::ORIGIN,
+                format!("{}://{host}", origin_scheme(&context)),
+            )
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .bearer_auth(&writer)
             .body(body)
@@ -4742,14 +4970,17 @@ async fn start_early_in_a_minute() -> Result<(), Box<dyn Error>> {
 }
 
 fn org_db_bytes(context: &Context) -> Result<i64, Box<dyn Error>> {
-    count_value(
-        context,
-        &format!(
+    let sql = match context.db {
+        DbTarget::Wrangler { .. } => format!(
             "SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS n FROM artifact_docs WHERE org_id = '{}'",
             context.org
         ),
-        "n",
-    )
+        DbTarget::Postgres { .. } => format!(
+            "SELECT COALESCE(SUM(octet_length(body))::BIGINT, 0) AS n FROM artifact_docs WHERE org_id = '{}'",
+            context.org
+        ),
+    };
+    count_value(context, &sql, "n")
 }
 
 #[tokio::test]
@@ -4858,7 +5089,10 @@ async fn artifact_db_byte_quota_covers_overwrite_and_patch_growth() -> Result<()
             .header(reqwest::header::HOST, host.as_str())
             .header("sec-fetch-site", "same-origin")
             .header("x-artfct-db", "1")
-            .header(reqwest::header::ORIGIN, format!("https://{host}"))
+            .header(
+                reqwest::header::ORIGIN,
+                format!("{}://{host}", origin_scheme(&context)),
+            )
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .bearer_auth(&writer)
             .body(body)
@@ -4928,6 +5162,7 @@ async fn artifact_db_if_version_is_atomic_and_rate_limit_counts_parallel_writes(
     let raw = reqwest::Client::new();
     let host = isolated_origin(&context.org, &id, &context.origin_suffix);
     let base = context.base.clone();
+    let scheme = origin_scheme(&context);
     let put = move |doc: String, query: String, body: String| {
         let raw = raw.clone();
         let host = host.clone();
@@ -4938,7 +5173,7 @@ async fn artifact_db_if_version_is_atomic_and_rate_limit_counts_parallel_writes(
                 .header(reqwest::header::HOST, host.as_str())
                 .header("sec-fetch-site", "same-origin")
                 .header("x-artfct-db", "1")
-                .header(reqwest::header::ORIGIN, format!("https://{host}"))
+                .header(reqwest::header::ORIGIN, format!("{scheme}://{host}"))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .bearer_auth(&writer)
                 .body(body)
@@ -5073,6 +5308,7 @@ async fn artifact_db_batch_delete_patch_and_token_checks() -> Result<(), Box<dyn
     let raw = reqwest::Client::new();
     let host = isolated_origin(&context.org, &id, &context.origin_suffix);
     let base = context.base.clone();
+    let scheme = origin_scheme(&context);
     let patch = |body: &'static str| {
         let (raw, host, base, writer) = (raw.clone(), host.clone(), base.clone(), writer.clone());
         async move {
@@ -5080,7 +5316,7 @@ async fn artifact_db_batch_delete_patch_and_token_checks() -> Result<(), Box<dyn
                 .header(reqwest::header::HOST, host.as_str())
                 .header("sec-fetch-site", "same-origin")
                 .header("x-artfct-db", "1")
-                .header(reqwest::header::ORIGIN, format!("https://{host}"))
+                .header(reqwest::header::ORIGIN, format!("{scheme}://{host}"))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .bearer_auth(&writer)
                 .body(body)

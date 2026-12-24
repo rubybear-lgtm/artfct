@@ -77,19 +77,15 @@ pub(crate) fn decode_governance_cursor(raw: &str) -> Option<(String, String)> {
 /// Internal governance routes for Laravel jobs (retention, erasure, legal
 /// hold), authenticated with their own secret. The org comes from the path
 /// and must already exist; unknown org is 404.
-pub(crate) async fn governance_route(
-    method: Method,
+pub(crate) async fn governance_route<E: EngineEnv>(
+    method: &HttpMethod,
     path: &str,
-    req: &mut Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
-    let authorization = req.headers().get("Authorization")?;
-    let secret = env
-        .var(GOVERNANCE_SECRET_ENV)
-        .ok()
-        .map(|value| value.to_string());
-    if !governance_authorized(secret.as_deref(), authorization.as_deref()) {
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
+    let authorization = req.header("Authorization");
+    let secret = env.var(GOVERNANCE_SECRET_ENV);
+    if !governance_authorized(secret.as_deref(), authorization) {
         return json_error(
             ErrorCode::Unauthorized,
             "Invalid governance credential.",
@@ -105,22 +101,21 @@ pub(crate) async fn governance_route(
         | GovernanceRoute::LegalHold { org, .. }
         | GovernanceRoute::SweepOrphans { org } => org,
     };
-    let storage =
-        store::D1R2ArtifactStore::new(env.d1("ARTIFACTS_DB")?, env.bucket("ARTIFACTS_BUCKET")?);
-    let database = &storage.database;
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
+    let database = storage.database;
     let org_exists = database
-        .prepare("SELECT id FROM orgs WHERE slug = ?")
-        .bind(&[JsValue::from_str(org)])?
-        .first::<OrgPresenceRow>(None)
+        .query_first::<OrgPresenceRow>(
+            SqlStatement::new("SELECT id FROM orgs WHERE slug = ?").bind_str(org),
+        )
         .await?
         .is_some();
     if !org_exists {
         return json_error(ErrorCode::ArtifactNotFound, "Organization not found.", 404);
     }
     match (route, method) {
-        (GovernanceRoute::ListArtifacts { .. }, Method::Get) => {
+        (GovernanceRoute::ListArtifacts { .. }, HttpMethod::Get) => {
             let params: std::collections::HashMap<String, String> =
-                req.url()?.query_pairs().into_owned().collect();
+                req.query_pairs().into_iter().collect();
             let limit = params
                 .get("limit")
                 .and_then(|raw| raw.parse::<usize>().ok())
@@ -132,17 +127,20 @@ pub(crate) async fn governance_route(
                 .get("cursor")
                 .and_then(|raw| decode_governance_cursor(raw));
             let rows = database
-                .prepare("SELECT a.id AS id, a.created_at AS created_at, a.legal_hold AS legal_hold FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE o.slug = ?1 AND (?2 IS NULL OR a.created_at < ?2) AND (?3 IS NULL OR a.created_at > ?3 OR (a.created_at = ?3 AND a.id > ?4)) ORDER BY a.created_at, a.id LIMIT ?5")
-                .bind(&[
-                    JsValue::from_str(org),
-                    cutoff.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    cursor.as_ref().map(|(created_at, _)| JsValue::from_str(created_at)).unwrap_or_else(JsValue::null),
-                    cursor.as_ref().map(|(_, id)| JsValue::from_str(id)).unwrap_or_else(|| JsValue::from_str("")),
-                    JsValue::from_f64((limit + 1) as f64),
-                ])?
-                .all()
-                .await?
-                .results::<GovernanceListRow>()?;
+                .query_all::<GovernanceListRow>(
+                    SqlStatement::new(
+                        "SELECT a.id AS id, a.created_at AS created_at, a.legal_hold AS legal_hold FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE o.slug = ? AND (? IS NULL OR a.created_at < ?) AND (? IS NULL OR a.created_at > ? OR (a.created_at = ? AND a.id > ?)) ORDER BY a.created_at, a.id LIMIT ?",
+                    )
+                    .bind_str(org)
+                    .bind_opt_str(cutoff.as_deref())
+                    .bind_opt_str(cutoff.as_deref())
+                    .bind_opt_str(cursor.as_ref().map(|(created_at, _)| created_at.as_str()))
+                    .bind_opt_str(cursor.as_ref().map(|(created_at, _)| created_at.as_str()))
+                    .bind_opt_str(cursor.as_ref().map(|(created_at, _)| created_at.as_str()))
+                    .bind_str(cursor.as_ref().map(|(_, id)| id.as_str()).unwrap_or(""))
+                    .bind_i64((limit + 1) as i64),
+                )
+                .await?;
             let has_more = rows.len() > limit;
             let page: Vec<&GovernanceListRow> = rows.iter().take(limit).collect();
             let next_cursor = has_more
@@ -153,19 +151,25 @@ pub(crate) async fn governance_route(
                 .flatten();
             let artifacts: Vec<Value> = page
                 .iter()
-                .map(|row| serde_json::json!({"id": row.id, "created_at": row.created_at, "legal_hold": row.legal_hold != 0}))
+                .map(|row| {
+                    serde_json::json!({
+                        "id": row.id,
+                        "created_at": row.created_at,
+                        "legal_hold": row.legal_hold != 0
+                    })
+                })
                 .collect();
             JsonResponseDefinition::json(
                 serde_json::json!({"artifacts": artifacts, "next_cursor": next_cursor}),
                 200,
             )
-            .into_worker_response()
+            .into_response()
         }
-        (GovernanceRoute::DeleteArtifact { artifact_id, .. }, Method::Delete) => {
+        (GovernanceRoute::DeleteArtifact { artifact_id, .. }, HttpMethod::Delete) => {
             match hard_delete_permanent(&storage, org, artifact_id).await? {
                 HardDeleteOutcome::Deleted => {
-                    emit_artifact_deleted(ctx, env, org, artifact_id);
-                    build_delete_response().into_worker_response()
+                    emit_artifact_deleted(env, org, artifact_id);
+                    build_delete_response().into_response()
                 }
                 HardDeleteOutcome::NotFound => {
                     json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404)
@@ -176,25 +180,24 @@ pub(crate) async fn governance_route(
         }
         (
             GovernanceRoute::LegalHold { artifact_id, .. },
-            method @ (Method::Put | Method::Delete),
+            method @ (HttpMethod::Put | HttpMethod::Delete),
         ) => {
-            let placing = method == Method::Put;
+            let placing = matches!(method, HttpMethod::Put);
             let update = database
-                .prepare("UPDATE artifacts SET legal_hold = ? WHERE id = ? AND org_id = (SELECT id FROM orgs WHERE slug = ?)")
-                .bind(&[
-                    JsValue::from_f64(if placing { 1.0 } else { 0.0 }),
-                    JsValue::from_str(artifact_id),
-                    JsValue::from_str(org),
-                ])?
-                .run()
+                .execute(
+                    SqlStatement::new(
+                        "UPDATE artifacts SET legal_hold = ? WHERE id = ? AND org_id = (SELECT id FROM orgs WHERE slug = ?)",
+                    )
+                    .bind_i64(if placing { 1 } else { 0 })
+                    .bind_str(artifact_id)
+                    .bind_str(org),
+                )
                 .await?;
-            let changed = update.meta()?.and_then(|meta| meta.changes).unwrap_or(0);
-            if changed == 0 {
+            if update.rows_affected == 0 {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
             }
             storage
                 .execute_batch(vec![governance_audit_statement(
-                    database,
                     org,
                     if placing {
                         governance::AuditEventType::LegalHoldPlaced
@@ -202,17 +205,17 @@ pub(crate) async fn governance_route(
                         governance::AuditEventType::LegalHoldReleased
                     },
                     artifact_id,
-                )?])
+                )])
                 .await
-                .map_err(|error| worker::Error::RustError(error.to_string()))?;
-            build_delete_response().into_worker_response()
+                .map_err(|error| EngineError::new(error.to_string()))?;
+            build_delete_response().into_response()
         }
-        (GovernanceRoute::SweepOrphans { .. }, Method::Post) => {
+        (GovernanceRoute::SweepOrphans { .. }, HttpMethod::Post) => {
             let orphans = database
-                .prepare("SELECT content_hash FROM blobs WHERE ref_count <= 0")
-                .all()
-                .await?
-                .results::<OrphanRow>()?;
+                .query_all::<OrphanRow>(SqlStatement::new(
+                    "SELECT content_hash FROM blobs WHERE ref_count <= 0",
+                ))
+                .await?;
             let mut removed = 0usize;
             for orphan in orphans {
                 let locks = match storage
@@ -221,16 +224,16 @@ pub(crate) async fn governance_route(
                 {
                     Ok(locks) => locks,
                     Err(store::StoreError::Contention) => return retryable_contention_response(),
-                    Err(error) => return Err(worker::Error::RustError(error.to_string())),
+                    Err(error) => return Err(EngineError::new(error.to_string())),
                 };
                 let result = release_blob_if_unreferenced(&storage, &orphan.content_hash).await;
                 let release = storage.release_content_locks(&locks).await;
                 result?;
-                release.map_err(|error| worker::Error::RustError(error.to_string()))?;
+                release.map_err(|error| EngineError::new(error.to_string()))?;
                 removed += 1;
             }
             JsonResponseDefinition::json(serde_json::json!({"removed": removed}), 200)
-                .into_worker_response()
+                .into_response()
         }
         _ => not_found_response(),
     }
