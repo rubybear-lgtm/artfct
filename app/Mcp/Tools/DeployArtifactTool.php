@@ -100,6 +100,8 @@ final class DeployArtifactTool extends Tool
             'entrypoint' => ['nullable', 'string', 'max:255'],
             'artifact_id' => ['nullable', 'string', 'max:128'],
             'base_version' => ['nullable', 'integer', 'min:1'],
+            'expected_sharing' => ['nullable', 'string', 'in:private,team,public'],
+            'expected_title' => ['nullable', 'string', 'max:200'],
             'mode' => ['nullable', 'string', 'in:replace,patch'],
             'remove' => ['nullable', 'array', 'max:'.self::MAX_BUNDLE_FILES],
             'remove.*' => ['required', 'string', 'max:255'],
@@ -154,6 +156,9 @@ final class DeployArtifactTool extends Tool
         $baseVersion = isset($validated['base_version']) ? (int) $validated['base_version'] : null;
         if ($baseVersion !== null && ! $versionPublish) {
             return McpErrorResponse::error('`base_version` only applies when `artifact_id` is given.', 'invalid_request');
+        }
+        if ($versionPublish && $baseVersion === null) {
+            return McpErrorResponse::error('Updating an existing artifact requires `base_version`. Call `get_artifact` to read the current version first.', 'invalid_request', false, 'get_artifact');
         }
 
         $mode = $validated['mode'] ?? 'replace';
@@ -298,6 +303,8 @@ final class DeployArtifactTool extends Tool
                 dbGiven: $dbGiven,
                 mode: $mode,
                 remove: $remove,
+                expectedSharing: $validated['expected_sharing'] ?? null,
+                expectedTitle: $validated['expected_title'] ?? null,
             ));
         } catch (PublishFailedException $exception) {
             return McpErrorResponse::error(
@@ -340,7 +347,7 @@ final class DeployArtifactTool extends Tool
         }
 
         if ($versionPublish) {
-            $result['base_version_checked'] = $baseVersion !== null;
+            $result['base_version_checked'] = true;
         }
 
         return Response::structured($result);
@@ -390,7 +397,9 @@ final class DeployArtifactTool extends Tool
             'entrypoint' => $schema->string()->max(255)->description('Path of the file people open first; defaults to `index.html`. Must be one of `files`. Use `README.md` (or another `.md`/`.markdown` path) to publish markdown.')->nullable(),
             'artifact_id' => $schema->string()->max(128)->description('To update an artifact you published before, pass its id; this publishes a new version with the same link instead of a new artifact. Omitted title, description, sharing, edit_access and collection keep their previous values.')->nullable(),
             'artifact_type' => $schema->string()->enum(ArtifactType::values())->description('What this is: report, table, document, mockup, slide_deck, dashboard, post, design_system or other. Optional; inferred from the content when omitted, and a later version keeps a type you declared.')->nullable(),
-            'base_version' => $schema->integer()->min(1)->description('Optional. With `artifact_id`: the version your change is built on (from get_artifact or read_artifact). When omitted, the publish overwrites without a conflict check and the response sets base_version_checked to false. When given and the artifact has moved on, nothing is published and a stale_base error returns live_version; read that version with read_artifact and format source, or use edit_artifact. A base_version ahead of the live version is rejected as invalid_request.')->nullable(),
+            'base_version' => $schema->integer()->min(1)->description('Required with `artifact_id`: the version your change is built on (from get_artifact or read_artifact). Enforced atomically by the Worker; if the artifact moved on, nothing is published and stale_base returns live_version.')->nullable(),
+            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('With `artifact_id`: required (`"public"`) when overwriting a live `public` artifact so public edits are explicitly confirmed.')->nullable(),
+            'expected_title' => $schema->string()->max(200)->description('Optional with `artifact_id` and `expected_sharing: "public"`: confirms the live public artifact title matches before overwriting.')->nullable(),
             'mode' => $schema->string()->enum(['replace', 'patch'])->description('With `artifact_id`: `replace` (default) replaces the whole bundle; `patch` carries over unchanged files and only adds/overwrites `files` and deletes paths in `remove`.')->nullable(),
             'remove' => $schema->array()->items($schema->string()->max(255))->max(self::MAX_BUNDLE_FILES)->description('With `artifact_id` and `mode: "patch"`: relative file paths to remove from the bundle (cannot remove the entrypoint without replacing it).')->nullable(),
             'sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Who can open it: team (default, everyone on your team), private (only you and team admins) or public (anyone with the link). A version published with `artifact_id` never changes sharing.')->nullable(),

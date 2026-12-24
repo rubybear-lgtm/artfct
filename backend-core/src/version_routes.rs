@@ -439,6 +439,43 @@ async fn get_one_version<D: SqlDb, B: BlobStore>(
     JsonResponseDefinition::json(build_artifact_version(&row, current_version), 200).into_response()
 }
 
+/// Enforces explicit confirmation before overwriting a live `public` artifact.
+/// `team` and `private` artifacts require no extra confirmation.
+pub(crate) fn check_public_overwrite_guard(
+    live_sharing: Sharing,
+    live_title: Option<&str>,
+    expected_sharing: Option<&str>,
+    expected_title: Option<&str>,
+) -> std::result::Result<(), (String, Value)> {
+    if live_sharing != Sharing::Public {
+        return Ok(());
+    }
+    if expected_sharing != Some("public") {
+        return Err((
+            "This artifact is shared publicly. Pass expected_sharing: \"public\" to confirm overwriting a live public page.".to_string(),
+            serde_json::json!({
+                "reason": "public_overwrite_requires_confirmation",
+                "live_sharing": "public",
+                "live_title": live_title,
+            }),
+        ));
+    }
+    if let Some(expected) = expected_title {
+        if live_title.unwrap_or("") != expected {
+            return Err((
+                "expected_title does not match the live public artifact title.".to_string(),
+                serde_json::json!({
+                    "reason": "public_overwrite_requires_confirmation",
+                    "live_sharing": "public",
+                    "live_title": live_title,
+                    "expected_title": expected,
+                }),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Merges a partial patch (`patch_files` + `remove` paths) onto an existing
 /// version's `PermanentManifest`, returning a validated `(PermanentManifest, bundle_hash)`
 /// by reusing `validate_permanent_manifest`. Untouched files retain their exact
@@ -759,19 +796,76 @@ async fn create_version<E: EngineEnv>(
         "INSERT OR REPLACE INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)",
         "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id, path) DO UPDATE SET content_hash = EXCLUDED.content_hash, content_type = EXCLUDED.content_type, size_bytes = EXCLUDED.size_bytes",
     );
+    let requested_base_version: Option<u32> = match raw.get("base_version") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v >= 1)
+        {
+            Some(v) => Some(v),
+            None => {
+                return json_error(
+                    ErrorCode::ValidationFailed,
+                    "`base_version` must be a positive integer.",
+                    422,
+                );
+            }
+        },
+    };
+    let expected_sharing = raw
+        .get("expected_sharing")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let expected_title = raw
+        .get("expected_title")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
     let operation: EngineResult<EngineResponse> = async {
+        let Some(locked_artifact) = live_artifact(env, &artifact_org, artifact_id).await? else {
+            return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+        };
+        let locked_tier = sharing::honoured_tier(env, locked_artifact.tier.clone());
+        let locked_sharing = Sharing::from_tier(&locked_tier);
+        let live_version = locked_artifact.current_version.max(1) as u32;
+        if let Some(base_version) = requested_base_version {
+            if base_version != live_version {
+                let mut definition = build_error_response(
+                    ErrorCode::StaleBase,
+                    "The artifact is not at the version this publish was built on.",
+                    409,
+                );
+                definition.body["error"]["details"] = serde_json::json!({
+                    "base_version": base_version,
+                    "live_version": live_version,
+                });
+                return definition.into_response();
+            }
+        }
+        if let Err((message, details)) = check_public_overwrite_guard(
+            locked_sharing,
+            locked_artifact.title.as_deref(),
+            expected_sharing.as_deref(),
+            expected_title.as_deref(),
+        ) {
+            let mut definition = build_error_response(ErrorCode::VersionConflict, &message, 409);
+            definition.body["error"]["details"] = details;
+            return definition.into_response();
+        }
+
         let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
-        if content_hash == artifact.content_hash {
+        if content_hash == locked_artifact.content_hash {
             return JsonResponseDefinition::json(
                 build_version_response(
                     artifact_id,
                     &base_url,
-                    artifact.current_version.max(1) as u32,
+                    live_version,
                     false,
                     Vec::new(),
                     tier,
-                    sharing,
-                    artifact.title.as_deref(),
+                    locked_sharing,
+                    locked_artifact.title.as_deref(),
                 ),
                 200,
             )
@@ -1517,5 +1611,42 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn public_overwrite_guard_requires_confirmation_only_for_public_artifacts() {
+        assert!(check_public_overwrite_guard(Sharing::Team, Some("Memo"), None, None).is_ok());
+        assert!(check_public_overwrite_guard(Sharing::Private, Some("Draft"), None, None).is_ok());
+
+        let err = check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None)
+            .expect_err("public overwrite without confirmation must fail");
+        assert_eq!(err.1["live_sharing"], "public");
+        assert_eq!(err.1["live_title"], "Launch");
+
+        assert!(
+            check_public_overwrite_guard(Sharing::Public, Some("Launch"), Some("team"), None)
+                .is_err()
+        );
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            None
+        )
+        .is_ok());
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            Some("Other")
+        )
+        .is_err());
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            Some("Launch")
+        )
+        .is_ok());
     }
 }

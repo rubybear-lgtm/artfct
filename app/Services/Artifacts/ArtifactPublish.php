@@ -48,5 +48,7 @@ final class ArtifactPublish
         public string $mode = 'replace',
         /** @var list<string> */
         public array $remove = [],
+        public ?string $expectedSharing = null,
+        public ?string $expectedTitle = null,
     ) {}
 }

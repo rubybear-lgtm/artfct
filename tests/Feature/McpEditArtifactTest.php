@@ -291,7 +291,7 @@ test('a version published without a title returns the title the artifact keeps',
     ], 201)]);
 
     callEditTool($token, 'deploy_artifact', array_filter([
-        'html' => '<title>Guessed from HTML</title><p>x</p>', 'artifact_id' => EDIT_ARTIFACT_ID, 'title' => $sent,
+        'html' => '<title>Guessed from HTML</title><p>x</p>', 'artifact_id' => EDIT_ARTIFACT_ID, 'base_version' => 1, 'title' => $sent,
     ]))->assertJsonPath('result.structuredContent.title', $expected);
 })->with([
     'kept title' => ['Release ledger', null, 'Release ledger'],

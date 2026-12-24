@@ -4,7 +4,6 @@ namespace App\Services\Artifacts;
 
 use App\Enums\LicenseStatus;
 use App\Mcp\Support\McpTelemetry;
-use App\Mcp\Support\McpTimestamp;
 use App\Models\Collection;
 use App\Services\Billing\BundleTooLargeException;
 use App\Services\Billing\PlanGate;
@@ -92,10 +91,6 @@ final class ArtifactPublisher
             $this->fail($command, 'public_sharing_disabled', 'Public sharing is disabled for this workspace.');
         }
 
-        if ($command->baseVersion !== null) {
-            $this->checkBaseVersion($command, $baseUrl, $token);
-        }
-
         try {
             $payload = [
                 'thumbnail' => 'https://artfct.dev/og-image.svg',
@@ -133,10 +128,21 @@ final class ArtifactPublisher
 
             // A new version keeps the artifact's existing sharing, so those
             // fields are deliberately absent from a version request.
-            if ($versionPublish && $command->mode === 'patch') {
-                $payload['mode'] = 'patch';
-                if ($command->remove !== []) {
-                    $payload['remove'] = array_values($command->remove);
+            if ($versionPublish) {
+                if ($command->baseVersion !== null) {
+                    $payload['base_version'] = $command->baseVersion;
+                }
+                if ($command->expectedSharing !== null) {
+                    $payload['expected_sharing'] = $command->expectedSharing;
+                }
+                if ($command->expectedTitle !== null) {
+                    $payload['expected_title'] = $command->expectedTitle;
+                }
+                if ($command->mode === 'patch') {
+                    $payload['mode'] = 'patch';
+                    if ($command->remove !== []) {
+                        $payload['remove'] = array_values($command->remove);
+                    }
                 }
             }
 
@@ -209,6 +215,24 @@ final class ArtifactPublisher
         }
 
         if ($versionPublish && $created->status() === 409) {
+            $errorCode = $created->json('error.code');
+            $details = is_array($created->json('error.details')) ? $created->json('error.details') : [];
+            if ($errorCode === 'stale_base') {
+                $liveVersion = (int) ($details['live_version'] ?? 0);
+                $baseVersion = (int) ($command->baseVersion ?? 0);
+                if ($liveVersion > 0 && $baseVersion > $liveVersion) {
+                    $this->fail($command, 'invalid_request', "base_version {$baseVersion} is ahead of the live version {$liveVersion}. Read the live version with read_artifact or get_artifact, then publish with that version as base_version.", false, 'get_artifact', ['artifact_id' => $artifactIdInput, 'base_version' => $baseVersion, 'live_version' => $liveVersion], $artifactIdInput);
+                }
+                $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                    'artifact_id' => $artifactIdInput,
+                    'base_version' => $baseVersion,
+                    'live_version' => $liveVersion,
+                    'current_version' => $liveVersion,
+                ], $artifactIdInput);
+            }
+            if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
+                $this->fail($command, 'public_overwrite_requires_confirmation', (string) ($created->json('error.message') ?? 'Updating a live public artifact requires expected_sharing: "public".'), false, 'get_artifact', $details, $artifactIdInput);
+            }
             $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $artifactIdInput);
         }
 
@@ -285,49 +309,6 @@ final class ArtifactPublisher
         }
 
         return $command->artifactId === null || $command->titleProvided ? $command->title : null;
-    }
-
-    /**
-     * Read-before-write: refuse when the live version moved on since the
-     * caller read it, so a stale copy cannot silently replace newer work.
-     *
-     * @throws PublishFailedException
-     */
-    private function checkBaseVersion(ArtifactPublish $command, string $baseUrl, string $token): void
-    {
-        $artifactIdInput = $command->artifactId;
-        $baseVersion = $command->baseVersion;
-
-        try {
-            $live = Http::withToken($token)->get($baseUrl.'/v1/artifacts/'.$artifactIdInput);
-        } catch (\Throwable $exception) {
-            report($exception);
-            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, [], $artifactIdInput);
-        }
-
-        /** @var Response $live */
-        if (in_array($live->status(), [403, 404], true)) {
-            $this->fail($command, 'artifact_not_found', 'That artifact was not found in the authenticated workspace.', false, null, [], $artifactIdInput);
-        }
-
-        if (! $live->successful()) {
-            $this->fail($command, 'deployment_rejected', 'The artifact service could not check the current version.', true, null, [], $artifactIdInput);
-        }
-
-        $liveVersion = (int) $live->json('version');
-        if ($baseVersion > $liveVersion) {
-            $this->fail($command, 'invalid_request', "base_version {$baseVersion} is ahead of the live version {$liveVersion}. Read the live version with read_artifact or get_artifact, then publish with that version as base_version.", false, 'get_artifact', ['artifact_id' => $artifactIdInput, 'base_version' => $baseVersion, 'live_version' => $liveVersion], $artifactIdInput);
-        }
-
-        if ($liveVersion !== $baseVersion) {
-            $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
-                'artifact_id' => $artifactIdInput,
-                'base_version' => $baseVersion,
-                'live_version' => $liveVersion,
-                'current_version' => $liveVersion,
-                'updated_at' => McpTimestamp::format($live->json('updated_at')),
-            ], $artifactIdInput);
-        }
     }
 
     /**
