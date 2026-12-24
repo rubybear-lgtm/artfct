@@ -27,7 +27,8 @@ final class RealPolisClient implements PolisClientContract
 
     public function authenticateWithCode(string $code, string $tenant, string $product): AuthKitProfile
     {
-        $baseUrl = $this->baseUrl();
+        $publicUrl = $this->baseUrl();
+        $baseUrl = rtrim((string) config('services.polis.internal_url'), '/') ?: $publicUrl;
 
         $token = Http::asForm()->acceptJson()->timeout(20)->post($baseUrl.'/api/oauth/token', [
             'grant_type' => 'authorization_code',

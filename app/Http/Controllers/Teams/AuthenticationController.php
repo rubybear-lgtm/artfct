@@ -141,7 +141,7 @@ class AuthenticationController extends Controller
                 throw ValidationException::withMessages(['directory' => __('This organization already has a directory. Remove it first.')]);
             }
 
-            $directory = $polis->createDirectory($team->slug, $team->name, route('webhooks.polis'), $webhookSecret);
+            $directory = $polis->createDirectory($team->slug, $team->name, config('services.polis.webhook_url') ?: route('webhooks.polis'), $webhookSecret);
         } catch (RequestException|ConnectionException|\RuntimeException) {
             throw ValidationException::withMessages(['directory' => __('Polis could not create the directory. Check that it is running, then try again.')]);
         }

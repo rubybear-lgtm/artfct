@@ -83,6 +83,11 @@ return [
 
     'polis' => [
         'base_url' => env('POLIS_BASE_URL'),
+        // Where this app itself reaches Polis, and where Polis reaches this
+        // app, when their public addresses do not work from inside the network.
+        // Browsers always use base_url.
+        'internal_url' => env('POLIS_INTERNAL_URL'),
+        'webhook_url' => env('POLIS_WEBHOOK_URL'),
         'api_key' => env('POLIS_API_KEY'),
         'client_secret_verifier' => env('POLIS_CLIENT_SECRET_VERIFIER'),
         'webhook_secret' => env('POLIS_WEBHOOK_SECRET'),

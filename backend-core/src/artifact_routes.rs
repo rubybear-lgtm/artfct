@@ -1,8 +1,8 @@
 use super::*;
 use crate::artifact_origin::{
-    access_token_cookie, access_token_from_cookie, app_frame_ancestor, legacy_bare_host_decision,
-    parse_isolated_hostname, token_opens_private, verified_token_viewer, verify_access_token,
-    LegacyBareHostDecision,
+    access_token_cookie, access_token_from_cookie, app_frame_ancestor, artifacts_are_cross_site,
+    legacy_bare_host_decision, parse_isolated_hostname, token_opens_private, verified_token_viewer,
+    verify_access_token, LegacyBareHostDecision,
 };
 use crate::auth::{access_token_user_revoked, user_revoked, UserRevocation, REVOKED_OUTRIGHT};
 use crate::markdown::maybe_render_markdown_response;
@@ -1091,7 +1091,11 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
         if let Some(token) = query_token.as_deref() {
             let secret = artifact_token_secret(env);
             if verify_access_token(secret.as_deref(), token, artifact_id, now) {
-                if let Some(cookie) = access_token_cookie(token, now) {
+                let cross_site = artifacts_are_cross_site(
+                    env.var(APP_ORIGIN_ENV).as_deref(),
+                    &artifact_origin_suffix(env),
+                );
+                if let Some(cookie) = access_token_cookie(token, now, cross_site) {
                     response.append_header("Set-Cookie", cookie);
                 }
             }

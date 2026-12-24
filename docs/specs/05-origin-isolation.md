@@ -29,7 +29,7 @@ Two levels (`<id>.artifacts.<tenant>.artfct.dev`) would need Advanced Certificat
 
 ### Serving
 
-- Artifact origins never receive the console session cookie. A valid signed token in the root document URL is exchanged for a short-lived, host-only `artfct_access` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`) so same-artifact subresources can load; that cookie is not scoped to sibling artifacts or the console.
+- Artifact origins never receive the console session cookie. A valid signed token in the root document URL is exchanged for a short-lived, host-only `artfct_access` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`) so same-artifact subresources can load. A self-hosted deployment that keeps artifacts on a different registrable domain from the app gets `SameSite=None; Partitioned` instead, because a browser withholds a `Strict` cookie from a cross-site frame. That cookie is not scoped to sibling artifacts or the console.
 - Access is granted by a **short-lived signed token** in the URL or an `Authorization` header, minted by the control plane, scoped to one artifact.
 - The console origin and artifact origins share nothing: no cookie domain, no `postMessage` handler, no CORS allowance.
 

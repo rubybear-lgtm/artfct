@@ -6,6 +6,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Rules\PublicHttpsUrl;
 use App\Services\Billing\EnterpriseLicenseService;
+use App\Services\Polis\RealPolisClient;
 use App\Support\SelfHosted;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -111,6 +112,27 @@ test('a directory is created once and its token is shown once', function () {
     $later->assertInertia(fn (Assert $inertia) => $inertia->where('directories', [['name' => 'Acme', 'endpoint' => 'https://polis.test/api/scim/v2.0/d1']]));
 
     test()->actingAs($admin)->post(route('teams.authentication.directory.store', $team))->assertSessionHasErrors('directory');
+});
+
+test('the app and Polis can reach each other on internal addresses while browsers use the public one', function () {
+    [$team, $admin] = licensedTeam();
+    config(['services.polis.internal_url' => 'http://polis.internal:5225/', 'services.polis.webhook_url' => 'http://web.internal:8080/webhooks/polis']);
+    Http::fake([
+        'polis.internal:5225/api/v1/dsync*' => fn (Request $request) => Http::response(['data' => $request->method() === 'POST' ? ['id' => 'd1', 'name' => 'Acme', 'scim' => ['endpoint' => 'https://polis.test/api/scim/v2.0/d1', 'secret' => 's']] : []]),
+        'polis.internal:5225/api/oauth/token' => Http::response(['access_token' => 'tok']),
+        'polis.internal:5225/api/oauth/userinfo' => Http::response(['id' => 'idp-1', 'email' => 'ada@acme.test']),
+        '*' => Http::response(null, 500),
+    ]);
+
+    test()->actingAs($admin)->post(route('teams.authentication.directory.store', $team))->assertSessionHasNoErrors();
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'POST' && $request['webhook_url'] === 'http://web.internal:8080/webhooks/polis');
+
+    $client = new RealPolisClient;
+    expect($client->authorizationUrl('acme', 'artfct', 'https://app.test/callback', 'state'))->toStartWith('https://polis.test/')
+        ->and($client->authenticateWithCode('code', 'acme', 'artfct')->email)->toBe('ada@acme.test');
+
+    config(['services.polis.client_secret_verifier' => null]);
+    expect(fn () => $client->authenticateWithCode('code', 'acme', 'artfct'))->toThrow(RuntimeException::class);
 });
 
 test('removing a directory deletes it at Polis', function () {
