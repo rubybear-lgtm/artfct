@@ -85,6 +85,16 @@ export function accessToken(id, user) {
     return `${claims}.${signature}`;
 }
 
+/** A database token like the ones the engine gives a page for five minutes. */
+export function databaseToken(id, user, role) {
+    const expiry = Math.floor(Date.now() / 1000) + 300;
+    const signature = createHmac('sha256', env.ARTFCT_ARTIFACT_TOKEN_SECRET)
+        .update(`db.${id}.${expiry}.${user}.${role}`)
+        .digest('hex');
+
+    return `${expiry}.${user}.${role}.${signature}`;
+}
+
 export async function mcp(tool, args = {}) {
     const response = await request('/mcp', {
         method: 'POST',
@@ -246,7 +256,7 @@ export async function connectTool(page) {
 }
 
 /** Publishes a page whose text exists only after its script has run. */
-export async function publish(title, text, sharing = 'team') {
+export async function publish(title, text, sharing = 'team', db = undefined) {
     const script = `
         const add = (line) => document.body.append(Object.assign(document.createElement('p'), { textContent: line }));
         add(${JSON.stringify(text)});
@@ -255,6 +265,7 @@ export async function publish(title, text, sharing = 'team') {
     const result = await mcp('deploy_artifact', {
         title,
         sharing,
+        db,
         files: [
             {
                 path: 'index.html',

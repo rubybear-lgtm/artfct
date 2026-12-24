@@ -44,10 +44,15 @@ engine:
     trustedProxies: 10.244.0.0/16
 
 networkPolicy:
-    appEgress: &database
-        - to: [{ ipBlock: { cidr: 10.224.0.0/12 } }]
+    appEgress:
+        - &database
+          to: [{ ipBlock: { cidr: 10.224.0.0/12 } }]
           ports: [{ port: 5432 }]
-    polisEgress: *database
+    polisEgress:
+        - *database
+        # Replace this example IP with your identity provider's HTTPS endpoints.
+        - to: [{ ipBlock: { cidr: 192.0.2.10/32 } }]
+          ports: [{ port: 443 }]
     engineEgress:
         - to: [{ ipBlock: { cidr: 10.224.0.0/12 } }]
           ports: [{ port: 5432 }]

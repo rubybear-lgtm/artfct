@@ -112,7 +112,8 @@ renderer:
     # kernel.apparmor_restrict_unprivileged_userns=0.
     nodeSelector: {}
 
-# SAML and SCIM. Turn it off if people only use passwords or OpenID Connect.
+# Local sign-in needs Polis for SAML, OpenID Connect, invitations and SCIM.
+# Disable the bundled service only if you use WorkOS or run Polis separately.
 polis:
     enabled: true
     # The name the identity provider and browsers use, such as sso.company.com.

@@ -36,19 +36,42 @@ https://{$ARTFCT_ARTIFACT_HOST} {
 	header -Server
 	header Strict-Transport-Security "max-age=31536000"
 
+	# Links and sessions issued inside are worth nothing here. The engine sees
+	# every visitor as anonymous, so it serves only public artifacts.
 	@artifact {
 		method GET HEAD
 		path /p/*
 	}
-	@data path /__artfct/db/*
 	handle @artifact {
+		uri query -token
 		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
 			header_up -Authorization
+			header_up -Cookie
 		}
+	}
+
+	@data_session {
+		method GET
+		path /__artfct/db/session
+	}
+	handle @data_session {
+		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
+			header_up -Authorization
+			header_up -Cookie
+		}
+	}
+
+	# A public page reads its data with the anonymous token that the session
+	# gave it. The header is rebuilt from the match, so a second one is dropped.
+	@data {
+		method GET
+		path /__artfct/db/*
+		header_regexp anonymous Authorization "^Bearer ([0-9]+\.anon\.reader\.[0-9a-f]+)$"
 	}
 	handle @data {
 		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
-			header_up -Authorization
+			header_up Authorization "Bearer {re.anonymous.1}"
+			header_up -Cookie
 		}
 	}
 	respond 404

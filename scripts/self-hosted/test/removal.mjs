@@ -95,13 +95,24 @@ await journey(async (open) => {
     check('the admin still signs in with a password', true, true);
     state.adminSession = await admin.context().cookies(APP);
     await connectTool(admin);
+    // Teams get artifact data from /ops, which a self-hosted deployment turns off.
+    sql(
+        "insert into feature_releases(key,environment,state,selected_team_ids,created_at,updated_at) values('artifact-db','production','released','[]',now(),now())",
+    );
+    const rows = (text) => ({
+        collections: { notes: {} },
+        seed: [{ collection: 'notes', doc_id: 'first', body: { text } }],
+    });
     state.publicPage = await publish(
         'Public notice',
         'Clinics close at noon on Friday.',
         'public',
+        rows('Open again on Monday'),
     );
     state.teamPage = await publish(
         'Team plan',
         'Move the booking desk in May.',
+        'team',
+        rows('Budget is not approved'),
     );
 });

@@ -10,8 +10,12 @@ network. Artfct runs from three images, and nothing in it needs the internet.
 | `artfct-renderer` | A sealed Chromium that reads artifacts so search can find their text |
 
 You bring PostgreSQL 17 with `pgvector`, and a bucket on S3, Azure Blob
-Storage, Google Cloud Storage or an S3-compatible server such as MinIO. SAML
-and SCIM also need Polis (`boxyhq/jackson`), which the chart installs.
+Storage, Google Cloud Storage or an S3-compatible server such as MinIO.
+
+The chart installs Polis (`boxyhq/jackson`) by default. Local sign-in uses it
+for SAML, OpenID Connect, invitations and SCIM. Passwords alone let the first
+admin sign in but provide no way to add people. Set `polis.enabled: false`
+only if you use WorkOS or configure a separate Polis instance.
 
 ## Try it on one machine
 
@@ -72,6 +76,8 @@ and `/mcp` answers 403 to other addresses.
 **Split.** Point public DNS at the `dmz` service and internal DNS at `proxy`,
 under the same names. The internet side uses `Caddyfile.dmz`, which refuses
 sign-in, settings, MCP, the API and every route that is not on its list.
+It also ignores links, cookies and tokens issued inside, so a signed link to a
+team artifact does not open from the internet.
 
 ### Load balancers and Ingress controllers
 
@@ -94,6 +100,10 @@ one yourself.
    `eks.yaml`, `aks.yaml`, `gke.yaml` or `on-prem.yaml`, which also covers
    OpenShift. Each one uses the cloud's workload identity for storage, so no
    storage key is stored. `values.yaml` describes every setting.
+   In the cloud examples, replace `192.0.2.10/32` in `networkPolicy.polisEgress`
+   with the IP ranges for your identity provider's HTTPS endpoints. Polis needs
+   port 443 for SAML metadata URLs, OpenID Connect discovery and code exchange.
+   Keep the PostgreSQL rule on port 5432.
 2. Create the Secrets below and the TLS Secret.
 3. Put the renderer's seccomp profile on each node, as described under
    [Renderer](#renderer).
