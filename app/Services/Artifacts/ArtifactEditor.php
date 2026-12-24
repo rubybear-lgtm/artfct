@@ -42,6 +42,8 @@ final class ArtifactEditor
         string $ip,
         string $userAgent,
         ?string $clientName,
+        ?string $expectedSharing = null,
+        ?string $expectedTitle = null,
     ): array {
         try {
             // The Worker knows the bundle's size and enforces its ceiling.
@@ -72,6 +74,8 @@ final class ArtifactEditor
                     'path' => $path,
                     'edits' => $edits,
                     'provenance' => $provenance,
+                    'expected_sharing' => $expectedSharing,
+                    'expected_title' => $expectedTitle,
                 ], fn (mixed $value): bool => $value !== null),
             );
         } catch (\Throwable $exception) {
@@ -153,6 +157,7 @@ final class ArtifactEditor
             $code === 'file_not_text' => new PublishFailedException('That file is not UTF-8 text, so it cannot be edited. Replace it with deploy_artifact.', 'file_not_text', false, 'deploy_artifact', [], $artifactId),
             $code === 'quota_exceeded' => new PublishFailedException('This workspace has reached a limit. Use get_usage to see which.', 'quota_exceeded', false, 'get_usage', [], $artifactId),
             $code === 'forbidden' => new PublishFailedException('You can only edit artifacts you own or that are shared with you for editing.', 'edit_forbidden', false, null, [], $artifactId),
+            $code === 'version_conflict' && ($details['reason'] ?? null) === 'public_overwrite_requires_confirmation' => new PublishFailedException((string) ($response->json('error.message') ?? 'Updating a live public artifact requires expected_sharing: "public".'), 'public_overwrite_requires_confirmation', false, 'get_artifact', $details, $artifactId),
             $code === 'version_conflict' => new PublishFailedException('Another version was being published at the same time. Check the live version with get_artifact, then retry.', 'version_conflict', true, 'get_artifact', [], $artifactId),
             $response->status() === 404 => new PublishFailedException('That artifact was not found in the authenticated workspace.', 'artifact_not_found', false, null, [], $artifactId),
             $response->status() === 413 => new PublishFailedException('The edited file or bundle would be too large.', 'payload_too_large', false, null, [], $artifactId),

@@ -29,6 +29,10 @@ struct EditRequest {
     edits: Vec<TextEdit>,
     #[serde(default)]
     provenance: Option<Value>,
+    #[serde(default)]
+    expected_sharing: Option<String>,
+    #[serde(default)]
+    expected_title: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -430,6 +434,14 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     let live_version = artifact.current_version.max(1) as u32;
     if live_version != base_version {
         return stale_base(base_version, live_version);
+    }
+    if let Err((message, details)) = crate::version_routes::check_public_overwrite_guard(
+        Sharing::from_tier(&artifact.tier),
+        artifact.title.as_deref(),
+        request.expected_sharing.as_deref(),
+        request.expected_title.as_deref(),
+    ) {
+        return error_with_details(ErrorCode::VersionConflict, &message, 409, details);
     }
     let Some(row) = load_version(storage.database, &artifact.row_id, base_version).await? else {
         return artifact_not_found();

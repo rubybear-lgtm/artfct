@@ -47,7 +47,7 @@ test('deploy_artifact with artifact_id publishes a new version through the versi
 
     $response = $this->withToken($token)->postJson('/mcp', [
         'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
-        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => $html, 'artifact_id' => $id]],
+        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => $html, 'artifact_id' => $id, 'base_version' => 1]],
     ])->assertOk();
 
     expect($response->json('result.isError'))->toBeFalse()
@@ -99,7 +99,7 @@ test('deploy_artifact reports created false when the bytes match the current ver
 
     $response = $this->withToken($token)->postJson('/mcp', [
         'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
-        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => '<p>same</p>', 'artifact_id' => $id]],
+        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => '<p>same</p>', 'artifact_id' => $id, 'base_version' => 2]],
     ])->assertOk();
 
     expect($response->json('result.structuredContent.created'))->toBeFalse()
@@ -124,7 +124,7 @@ test('deploy_artifact maps a forbidden version publish to edit_forbidden', funct
 
     $response = $this->withToken($token)->postJson('/mcp', [
         'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
-        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => '<p>x</p>', 'artifact_id' => $id]],
+        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => '<p>x</p>', 'artifact_id' => $id, 'base_version' => 1]],
     ])->assertOk();
 
     $response->assertJsonPath('result.isError', true)
@@ -152,7 +152,7 @@ test('deploy_artifact maps a version conflict to a retryable error', function ()
 
     $this->withToken($token)->postJson('/mcp', [
         'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
-        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => '<p>x</p>', 'artifact_id' => $id]],
+        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => '<p>x</p>', 'artifact_id' => $id, 'base_version' => 1]],
     ])->assertOk()
         ->assertJsonPath('result.isError', true)
         ->assertJsonPath('result.content.0._meta.artfct.errorCode', 'version_conflict')
@@ -466,8 +466,13 @@ test('deploy_artifact refuses a stale base_version and returns the live version 
     $id = STABLE_ARTIFACT_ID;
     config(['services.worker.base_url' => 'https://worker.test']);
     Http::fake([
-        'worker.test/v1/artifacts/'.$id => Http::response(['id' => $id, 'version' => 4, 'updated_at' => '2026-10-13T10:00:00Z'], 200),
-        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response(['id' => $id, 'version' => 5], 201),
+        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response([
+            'error' => [
+                'code' => 'stale_base',
+                'message' => 'The artifact is not at the version this publish was built on.',
+                'details' => ['base_version' => 3, 'live_version' => 4],
+            ],
+        ], 409),
     ]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
@@ -480,8 +485,6 @@ test('deploy_artifact refuses a stale base_version and returns the live version 
         ->and($response->json('result.content.0._meta.artfct.details.live_version'))->toBe(4)
         ->and($response->json('result.content.0._meta.artfct.details.current_version'))->toBe(4)
         ->and($response->json('result.content.0._meta.artfct.details.base_version'))->toBe(3);
-
-    Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/versions'));
 });
 
 test('stale_base recovery exposes version provenance', function () {
@@ -510,6 +513,15 @@ test('stale_base recovery exposes version provenance', function () {
             ], 200);
         },
         'worker.test/v1/artifacts/'.$id.'/versions' => function (Request $request) use (&$liveVersion, &$versionCreatedAt, &$versionAgent, $id, $publishedAt) {
+            if (($request['base_version'] ?? null) !== $liveVersion) {
+                return Http::response([
+                    'error' => [
+                        'code' => 'stale_base',
+                        'message' => 'Stale base.',
+                        'details' => ['base_version' => $request['base_version'], 'live_version' => $liveVersion],
+                    ],
+                ], 409);
+            }
             $liveVersion = 4;
             $versionCreatedAt = $publishedAt;
             $versionAgent = $request['provenance']['agent'] ?? null;
@@ -559,7 +571,7 @@ test('stale_base recovery exposes version provenance', function () {
         ->and($retry->json('result.structuredContent.current_version'))->toBe(4);
 
     expect(Http::recorded(fn (Request $request): bool => $request->method() === 'POST'
-        && str_ends_with((string) $request->url(), '/v1/artifacts/'.$id.'/versions')))->toHaveCount(1);
+        && str_ends_with((string) $request->url(), '/v1/artifacts/'.$id.'/versions')))->toHaveCount(2);
 
     $recovery = $this->withToken($token)->postJson('/mcp', [
         'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call',
@@ -587,8 +599,13 @@ test('deploy_artifact rejects a base_version ahead of the live version', functio
     $id = STABLE_ARTIFACT_ID;
     config(['services.worker.base_url' => 'https://worker.test']);
     Http::fake([
-        'worker.test/v1/artifacts/'.$id => Http::response(['id' => $id, 'version' => 4, 'updated_at' => '2026-10-13T10:00:00Z'], 200),
-        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response(['id' => $id, 'version' => 5], 201),
+        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response([
+            'error' => [
+                'code' => 'stale_base',
+                'message' => 'Stale base.',
+                'details' => ['base_version' => 99, 'live_version' => 4],
+            ],
+        ], 409),
     ]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
@@ -598,8 +615,6 @@ test('deploy_artifact rejects a base_version ahead of the live version', functio
         ->and($response->json('result.content.0._meta.artfct.errorCode'))->toBe('invalid_request')
         ->and($response->json('result.content.0._meta.artfct.details.live_version'))->toBe(4)
         ->and($response->json('result.content.0.text'))->toContain('ahead of the live version');
-
-    Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/versions'));
 });
 
 test('deploy_artifact version publish omits title description so previous values are kept', function () {
@@ -618,7 +633,7 @@ test('deploy_artifact version publish omits title description so previous values
     ]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
-    $response = deployWithBase($token, ['html' => $html, 'artifact_id' => $id])->assertOk();
+    $response = deployWithBase($token, ['html' => $html, 'artifact_id' => $id, 'base_version' => 1])->assertOk();
 
     expect($response->json('result.isError'))->toBeFalse()
         ->and($response->json('result.structuredContent.created'))->toBeFalse()
@@ -651,6 +666,7 @@ test('deploy_artifact version publish sends title and description only when prov
     deployWithBase($token, [
         'html' => '<p>v3</p>',
         'artifact_id' => $id,
+        'base_version' => 2,
         'title' => 'Kept title',
         'description' => 'Kept description',
     ])->assertOk();
@@ -788,33 +804,29 @@ test('deploy_artifact publishes when base_version matches the live version', fun
         ->and($response->json('result.structuredContent.base_version_checked'))->toBeTrue();
 });
 
-test('deploy_artifact without base_version still publishes and says the base was not checked', function () {
+test('deploy_artifact without base_version fails closed on updates', function () {
     configureArtifactLinks();
 
     $team = Team::factory()->create(['slug' => 'rub-443-no-base']);
     $token = remoteMcpToken($team);
     $id = STABLE_ARTIFACT_ID;
     config(['services.worker.base_url' => 'https://worker.test']);
-    Http::fake([
-        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response([
-            'id' => $id, 'version' => 2, 'url' => "https://worker.test/p/{$id}/", 'created' => false, 'missing_files' => [],
-            'tier' => 'secure', 'sharing' => 'team',
-        ], 201),
-    ]);
+    Http::fake();
     app()->bind(UsageContract::class, FakeUsage::class);
 
     $response = deployWithBase($token, ['html' => '<p>x</p>', 'artifact_id' => $id])->assertOk();
 
-    expect($response->json('result.structuredContent.base_version_checked'))->toBeFalse();
-    Http::assertNotSent(fn (Request $request): bool => $request->method() === 'GET');
+    expect($response->json('result.isError'))->toBeTrue()
+        ->and($response->json('result.content.0._meta.artfct.errorCode'))->toBe('invalid_request');
+    Http::assertNothingSent();
 });
 
-test('deploy_artifact rejects base_version without artifact_id and hides a forbidden artifact as not found', function () {
+test('deploy_artifact rejects base_version without artifact_id and hides a missing artifact as not found', function () {
     $team = Team::factory()->create(['slug' => 'rub-443-base-misuse']);
     $token = remoteMcpToken($team);
     $id = STABLE_ARTIFACT_ID;
     config(['services.worker.base_url' => 'https://worker.test']);
-    Http::fake(['worker.test/v1/artifacts/'.$id => Http::response([], 403)]);
+    Http::fake(['worker.test/v1/artifacts/'.$id.'/versions' => Http::response([], 404)]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
     $misuse = deployWithBase($token, ['html' => '<p>x</p>', 'base_version' => 2])->assertOk();
