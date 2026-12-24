@@ -74,6 +74,13 @@ final class ArtifactViewedHandler
             'worker-event',
         );
 
+        // An AI tool reading a file, or someone opening an old version, sends
+        // this event only while auditing is on. Counting it as an open would
+        // make auditing change the search ranking.
+        if (($event['data']['audit_only'] ?? false) === true) {
+            return;
+        }
+
         $viewer = $viewerUserId !== null ? User::query()->find($viewerUserId) : null;
         $this->analytics->artifactViewed(
             $viewer ?? $actor,

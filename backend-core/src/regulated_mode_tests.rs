@@ -406,18 +406,29 @@ async fn user_revocation_and_denylist_errors_fail_closed_on_artifact_view() {
         .await
         .unwrap();
     assert_eq!(res_ok.status, 200);
-    let lines = reg_env.events.audit_lines.lock().unwrap();
-    assert_eq!(lines.len(), 1);
-    let parsed: Value = serde_json::from_str(&lines[0]).unwrap();
-    assert_eq!(parsed["event"], "artifact.viewed");
-    assert_eq!(parsed["version"], 2);
-    assert_eq!(parsed["ip"], "198.51.100.4");
+    {
+        let lines = reg_env.events.audit_lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        let parsed: Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(parsed["event"], "artifact.viewed");
+        assert_eq!(parsed["version"], 2);
+        assert_eq!(parsed["ip"], "198.51.100.4");
+        let signed = reg_env.events.signed_events.lock().unwrap();
+        assert_eq!(signed.len(), 1);
+        let signed_body: Value = serde_json::from_str(&signed[0].body).unwrap();
+        assert_eq!(signed_body["type"], "artifact.viewed");
+        assert_eq!(signed_body["data"]["version"], 2);
+        assert_eq!(signed_body["data"]["ip"], "198.51.100.4");
+        assert_eq!(signed_body["data"]["audit_only"], true);
+    }
+
+    let current = resolve_permanent_artifact(TEST_ARTIFACT_ID, None, None, &req, &reg_env)
+        .await
+        .unwrap();
+    assert_eq!(current.status, 200);
     let signed = reg_env.events.signed_events.lock().unwrap();
-    assert_eq!(signed.len(), 1);
-    let signed_body: Value = serde_json::from_str(&signed[0].body).unwrap();
-    assert_eq!(signed_body["type"], "artifact.viewed");
-    assert_eq!(signed_body["data"]["version"], 2);
-    assert_eq!(signed_body["data"]["ip"], "198.51.100.4");
+    let opened: Value = serde_json::from_str(&signed[1].body).unwrap();
+    assert!(opened["data"]["audit_only"].is_null());
 }
 
 #[test]
@@ -691,6 +702,7 @@ async fn a_credential_that_reads_an_artifacts_content_is_audited() {
             assert_eq!(line["ip"], "203.0.113.9");
             let exported: Value = serde_json::from_str(&sent[0].body).unwrap();
             assert_eq!(exported["type"], "artifact.viewed");
+            assert_eq!(exported["data"]["audit_only"], true);
             assert_eq!(exported["data"]["viewer_user_id"], line["actor"]);
             assert_eq!(exported["data"]["ip"], "203.0.113.9");
         }
