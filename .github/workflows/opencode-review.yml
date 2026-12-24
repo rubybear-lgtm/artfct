@@ -201,7 +201,7 @@ jobs:
           Use changed markup and styles as evidence. Browser timing, layout and contrast need enough visible inputs to support the claim.
           Leave server correctness and authorization to the other reviewers.' || failed=1
           fi
-          if grep -Eq '^(app/|backend/|config/|database/|routes/|tests/(Feature|Unit)/)' "$paths"; then
+          if grep -Eq '^(app/|backend(-core|-server)?/|config/|database/|routes/|tests/(Feature|Unit)/)' "$paths"; then
             review Backend "${BACKEND_MODEL:-$default_model}" \
               'Follow a changed input through Laravel or the Rust Worker to its response, stored state, or side effect.
           Check visible agreements between request and validator, schema and write path, or producer and consumer. Where relevant, distinguish addressable D1 rows from anonymous KV records.
@@ -209,7 +209,7 @@ jobs:
           A test finding needs a concrete behavior the assertion would miss, such as an assertion that still passes with the change reverted.
           Leave rendering and access-control violations to the other reviewers.' || failed=1
           fi
-          if grep -Eq '^(app/|backend/|config/|database/|routes/|resources/(js|views)/|scripts/|\.github/|composer\.|package(-lock)?\.|Cargo\.)' "$paths"; then
+          if grep -Eq '^(app/|backend(-core|-server)?/|config/|database/|routes/|resources/(js|views)/|scripts/|\.github/|composer\.|package(-lock)?\.|Cargo\.)' "$paths"; then
             review Security "${SECURITY_MODEL:-$default_model}" \
               'Defensive static review only. Trace the changed trust boundary, caller-controlled input, and the control the diff adds, removes, or weakens.
           Look for visible changes to ownership checks, credential or webhook verification, secret handling, and permission or route scope.

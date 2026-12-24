@@ -1,20 +1,20 @@
 use super::*;
 
-pub(crate) async fn require_org_credential(
+pub(crate) async fn require_org_credential<E: EngineEnv>(
     authorization: Option<&str>,
-    env: &Env,
-) -> Result<std::result::Result<OrgCredential, Response>> {
+    env: &E,
+) -> EngineResult<std::result::Result<OrgCredential, EngineResponse>> {
     match resolve_request_credential(authorization, env, Utc::now()).await {
         Ok(credential) => Ok(Ok(credential)),
         Err(error) => Ok(Err(credential_error_response(error)?)),
     }
 }
 
-pub(crate) async fn require_org_scope(
+pub(crate) async fn require_org_scope<E: EngineEnv>(
     authorization: Option<&str>,
-    env: &Env,
+    env: &E,
     required_scope: &str,
-) -> Result<std::result::Result<OrgCredential, Response>> {
+) -> EngineResult<std::result::Result<OrgCredential, EngineResponse>> {
     let credential = match require_org_credential(authorization, env).await? {
         Ok(credential) => credential,
         Err(refusal) => return Ok(Err(refusal)),
@@ -120,7 +120,7 @@ pub(crate) fn credential_has_scope(credential: &OrgCredential, required_scope: &
 /// wire response; `Missing` maps to 401 `authentication_required`, every
 /// other variant maps to 401 `unauthorized` (spec 07 DoD items 2, 5, 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CredentialError {
+pub enum CredentialError {
     Missing,
     Malformed,
     UnknownKey,
@@ -225,7 +225,7 @@ pub(crate) fn resolve_tenant_org(_raw: &Value, credential: &OrgCredential) -> St
     credential.org_id.clone()
 }
 
-pub(crate) fn denylist_kv_key(jti: &str) -> String {
+pub fn denylist_kv_key(jti: &str) -> String {
     format!("{DENYLIST_KV_PREFIX}{jti}")
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn rate_limit_kv_key_for_token(token_id: &str) -> String {
 /// Pure threshold check: `current_count` observed *before* this request, so
 /// the request that reaches exactly the limit is the one that gets
 /// rejected.
-pub(crate) fn rate_limit_allows(current_count: u32, limit: u32) -> bool {
+pub fn rate_limit_allows(current_count: u32, limit: u32) -> bool {
     current_count < limit
 }
 
@@ -246,17 +246,15 @@ pub(crate) fn rate_limit_allows(current_count: u32, limit: u32) -> bool {
 /// verification against the cached JWKS plus a live denylist check. The
 /// only network-shaped calls here are two KV reads (JWKS cache, denylist) —
 /// both edge-local, neither an origin round-trip to Laravel.
-pub(crate) async fn resolve_request_credential(
+pub(crate) async fn resolve_request_credential<E: EngineEnv>(
     authorization: Option<&str>,
-    env: &Env,
+    env: &E,
     now: chrono::DateTime<Utc>,
 ) -> std::result::Result<OrgCredential, CredentialError> {
     let token = extract_bearer_token(authorization)?;
 
     if let Some(expected) = env
         .var("ARTFCT_ORG_TOKEN")
-        .ok()
-        .map(|value| value.to_string())
         .filter(|value| !value.is_empty())
     {
         if constant_time_equal(token.as_bytes(), expected.as_bytes()) {
@@ -271,9 +269,6 @@ pub(crate) async fn resolve_request_credential(
     }
 
     let jwks = cached_jwks(env).await.ok_or(CredentialError::UnknownKey)?;
-    let kv = env
-        .kv(KV_BINDING)
-        .map_err(|_| CredentialError::UnknownKey)?;
     // Decoded exactly once — `claims` is threaded into `resolve_org_credential`
     // rather than re-decoding, so the denylist check below and the one
     // inside `resolve_org_credential` are provably checking the same `jti`,
@@ -282,20 +277,19 @@ pub(crate) async fn resolve_request_credential(
     let audience = env_string(env, "ARTFCT_JWT_AUDIENCE", "artfct-engine");
     let claims = decode_org_jwt(token, &jwks, now, &issuer, &audience)?;
     let jti = claims.jti.clone();
-    // Fail closed on KV errors (RUB-464): a revoked JWT must not authenticate
+    // Fail closed on auth-store errors (RUB-464): a revoked JWT must not authenticate
     // because the denylist was briefly unreachable. JWKS reads already deny.
-    let denylist_value = kv
-        .get(&denylist_kv_key(&jti))
-        .text()
+    let denylisted = env
+        .auth()
+        .is_jti_revoked(&jti)
         .await
         .map_err(|_| CredentialError::UnknownKey)?;
-    let denylisted = denylist_hit(Ok(denylist_value))?;
     resolve_org_credential(claims, |candidate_jti| candidate_jti == jti && denylisted)
 }
 
 /// Whether the denylist KV get indicates a hit. `Err` is fail-closed so a
 /// transient KV failure cannot revive a revoked credential (RUB-464).
-pub(crate) fn denylist_hit(
+pub fn denylist_hit(
     result: std::result::Result<Option<String>, ()>,
 ) -> std::result::Result<bool, CredentialError> {
     match result {
@@ -309,9 +303,8 @@ pub(crate) fn denylist_hit(
 /// JWKS into KV is an out-of-band concern (Laravel's `.well-known` endpoint
 /// plus a job that populates the cache), deliberately outside this
 /// function and outside the hot request path (spec 07 DoD item 10).
-pub(crate) async fn cached_jwks(env: &Env) -> Option<Jwks> {
-    let kv = env.kv(KV_BINDING).ok()?;
-    let raw = kv.get(JWKS_KV_KEY).text().await.ok().flatten()?;
+pub(crate) async fn cached_jwks<E: EngineEnv>(env: &E) -> Option<Jwks> {
+    let raw = env.auth().get_jwks().await.ok().flatten()?;
     parse_jwks(&raw)
 }
 
@@ -319,34 +312,21 @@ pub(crate) async fn cached_jwks(env: &Env) -> Option<Jwks> {
 /// (Workers KV has no compare-and-swap primitive) — an accepted race under
 /// heavy concurrent bursts from the same token, same tradeoff class as the
 /// eventual-consistency window already accepted for revocation.
-pub(crate) async fn check_and_increment_rate_limit(env: &Env, token_id: &str) -> Result<bool> {
-    check_and_increment_rate_limit_key(
-        env,
-        &rate_limit_kv_key_for_token(token_id),
-        RATE_LIMIT_MAX_PER_TOKEN,
-    )
-    .await
+pub(crate) async fn check_and_increment_rate_limit<E: EngineEnv>(
+    env: &E,
+    token_id: &str,
+) -> EngineResult<bool> {
+    env.auth()
+        .check_and_increment_rate_limit(
+            &rate_limit_kv_key_for_token(token_id),
+            RATE_LIMIT_MAX_PER_TOKEN,
+            RATE_LIMIT_WINDOW_SECONDS,
+        )
+        .await
+        .map_err(EngineError::new)
 }
 
-async fn check_and_increment_rate_limit_key(env: &Env, key: &str, limit: u32) -> Result<bool> {
-    let kv = env.kv(KV_BINDING)?;
-    let current = kv
-        .get(key)
-        .text()
-        .await?
-        .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(0);
-    if !rate_limit_allows(current, limit) {
-        return Ok(false);
-    }
-    kv.put(key, (current + 1).to_string())?
-        .expiration_ttl(RATE_LIMIT_WINDOW_SECONDS)
-        .execute()
-        .await?;
-    Ok(true)
-}
-
-pub(crate) fn credential_error_response(error: CredentialError) -> Result<Response> {
+pub(crate) fn credential_error_response(error: CredentialError) -> EngineResult<EngineResponse> {
     match error {
         CredentialError::Missing => json_error(
             ErrorCode::AuthenticationRequired,

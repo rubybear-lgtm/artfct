@@ -1,4 +1,4 @@
-//! Worker -> Laravel fire-and-forget event channel. Signed with
+//! Engine -> Laravel fire-and-forget event channel. Signed with
 //! `HMAC-SHA256(secret, timestamp + "." + rawBody)`; the receiver is
 //! `POST /internal/worker-events`. Best effort: a failed send is logged and
 //! dropped, never surfaced to the caller.
@@ -10,6 +10,7 @@ use uuid::Uuid;
 pub const EVENT_SECRET_ENV: &str = "ARTFCT_WORKER_EVENT_SECRET";
 pub const EVENT_URL_ENV: &str = "ARTFCT_WORKER_EVENT_URL";
 
+#[derive(Debug, Clone)]
 pub struct SignedEvent {
     pub body: String,
     pub timestamp: i64,
@@ -65,34 +66,12 @@ pub fn build_artifact_deleted_event(
     )
 }
 
-/// Sends the event; any failure is logged and dropped.
-pub async fn send(url: &str, event: SignedEvent) {
-    let result: worker::Result<()> = async {
-        let headers = worker::Headers::new();
-        headers.set("Content-Type", "application/json")?;
-        headers.set("X-Artfct-Timestamp", &event.timestamp.to_string())?;
-        headers.set("X-Artfct-Signature", &event.signature)?;
-        let mut init = worker::RequestInit::new();
-        init.with_method(worker::Method::Post)
-            .with_headers(headers)
-            .with_body(Some(worker::wasm_bindgen::JsValue::from_str(&event.body)));
-        let request = worker::Request::new_with_init(url, &init)?;
-        worker::Fetch::Request(request).send().await?;
-        Ok(())
-    }
-    .await;
-    if let Err(error) = result {
-        worker::console_error!("worker event send failed: {error}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn signature_matches_reference_vector() {
-        // Same vector the Laravel side computes with hash_hmac('sha256', ...).
         assert_eq!(
             sign("test-secret", 1_700_000_000, "{\"a\":1}"),
             "8cb2c3355fca388e9ac2caec004f4d5d7045d74937ab5faad61dc11682247a9f"

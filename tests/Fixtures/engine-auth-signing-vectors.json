@@ -1,0 +1,54 @@
+{
+    "_comment": "Shared cross-language auth and signing vectors verified by both PHP (tests/Unit/EngineAuthSigningVectorsTest.php) and Rust (backend-core/src/signing_vectors_tests.rs). Generated deterministically from the existing test-only RSA-2048 keypair in tests/Pest.php.",
+    "now_unix": 1798000000,
+    "jwt": {
+        "issuer": "https://artfct.dev",
+        "audience": "artfct-engine",
+        "kid": "test-kid",
+        "jwks": {
+            "keys": [
+                {
+                    "kid": "test-kid",
+                    "kty": "RSA",
+                    "alg": "RS256",
+                    "n": "uJKelmXQyzS9BeaUdOIEfv1TSowF0uWjK9tw05G5_9eFWx_sb4RNFKXk4ERWK91DStR1UKy1VeYiyd_w_Bj_bNylKQL0sox4iZpQH8ZN6oBK0qPONp5WSJvAIW5VEdQCDh_nDV1rV2Zg6E0W1gXoOaRgT0Dqu-Qd0vURFNqWBmK9gWN7BkgU963RvMYHao5apdWn1mcWP3-E6eXaoXmp0V7MpRLTphJz8mlsyr6U_NdPjVgwZg5jzttouNJtcFLlvwNaBXuMNlivBnjsbBp5nkmOSzeT9a7m3OvKbinWO-ffL3xWLWQmHGPOyBnfk2o3tx9n6GMch0KrAg5S7luEKw",
+                    "e": "AQAB"
+                }
+            ]
+        },
+        "valid_claims": {
+            "iss": "https://artfct.dev",
+            "aud": "artfct-engine",
+            "org_id": "acme",
+            "user_id": "user-42",
+            "role": "member",
+            "scope": "artifacts:read artifacts:deploy",
+            "exp": 1798000300,
+            "jti": "jti-vector-valid-001"
+        },
+        "valid_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2lkIn0.eyJpc3MiOiJodHRwczovL2FydGZjdC5kZXYiLCJhdWQiOiJhcnRmY3QtZW5naW5lIiwib3JnX2lkIjoiYWNtZSIsInVzZXJfaWQiOiJ1c2VyLTQyIiwicm9sZSI6Im1lbWJlciIsInNjb3BlIjoiYXJ0aWZhY3RzOnJlYWQgYXJ0aWZhY3RzOmRlcGxveSIsImV4cCI6MTc5ODAwMDMwMCwianRpIjoianRpLXZlY3Rvci12YWxpZC0wMDEifQ.g5J9yrzoNrAymx-qY9ZYOC2xZTdHS0piFp4mt49UVw04OxlW8mWNSH9kAX1FJhW1AW3xGel8-FdDMWT95-Ts4POEasNM9lePR47NSq1hchHLYJHV8ZL7-T7-Bl2O-cqSrE4E6tSLpYxExpXBSzlYqB-9fIK2yQZ-cAcGz-vvzmiq9HrghuRlq9hSJ0UrnQufx0AhqLt4xgKdPBiy-L8rIDR7nAoY4ccVh1__D46eCKP5vEu2iYLl7qsttWWIvLNWsohVCShMrBGKeOaz763nTlEd5Z1TApJqpEp5NdagnX0ON_tDnubGZWGMIfJ_vm0BK8KuC_oISJOwg0fcfBIVfQ",
+        "expired_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2lkIn0.eyJpc3MiOiJodHRwczovL2FydGZjdC5kZXYiLCJhdWQiOiJhcnRmY3QtZW5naW5lIiwib3JnX2lkIjoiYWNtZSIsInVzZXJfaWQiOiJ1c2VyLTQyIiwicm9sZSI6Im1lbWJlciIsInNjb3BlIjoiYXJ0aWZhY3RzOnJlYWQgYXJ0aWZhY3RzOmRlcGxveSIsImV4cCI6MTc5Nzk5OTk0MCwianRpIjoianRpLXZlY3Rvci1leHBpcmVkLTAwMSJ9.RloNJ_hQz6JH2DtCuwQ-GLAyE2efdfhM2h8wXqAE7dmkrESoK0ikuTLqh5J4Bbzsn0vl84PaVz4T9NxobcPTRhXGCxtqBVuPiv3vdanRnXzgbUUN1osmCmMQxzSLILrq24Tc97rpXlAnYH_V8EfKrkZJC8sXoIZZuZewYyjqS1Ir5dV3gsd0akkcKqahVfkZBeYI4mak84GNaQIUlHzCTzYG2qNLuccFulTVA9Yj3pdkFw-2eTTqHW85y1uIOm5jee3_v-RwXLDbBP7BJVTAVoPJuApG8ns-UT3FpU9AzyZqL63VV37HoN60ogsxJYbS87WCCZIDfAlOb4U6pqAI8w",
+        "wrong_audience_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2lkIn0.eyJpc3MiOiJodHRwczovL2FydGZjdC5kZXYiLCJhdWQiOiJvdGhlci1zZXJ2aWNlIiwib3JnX2lkIjoiYWNtZSIsInVzZXJfaWQiOiJ1c2VyLTQyIiwicm9sZSI6Im1lbWJlciIsInNjb3BlIjoiYXJ0aWZhY3RzOnJlYWQgYXJ0aWZhY3RzOmRlcGxveSIsImV4cCI6MTc5ODAwMDMwMCwianRpIjoianRpLXZlY3Rvci1hdWQtMDAxIn0.Bh9pIxInG94WUjwgwGFCWifOrUzJz1NJTfQGtwe36QpwBr1137gLUzWRE_4d7SE6DmwS7-GAb4sbsBzWni79XAOsdKg0JO4kGgSr8lDN0giJMQTIFNCvPwyf19Xr25tlX5PAGfj7M5Ic7vQDU3xgAdSC5Qk4jw0yltDsea39CZwU9MtyK_kOypcsI3UfrdW2EqYlPD68tMnoqfKqXDFEqHgdEIlelXvXFXIaASQZBvd5pe3A1RD2GoLdTbQeTE1nj_zVTLHZcRZyv3KDLfteexTJTwxEhTC4hPeg9eCtydoA57LLcVo2OVIVRyKziSi0kYrqrgu2qvniCutBRSOWSg",
+        "wrong_issuer_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2lkIn0.eyJpc3MiOiJodHRwczovL2V2aWwuZXhhbXBsZSIsImF1ZCI6ImFydGZjdC1lbmdpbmUiLCJvcmdfaWQiOiJhY21lIiwidXNlcl9pZCI6InVzZXItNDIiLCJyb2xlIjoibWVtYmVyIiwic2NvcGUiOiJhcnRpZmFjdHM6cmVhZCBhcnRpZmFjdHM6ZGVwbG95IiwiZXhwIjoxNzk4MDAwMzAwLCJqdGkiOiJqdGktdmVjdG9yLWlzcy0wMDEifQ.mrh_Ii8BvKXeH2yMZJJAaVtU_Rz0Rbdj5drCYbqqNhLXbqVg-iha-ucnDqXCumwg1dBTvQN6jwunOfNkgrzOqL_FEoVdzFhiJiMn3dlpWCQIWtUf_s3_3iA4k2bBTc77w7oAaZSyj3TYBTIeN1nUEA6paih4WZyQnpa-SO_LUfRhOPFjvhC23tgYLlJwOJFnzWgTuae9Tv6_IUICrRPjbhcaQICY3qFirz5TFUCXPKsrAS8X4o9hDvarccQBo7Z76X1F62MqttUkvpGNaXWFPgpKZjbop7EW7LixZB2TECWNm37XrgbtPen8oYVGStNnswym6UtKJSViqRJZJswD2Q",
+        "unknown_kid_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InVua25vd24ta2lkIn0.eyJpc3MiOiJodHRwczovL2FydGZjdC5kZXYiLCJhdWQiOiJhcnRmY3QtZW5naW5lIiwib3JnX2lkIjoiYWNtZSIsInVzZXJfaWQiOiJ1c2VyLTQyIiwicm9sZSI6Im1lbWJlciIsInNjb3BlIjoiYXJ0aWZhY3RzOnJlYWQgYXJ0aWZhY3RzOmRlcGxveSIsImV4cCI6MTc5ODAwMDMwMCwianRpIjoianRpLXZlY3Rvci12YWxpZC0wMDEifQ.sh56cFHbzByA98-gefCr63atW2sligNbjhJlb10rB_QJfiP_m4fx_GSwKV9Fw_bz6RalDDh9MtzhT8VE-XnL1jj5ZsO0s69MgnHCA_07b14dJ311_LvQjpuaqPtoG29a--vA_JwARDhnfC_-efB5r1Crf2qWye8dXupJanQajuVN9veDLbhp6FlkoBZsw8IhnqOvT3gYXg0JT4NjXRIQerSgpuDwH3q0FvxIeHJ0Ed31dCSP4F5M7Flx0elAxhK_pneBsqCKTa9SOVNS3zbXe-QubkQTui7QSHtipcI8-dzN1JZKVbd1BMkQLXHxTTUa0UYHLyxjb0nsiO16ySZxpw",
+        "tampered_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2lkIn0.eyJpc3MiOiJodHRwczovL2FydGZjdC5kZXYiLCJhdWQiOiJhcnRmY3QtZW5naW5lIiwib3JnX2lkIjoiYWNtZSIsInVzZXJfaWQiOiJ1c2VyLTQyIiwicm9sZSI6Im1lbWJlciIsInNjb3BlIjoiYXJ0aWZhY3RzOnJlYWQgYXJ0aWZhY3RzOmRlcGxveSIsImV4cCI6MTc5ODAwMDMwMCwianRpIjoianRpLXZlY3Rvci12YWxpZC0wMDEifQ.g5J9yrzoNrAymx-qY9ZYOC2xZTdHS0piFp4mt49UVw04OxlW8mWNSH9kAX1FJhW1AW3xGel8-FdDMWT95-Ts4POEasNM9lePR47NSq1hchHLYJHV8ZL7-T7-Bl2O-cqSrE4E6tSLpYxExpXBSzlYqB-9fIK2yQZ-cAcGz-vvzmiq9HrghuRlq9hSJ0UrnQufx0AhqLt4xgKdPBiy-L8rIDR7nAoY4ccVh1__D46eCKP5vEu2iYLl7qsttWWIvLNWsohVCShMrBGKeOaz763nTlEd5Z1TApJqpEp5NdagnX0ON_tDnubGZWGMIfJ_vm0BK8KuC_oISJOwg0fcfBIVAA",
+        "unsigned_token": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIiwia2lkIjoidGVzdC1raWQifQ.eyJpc3MiOiJodHRwczpcL1wvYXJ0ZmN0LmRldiIsImF1ZCI6ImFydGZjdC1lbmdpbmUiLCJvcmdfaWQiOiJhY21lIiwidXNlcl9pZCI6InVzZXItNDIiLCJyb2xlIjoibWVtYmVyIiwic2NvcGUiOiJhcnRpZmFjdHM6cmVhZCBhcnRpZmFjdHM6ZGVwbG95IiwiZXhwIjoxNzk4MDAwMzAwLCJqdGkiOiJqdGktdmVjdG9yLXZhbGlkLTAwMSJ9."
+    },
+    "access_token": {
+        "secret": "vector-access-secret",
+        "artifact_id": "abcdefghijklm",
+        "tenant_slug": "acme",
+        "expires_at_unix": 1798000600,
+        "viewer": "user-42",
+        "viewer_sees_private": true,
+        "legacy_token": "abcdefghijklm.1798000600.d554bbca7cd486f1777e5261f42d3ad0401e9b3434af20c6e43befe43595e3cb",
+        "viewer_token": "abcdefghijklm.1798000600.user-42.p.e9df52a6a5b4e35acf5dffa7c80869bb29143f6bad26caa6814f60c249dbfb10",
+        "tampered_token": "abcdefghijklm.1798000600.user-42.p.e9df52a6a5b4e35acf5dffa7c80869bb29143f6bad26caa6814f60c249dbfb00"
+    },
+    "worker_event": {
+        "secret": "vector-event-secret",
+        "timestamp": 1798000000,
+        "body": "{\"id\":\"evt-1\",\"type\":\"artifact.viewed\",\"org_id\":\"acme\",\"data\":{\"artifact_id\":\"abcdefghijklm\"}}",
+        "signature": "2df73fa55ee8f32ae7c1f1e1d1ab5b091b81d5e79d8486bd1c2a7dddb82d741a"
+    }
+}
