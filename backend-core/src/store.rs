@@ -112,6 +112,10 @@ pub struct ArtifactListItem {
     /// version completed. Carried so [`artifact_matches_filter`] can express
     /// the `live` filter in pure logic exactly as the SQL does.
     pub expires_at: Option<String>,
+    /// Stored manifest JSON, used to project `database` metadata without
+    /// loading blob content.
+    #[serde(default)]
+    pub manifest: Option<String>,
 }
 
 /// Filter predicate for the admin console list (spec 8: "filters that
@@ -864,7 +868,7 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
             "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
              p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
              a.title, a.description, \
-             a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, \
+             a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, a.manifest, \
              a.current_version, COALESCE(a.updated_at, a.created_at) AS updated_at, \
              (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
              FROM artifacts a \
@@ -930,7 +934,7 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
                     "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
                      p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
                      a.tier, a.user_id, a.edit_access, \
-                     a.entrypoint, a.expires_at, a.current_version, \
+                     a.entrypoint, a.expires_at, a.manifest, a.current_version, \
                      COALESCE(a.updated_at, a.created_at) AS updated_at, \
                      (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
                      FROM artifacts a \
@@ -1252,6 +1256,8 @@ struct D1ListRow {
     entrypoint: String,
     #[serde(default)]
     expires_at: Option<String>,
+    #[serde(default)]
+    manifest: Option<String>,
     #[serde(default = "default_current_version")]
     current_version: i64,
     #[serde(default)]
@@ -1286,6 +1292,7 @@ impl From<D1ListRow> for ArtifactListItem {
             version: row.current_version.max(1),
             kind: entrypoint_kind(&row.entrypoint).map(str::to_string),
             expires_at: row.expires_at,
+            manifest: row.manifest,
         }
     }
 }
@@ -1978,6 +1985,7 @@ mod tests {
             version: 1,
             kind: Some("html".to_string()),
             expires_at: None,
+            manifest: None,
         }
     }
 

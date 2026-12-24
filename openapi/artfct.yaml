@@ -1740,6 +1740,15 @@
           "expires_at": { "type": ["string", "null"], "format": "date-time" },
           "title": { "type": ["string", "null"] },
           "description": { "type": ["string", "null"] },
+          "database": {
+            "description": "Declared artifact database collections (without seed rows), or null when undeclared.",
+            "type": ["object", "null"]
+          },
+          "files": {
+            "description": "File paths in the current version's manifest.",
+            "type": "array",
+            "items": { "type": "string" }
+          },
           "provenance": {
             "description": "Publishing agent metadata when present; null when the artifact has no provenance row.",
             "type": ["object", "null"],
@@ -2071,6 +2080,7 @@
           "title": { "type": ["string", "null"] },
           "entrypoint": { "type": "string" },
           "files": { "type": "array", "description": "Every file of the version, sorted by path.", "items": { "$ref": "#/components/schemas/ArtifactSourceFile" } },
+          "database": { "type": ["object", "null"], "description": "Declared artifact database collections (without seed rows), or null when undeclared." },
           "path": { "type": "string" },
           "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
           "content_type": { "type": "string" },

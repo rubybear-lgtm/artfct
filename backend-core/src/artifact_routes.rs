@@ -198,6 +198,8 @@ pub(crate) struct ArtifactMetadataRow {
     pub(crate) repo_url: Option<String>,
     pub(crate) commit_sha: Option<String>,
     pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) manifest: Option<String>,
 }
 
 pub(crate) fn build_artifact_metadata_response(
@@ -241,6 +243,8 @@ pub(crate) fn build_artifact_metadata_response(
         "expires_at": row.expires_at,
         "title": row.title,
         "description": row.description,
+        "database": crate::artifact_db::database_metadata_from_manifest(row.manifest.as_deref()),
+        "files": crate::artifact_db::manifest_file_paths(row.manifest.as_deref()),
         "provenance": provenance,
     })
 }
@@ -713,8 +717,8 @@ struct PermanentArtifactRow {
     manifest: String,
 }
 
-pub(crate) const METADATA_BY_ID_SQL: &str = "SELECT a.id AS id, o.slug AS org_id, a.tier AS tier, a.user_id AS user_id, a.edit_access AS edit_access, a.entrypoint AS entrypoint, a.created_at AS created_at, a.expires_at AS expires_at, a.title AS title, a.description AS description, a.current_version AS current_version, (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_row_id = a.row_id AND v.expires_at IS NULL) AS version_count, COALESCE(a.updated_at, a.created_at) AS updated_at, p.agent AS agent, p.repo_url AS repo_url, p.commit_sha AS commit_sha, json_extract(p.payload, '$.model') AS model FROM artifacts a JOIN orgs o ON o.id = a.org_id LEFT JOIN provenance p ON p.artifact_row_id = a.row_id WHERE a.id = ? AND a.revoked_at IS NULL ORDER BY a.row_id LIMIT 1";
-pub(crate) const METADATA_BY_ID_SQL_PG: &str = "SELECT a.id AS id, o.slug AS org_id, a.tier AS tier, a.user_id AS user_id, a.edit_access AS edit_access, a.entrypoint AS entrypoint, a.created_at AS created_at, a.expires_at AS expires_at, a.title AS title, a.description AS description, a.current_version AS current_version, (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_row_id = a.row_id AND v.expires_at IS NULL) AS version_count, COALESCE(a.updated_at, a.created_at) AS updated_at, p.agent AS agent, p.repo_url AS repo_url, p.commit_sha AS commit_sha, p.payload::jsonb ->> 'model' AS model FROM artifacts a JOIN orgs o ON o.id = a.org_id LEFT JOIN provenance p ON p.artifact_row_id = a.row_id WHERE a.id = ? AND a.revoked_at IS NULL ORDER BY a.row_id LIMIT 1";
+pub(crate) const METADATA_BY_ID_SQL: &str = "SELECT a.id AS id, o.slug AS org_id, a.tier AS tier, a.user_id AS user_id, a.edit_access AS edit_access, a.entrypoint AS entrypoint, a.created_at AS created_at, a.expires_at AS expires_at, a.title AS title, a.description AS description, a.current_version AS current_version, (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_row_id = a.row_id AND v.expires_at IS NULL) AS version_count, COALESCE(a.updated_at, a.created_at) AS updated_at, p.agent AS agent, p.repo_url AS repo_url, p.commit_sha AS commit_sha, json_extract(p.payload, '$.model') AS model, a.manifest AS manifest FROM artifacts a JOIN orgs o ON o.id = a.org_id LEFT JOIN provenance p ON p.artifact_row_id = a.row_id WHERE a.id = ? AND a.revoked_at IS NULL ORDER BY a.row_id LIMIT 1";
+pub(crate) const METADATA_BY_ID_SQL_PG: &str = "SELECT a.id AS id, o.slug AS org_id, a.tier AS tier, a.user_id AS user_id, a.edit_access AS edit_access, a.entrypoint AS entrypoint, a.created_at AS created_at, a.expires_at AS expires_at, a.title AS title, a.description AS description, a.current_version AS current_version, (SELECT COUNT(*) FROM artifact_versions v WHERE v.artifact_row_id = a.row_id AND v.expires_at IS NULL) AS version_count, COALESCE(a.updated_at, a.created_at) AS updated_at, p.agent AS agent, p.repo_url AS repo_url, p.commit_sha AS commit_sha, p.payload::jsonb ->> 'model' AS model, a.manifest AS manifest FROM artifacts a JOIN orgs o ON o.id = a.org_id LEFT JOIN provenance p ON p.artifact_row_id = a.row_id WHERE a.id = ? AND a.revoked_at IS NULL ORDER BY a.row_id LIMIT 1";
 
 pub(crate) async fn get_artifact_metadata<E: EngineEnv>(
     path: &str,
@@ -1365,6 +1369,7 @@ pub(crate) async fn list_org_artifacts<E: EngineEnv>(
                 "updated_at": item.updated_at,
                 "version": item.version,
                 "kind": item.kind,
+                "database": crate::artifact_db::database_metadata_from_manifest(item.manifest.as_deref()),
             })
         })
         .collect();

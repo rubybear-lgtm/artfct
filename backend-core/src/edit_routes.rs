@@ -113,6 +113,12 @@ pub(crate) fn build_source_response(
         "title": row.title,
         "entrypoint": manifest.entrypoint,
         "files": files_json(manifest),
+        "database": manifest
+            .db
+            .as_ref()
+            .filter(|db| !db.collections.is_empty())
+            .map(crate::artifact_db::database_metadata_value)
+            .unwrap_or(Value::Null),
         "path": file.path,
         "sha256": file.sha256,
         "content_type": file.content_type,
