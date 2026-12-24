@@ -18,6 +18,7 @@ mod artifact_routes;
 mod auth;
 mod edit_routes;
 mod entry_routes;
+mod fonts;
 mod governance_routes;
 mod markdown;
 mod org_admin;
@@ -313,6 +314,10 @@ pub async fn handle_request<E: EngineEnv>(req: EngineRequest, env: &E) -> Engine
         return response
             .into_response()
             .unwrap_or_else(|_| internal_error_response());
+    }
+
+    if let Some(response) = fonts::fonts_route(&req) {
+        return response;
     }
 
     if let Some(response) = artifact_db_routes::artifact_db_route(&req, env).await {
