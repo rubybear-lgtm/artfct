@@ -30,7 +30,7 @@ async fn main() {
     let db = PgSqlDb::new(pool.clone());
     let auth = PgAuthStore::new(pool);
     let env = ServerEnv::from_process_env(db, blobs, auth);
-    let app = build_router(env);
+    let app = build_router(env.clone());
 
     tracing::info!(addr = %bind_addr, "artfct-server listening");
     let listener = tokio::net::TcpListener::bind(bind_addr)
@@ -40,6 +40,7 @@ async fn main() {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
+    env.wait_until_idle().await;
 }
 
 async fn shutdown_signal() {

@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use tokio::sync::RwLock;
 
 use crate::pg::{PgAuthStore, PgSqlDb};
 use crate::storage::ObjectStoreBlobStore;
@@ -86,6 +87,8 @@ pub struct ServerEnv {
     auth: PgAuthStore,
     events: ReqwestEventSink,
     vars: Arc<HashMap<String, String>>,
+    /// Every running engine call holds a read guard.
+    in_flight: Arc<RwLock<()>>,
 }
 
 impl ServerEnv {
@@ -102,6 +105,7 @@ impl ServerEnv {
             auth,
             events,
             vars: Arc::new(vars),
+            in_flight: Arc::default(),
         }
     }
 
@@ -113,6 +117,12 @@ impl ServerEnv {
             ReqwestEventSink::new(),
             std::env::vars().collect(),
         )
+    }
+
+    /// Waits for running engine calls, including those whose client has left.
+    /// Call it once the server has stopped accepting requests.
+    pub async fn wait_until_idle(&self) {
+        drop(self.in_flight.write().await);
     }
 }
 
@@ -244,8 +254,20 @@ async fn handle_engine_request(
         headers: header_pairs,
         body: RequestBody::new(AxumBody(body)),
     };
-    let engine_res = artfct_backend_core::handle_request(engine_req, &env).await;
-    into_axum_response(engine_res)
+    // hyper drops this future when the client disconnects. The engine call has
+    // its own task so that it still reaches the code that releases its locks.
+    let in_flight = env.in_flight.clone().read_owned().await;
+    let engine_call = tokio::spawn(async move {
+        let _in_flight = in_flight;
+        artfct_backend_core::handle_request(engine_req, &env).await
+    });
+    match engine_call.await {
+        Ok(engine_res) => into_axum_response(engine_res),
+        Err(error) => {
+            tracing::error!(error = %error, "engine call failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 fn into_axum_response(response: EngineResponse) -> Response {
