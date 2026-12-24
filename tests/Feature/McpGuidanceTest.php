@@ -624,7 +624,7 @@ test('get_guidance names its own guidance version like the guided tools', functi
  * guidance, the skills and the tool text are revisited with it (RUB-444).
  */
 test('the guidance rule matches the isolated origin policy the Worker builds', function () {
-    $source = (string) file_get_contents(base_path('backend/src/artifact_origin.rs'));
+    $source = (string) file_get_contents(base_path('backend-core/src/artifact_origin.rs'));
 
     expect($source)->toContain('script-src {script_src};')
         ->toContain('let mut script_src = default_src.clone();')
