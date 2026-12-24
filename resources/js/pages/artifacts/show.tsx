@@ -18,6 +18,7 @@ import type {
 import { Button } from '@/components/ui/button';
 import ViewerLayout from '@/layouts/viewer-layout';
 import { useLocalDate } from '@/lib/local-date';
+import { useTheme } from '@/lib/theme';
 import { home, login } from '@/routes';
 import artifacts from '@/routes/artifacts';
 import consoleRoutes from '@/routes/console';
@@ -450,6 +451,37 @@ export default function ArtifactShow({
         };
     }, [frameUrl]);
 
+    const [theme] = useTheme();
+
+    useEffect(() => {
+        if (!frameLoaded) {
+            return;
+        }
+
+        const frameWindow = frameRef.current?.contentWindow;
+
+        if (!frameWindow) {
+            return;
+        }
+
+        let targetOrigin: string;
+
+        try {
+            targetOrigin = new URL(frameUrl, window.location.origin).origin;
+        } catch {
+            return;
+        }
+
+        try {
+            frameWindow.postMessage(
+                { type: 'artfct:theme', theme },
+                targetOrigin,
+            );
+        } catch {
+            // Ignore cross-origin postMessage failures when the frame is torn down.
+        }
+    }, [frameLoaded, frameUrl, theme]);
+
     useEffect(() => {
         // The rendered props are the baseline: a verdict that differs from
         // them means the artifact changed since this page was served.
@@ -538,6 +570,51 @@ export default function ArtifactShow({
                 }
 
                 stopped = true;
+                const frameWindow = frameRef.current?.contentWindow;
+                let targetOrigin: string | null = null;
+
+                try {
+                    targetOrigin = new URL(frameUrl, window.location.origin)
+                        .origin;
+                } catch {
+                    targetOrigin = null;
+                }
+
+                if (frameWindow && targetOrigin) {
+                    await new Promise<void>((resolve) => {
+                        let settled = false;
+                        const finish = () => {
+                            if (settled) {
+                                return;
+                            }
+
+                            settled = true;
+                            window.removeEventListener('message', onReady);
+                            window.clearTimeout(fallback);
+                            resolve();
+                        };
+                        const onReady = (event: MessageEvent) => {
+                            if (
+                                event.origin === targetOrigin &&
+                                event.data?.type === 'artfct:snapshot-ready'
+                            ) {
+                                finish();
+                            }
+                        };
+                        const fallback = window.setTimeout(finish, 150);
+                        window.addEventListener('message', onReady);
+
+                        try {
+                            frameWindow.postMessage(
+                                { type: 'artfct:before-reload' },
+                                targetOrigin,
+                            );
+                        } catch {
+                            finish();
+                        }
+                    });
+                }
+
                 router.reload();
             }
         };
@@ -824,7 +901,7 @@ export default function ArtifactShow({
                             allow={isSlideDeck ? 'fullscreen' : undefined}
                             referrerPolicy="no-referrer"
                             data-testid="artifact-frame"
-                            className="h-full min-w-0 flex-1 border-0 bg-paper dark:rounded-lg dark:shadow-sm dark:ring-1 dark:ring-border/80"
+                            className="h-full min-w-0 flex-1 border-0 bg-paper dark:rounded-lg dark:bg-background dark:shadow-sm dark:ring-1 dark:ring-border/80"
                         />
                     </div>
                 )}
