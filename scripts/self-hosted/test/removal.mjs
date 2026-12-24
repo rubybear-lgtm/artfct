@@ -97,7 +97,7 @@ await journey(async (open) => {
     await connectTool(admin);
     // Teams get artifact data from /ops, which a self-hosted deployment turns off.
     sql(
-        "insert into feature_releases(key,environment,state,selected_team_ids,created_at,updated_at) values('artifact-db','production','released','[]',now(),now())",
+        `insert into feature_releases(key,environment,state,selected_team_ids,created_at,updated_at) select 'artifact-db','production','selected',json_build_array(id),now(),now() from teams where slug='${TEAM}'`,
     );
     const rows = (text) => ({
         collections: { notes: {} },
