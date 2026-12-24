@@ -9,7 +9,7 @@ uses(RefreshDatabase::class);
 test('an operator sets up a fresh deployment, signs out and signs back in', function () {
     config(['artfct.self_hosted' => true, 'artfct.setup_token' => 'readable-setup-token']);
 
-    visit(route('login'))
+    $page = visit(route('login'))
         ->assertPathIs('/setup')
         ->fill('setup_token', 'readable-setup-token')
         ->fill('organization', 'Acme Health')
@@ -19,14 +19,15 @@ test('an operator sets up a fresh deployment, signs out and signs back in', func
         ->fill('password_confirmation', 'correct horse battery')
         ->press('Create admin account')
         ->assertPathContains('acme-health')
-        ->assertNoJavaScriptErrors()
-        ->navigate('/docs');
+        ->assertNoJavaScriptErrors();
 
     Team::query()->where('slug', 'acme-health')->sole()->forceFill(['auth_mode' => AuthMode::Dual])->save();
-    auth()->logout();
-    session()->flush();
-
-    visit(route('login'))
+    $page->resize(390, 844)
+        ->click('@mobile-menu-button')
+        ->click('Sign out')
+        ->assertPathIs('/')
+        ->navigate(route('login'))
+        ->assertPathIs('/login')
         ->assertSee('Continue with Acme Health')
         ->fill('email', 'ada@acme.test')
         ->fill('password', 'wrong password here')
