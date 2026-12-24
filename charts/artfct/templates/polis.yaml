@@ -1,0 +1,61 @@
+{{- if .Values.polis.enabled }}
+{{- $url := printf "https://%s" (include "artfct.polisHost" .) }}
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "polis") | nindent 2 }}
+spec:
+  selector:
+    {{- include "artfct.selector" (dict "root" . "component" "polis") | nindent 4 }}
+  ports:
+    - { name: http, port: 5225, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "polis") | nindent 2 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "artfct.selector" (dict "root" . "component" "polis") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "artfct.labels" (dict "root" . "component" "polis") | nindent 8 }}
+    spec:
+      {{- include "artfct.pod" (dict "root" .) | nindent 6 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: polis
+          image: {{ .Values.images.polis | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          envFrom:
+            - secretRef: { name: {{ .Values.secrets.polis | quote }} }
+          env:
+            - { name: HOSTNAME, value: '0.0.0.0' }
+            - { name: DB_ENGINE, value: sql }
+            - { name: DB_TYPE, value: postgres }
+            - { name: EXTERNAL_URL, value: {{ $url | quote }} }
+            - { name: NEXTAUTH_URL, value: {{ $url | quote }} }
+            - { name: DO_NOT_TRACK, value: '1' }
+          # Next.js writes a cache beside its own files, so the root stays writable.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            {{- toYaml .Values.polis.resources | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 5225 }
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+{{- end }}

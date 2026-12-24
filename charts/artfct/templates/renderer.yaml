@@ -1,0 +1,69 @@
+{{- if .Values.renderer.enabled }}
+{{- $name := include "artfct.name" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "renderer") | nindent 2 }}
+spec:
+  selector:
+    {{- include "artfct.selector" (dict "root" . "component" "renderer") | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "artfct.meta" (dict "root" . "component" "renderer") | nindent 2 }}
+spec:
+  replicas: {{ .Values.renderer.replicas }}
+  selector:
+    matchLabels:
+      {{- include "artfct.selector" (dict "root" . "component" "renderer") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "artfct.labels" (dict "root" . "component" "renderer") | nindent 8 }}
+    spec:
+      {{- include "artfct.pod" (dict "root" .) | nindent 6 }}
+      {{- with .Values.renderer.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.renderer.nodeSelector | default .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # The network policy gives this pod no DNS, because a page could smuggle
+      # data out through lookups. It finds the engine by address instead.
+      enableServiceLinks: true
+      dnsPolicy: None
+      dnsConfig: { nameservers: [127.0.0.1] }
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: renderer
+          image: {{ required "images.renderer is required" .Values.images.renderer | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - { name: RENDERER_ENGINE_URL, value: "http://$({{ printf "%s-engine" $name | upper | replace "-" "_" }}_SERVICE_HOST):8080" }
+            - { name: ARTFCT_ARTIFACT_ORIGIN_SUFFIX, value: {{ include "artfct.originSuffix" . | quote }} }
+            - { name: RENDERER_CHROMIUM_SANDBOX, value: {{ .Values.renderer.chromiumSandbox | quote }} }
+          securityContext:
+            {{- include "artfct.container" . | nindent 12 }}
+            seccompProfile:
+              {{- toYaml .Values.renderer.seccompProfile | nindent 14 }}
+          resources:
+            {{- toYaml .Values.renderer.resources | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: shm, emptyDir: { medium: Memory, sizeLimit: 512Mi } }
+{{- end }}

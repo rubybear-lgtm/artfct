@@ -1,0 +1,63 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $name := include "artfct.name" . }}
+{{- $web := list (dict "to" "web" "port" 8080) }}
+{{- $engine := list (dict "to" "engine" "port" 8080) }}
+{{- $polis := list (dict "to" "polis" "port" 5225) }}
+{{- $renderer := list (dict "to" "renderer" "port" 3000) }}
+{{- $app := dict "calls" (concat $engine $polis) "dns" true "extra" .Values.networkPolicy.appEgress }}
+{{- $rules := dict
+  "setup" (merge (dict "from" list) $app)
+  "web" (merge (dict "from" (list "proxy" "dmz" "engine" "polis") "port" 8080) $app)
+  "queue" (dict "from" list "calls" (concat $engine $polis $renderer) "dns" true "extra" .Values.networkPolicy.appEgress)
+  "scheduler" (merge (dict "from" list) $app)
+  "engine" (dict "from" (list "setup" "web" "queue" "scheduler" "proxy" "dmz" "renderer") "port" 8080 "calls" $web "dns" true "extra" .Values.networkPolicy.engineEgress)
+  "renderer" (dict "from" (list "queue") "port" 3000 "calls" $engine "dns" false "extra" list)
+  "polis" (dict "from" (list "web" "queue" "scheduler" "proxy") "port" 5225 "calls" $web "dns" true "extra" .Values.networkPolicy.polisEgress)
+  "proxy" (dict "anyone" true "port" 8443 "calls" (concat $web $engine $polis) "dns" true "extra" list)
+  "dmz" (dict "anyone" true "port" 8443 "calls" (concat $web $engine) "dns" true "extra" list)
+}}
+{{- range $component, $rule := $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  {{- include "artfct.meta" (dict "root" $root "component" $component) | nindent 2 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "artfct.selector" (dict "root" $root "component" $component) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if $rule.anyone }}
+  ingress:
+    - ports: [{ port: {{ $rule.port }} }]
+  {{- else if $rule.from }}
+  ingress:
+    - ports: [{ port: {{ $rule.port }} }]
+      from:
+        {{- range $rule.from }}
+        - podSelector:
+            matchLabels:
+              {{- include "artfct.selector" (dict "root" $root "component" .) | nindent 14 }}
+        {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    {{- range $rule.calls }}
+    - ports: [{ port: {{ .port }} }]
+      to:
+        - podSelector:
+            matchLabels:
+              {{- include "artfct.selector" (dict "root" $root "component" .to) | nindent 14 }}
+    {{- end }}
+    {{- if $rule.dns }}
+    - ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }, { port: 5353, protocol: UDP }, { port: 5353, protocol: TCP }]
+      to:
+        - namespaceSelector: {}
+    {{- end }}
+    {{- with $rule.extra }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
