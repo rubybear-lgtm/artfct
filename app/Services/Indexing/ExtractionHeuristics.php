@@ -96,7 +96,45 @@ final class ExtractionHeuristics
             }
         }
 
-        return implode("\n", $lines);
+        $visible = implode("\n", $lines);
+        $searchMeta = self::metaContent($html, 'artfct:search');
+        if ($searchMeta !== null && ! str_contains($visible, $searchMeta)) {
+            return trim($visible === '' ? $searchMeta : $visible."\n".$searchMeta);
+        }
+
+        return $visible;
+    }
+
+    /**
+     * Extracts the `content` attribute of a `<meta name="$name" content="...">`
+     * tag regardless of attribute order. Returns null when absent or empty.
+     */
+    public static function metaContent(string $html, string $name): ?string
+    {
+        if (preg_match_all('/<meta\b([^>]*)>/i', $html, $matches) === 0) {
+            return null;
+        }
+
+        $target = strtolower($name);
+        foreach ($matches[1] as $attrs) {
+            if (preg_match('/\bname\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $attrs, $nameMatch) !== 1) {
+                continue;
+            }
+            $foundName = strtolower(trim($nameMatch[1] ?: ($nameMatch[2] ?: ($nameMatch[3] ?? ''))));
+            if ($foundName !== $target) {
+                continue;
+            }
+            if (preg_match('/\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $attrs, $contentMatch) !== 1) {
+                continue;
+            }
+            $raw = $contentMatch[1] !== '' ? $contentMatch[1] : ($contentMatch[2] ?? '');
+            $decoded = trim(preg_replace('/\s+/', ' ', html_entity_decode($raw, ENT_QUOTES | ENT_HTML5)) ?? $raw);
+            if ($decoded !== '') {
+                return $decoded;
+            }
+        }
+
+        return null;
     }
 
     /**

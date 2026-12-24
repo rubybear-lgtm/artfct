@@ -405,6 +405,8 @@ final class ArtifactPublisher
             'css' => 'text/css',
             'js', 'mjs' => 'text/javascript',
             'json' => 'application/json',
+            'csv' => 'text/csv; charset=utf-8',
+            'txt' => 'text/plain; charset=utf-8',
             'wasm' => 'application/wasm',
             'svg' => 'image/svg+xml',
             'png' => 'image/png',
