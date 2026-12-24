@@ -16,12 +16,12 @@ Resolve the visual system in this exact order and stop at the first match:
 3. **Team brand post.** If no `design_system` exists, search for a team brand `post` (`search_artifacts` for `brand` with `artifact_type: post`) and follow its palette and voice.
 4. **Named fallback look.** When the team has no design system or brand post, pick one look from the table below that fits the artifact's tone and load its first-party stylesheets from `/__artfct/fonts/` (zero external requests under `external_origins: []`):
 
-| Look | Best for | Fonts (`/__artfct/fonts/`) | Light / Dark ground | Accent |
-|------|----------|----------------------------|---------------------|--------|
-| Oxblood & Bone | Briefs, memos, governance | `newsreader.css` + `manrope.css` | `#f7f5f2` / `#161513` | `#701a24` / `#e06c79` |
+| Look            | Best for                      | Fonts (`/__artfct/fonts/`)                   | Light / Dark ground   | Accent                |
+| --------------- | ----------------------------- | -------------------------------------------- | --------------------- | --------------------- |
+| Oxblood & Bone  | Briefs, memos, governance     | `newsreader.css` + `manrope.css`             | `#f7f5f2` / `#161513` | `#701a24` / `#e06c79` |
 | Editorial Slate | Technical reports, dashboards | `instrument-sans.css` + `jetbrains-mono.css` | `#f6f7f9` / `#111418` | `#1d4ed8` / `#60a5fa` |
-| Warm Paper | Essays, postmortems, guides | `newsreader.css` + `instrument-sans.css` | `#fbf8f2` / `#181612` | `#9a3412` / `#fb923c` |
-| Mono Ledger | Ops trackers, release notes | `jetbrains-mono.css` + `manrope.css` | `#f4f5f4` / `#121413` | `#0f766e` / `#2dd4bf` |
+| Warm Paper      | Essays, postmortems, guides   | `newsreader.css` + `instrument-sans.css`     | `#fbf8f2` / `#181612` | `#9a3412` / `#fb923c` |
+| Mono Ledger     | Ops trackers, release notes   | `jetbrains-mono.css` + `manrope.css`         | `#f4f5f4` / `#121413` | `#0f766e` / `#2dd4bf` |
 
 ## Layout and hierarchy
 
@@ -35,20 +35,33 @@ Support system preference and Artfct's viewer theme toggle (`data-theme="light"`
 
 ```css
 :root {
-  color-scheme: light dark;
-  --bg: light-dark(#f7f5f2, #161513);
-  --surface: light-dark(#fbfaf8, #1f1e1b);
-  --ink: light-dark(#1f1e1c, #eceae4);
-  --muted: light-dark(#5b5952, #a8a49a);
-  --line: light-dark(#dedad2, #32302b);
-  --accent: light-dark(#701a24, #e06c79);
+    color-scheme: light dark;
+    --bg: light-dark(#f7f5f2, #161513);
+    --surface: light-dark(#fbfaf8, #1f1e1b);
+    --ink: light-dark(#1f1e1c, #eceae4);
+    --muted: light-dark(#5b5952, #a8a49a);
+    --line: light-dark(#dedad2, #32302b);
+    --accent: light-dark(#701a24, #e06c79);
 }
 
-:root[data-theme='light'] { color-scheme: light; }
-:root[data-theme='dark'] { color-scheme: dark; }
+:root[data-theme='light'] {
+    color-scheme: light;
+}
+:root[data-theme='dark'] {
+    color-scheme: dark;
+}
 
-*, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.55; }
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.55;
+}
 ```
 
 ## Avoid these clichés

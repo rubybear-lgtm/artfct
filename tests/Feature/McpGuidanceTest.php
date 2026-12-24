@@ -770,7 +770,7 @@ test('the design system guidance documents the tokens.json shape and its rules',
 
     expect($section)->toContain('no `var(`')
         ->toContain('no nesting')
-        ->toContain('`--doc-`, `--deck-` or `--type-`');
+        ->toContain('`--doc-`, `--deck-`, `--type-` or `--chart-`');
 });
 
 test('the design system guidance has the three-step consume order', function () {

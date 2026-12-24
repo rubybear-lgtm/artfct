@@ -33,6 +33,65 @@ final class ArtifactContentWarnings
             }
         }
 
+        foreach ($files as $file) {
+            if (strtolower($file['path']) === 'tokens.json') {
+                $warnings = [...$warnings, ...self::chartTokenWarnings($file['bytes'])];
+            }
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * Non-blocking validation for optional `--chart-*` tokens inside a
+     * design system's `tokens.json`. Existing `tokens.json` files without
+     * `--chart-*` entries pass with zero warnings.
+     *
+     * @return list<string>
+     */
+    private static function chartTokenWarnings(string $bytes): array
+    {
+        $decoded = json_decode($bytes, true);
+        if (! is_array($decoded)) {
+            return ['`tokens.json` is not valid JSON.'];
+        }
+
+        $colors = $decoded['color'] ?? null;
+        if (! is_array($colors)) {
+            return [];
+        }
+
+        $warnings = [];
+        $seen = [];
+        foreach ($colors as $token) {
+            if (! is_array($token) || ! is_string($token['name'] ?? null) || ! str_starts_with($token['name'], '--chart-')) {
+                continue;
+            }
+            $name = $token['name'];
+            if (isset($seen[$name])) {
+                $warnings[] = "`tokens.json` declares duplicate chart token `{$name}`.";
+            }
+            $seen[$name] = true;
+
+            $value = $token['value'] ?? null;
+            if (! is_string($value) || trim($value) === '' || str_contains($value, 'var(')) {
+                $warnings[] = "`tokens.json` chart token `{$name}` must have a non-empty value without `var()`.";
+
+                continue;
+            }
+
+            if (preg_match('/^--chart-(series-[1-8]|surface|grid|axis|status-(good|warning|serious|critical))$/', $name) !== 1) {
+                $warnings[] = "`tokens.json` chart token `{$name}` is not a recognized `--chart-*` slot (`series-1..8`, `surface`, `grid`, `axis`, `status-good|warning|serious|critical`).";
+            }
+
+            $trimmed = trim($value);
+            $validHex = preg_match('/^#[0-9a-fA-F]{6}$/', $trimmed) === 1;
+            $validLightDark = preg_match('/^light-dark\(\s*#[0-9a-fA-F]{6}\s*,\s*#[0-9a-fA-F]{6}\s*\)$/', $trimmed) === 1;
+            if (! $validHex && ! $validLightDark) {
+                $warnings[] = "`tokens.json` chart token `{$name}` should be a 6-digit hex color or `light-dark(#light, #dark)`.";
+            }
+        }
+
         return $warnings;
     }
 
