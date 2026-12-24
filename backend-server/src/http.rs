@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,12 +10,14 @@ use artfct_backend_core::{
     RequestBody,
 };
 use axum::body::{Body, HttpBody};
-use axum::extract::State;
+use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use tokio::sync::RwLock;
+
+use crate::proxy::{TrustedProxies, TRUSTED_PROXIES_ENV};
 
 use crate::pg::{PgAuthStore, PgSqlDb};
 use crate::storage::ObjectStoreBlobStore;
@@ -78,6 +82,13 @@ impl EventSink for ReqwestEventSink {
             }
         });
     }
+
+    fn emit_audit_jsonl(&self, line: &str) {
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        let _ = writeln!(handle, "{line}");
+        let _ = handle.flush();
+    }
 }
 
 #[derive(Clone)]
@@ -87,6 +98,7 @@ pub struct ServerEnv {
     auth: PgAuthStore,
     events: ReqwestEventSink,
     vars: Arc<HashMap<String, String>>,
+    trusted_proxies: Arc<TrustedProxies>,
     /// Every running engine call holds a read guard.
     in_flight: Arc<RwLock<()>>,
 }
@@ -99,12 +111,19 @@ impl ServerEnv {
         events: ReqwestEventSink,
         vars: HashMap<String, String>,
     ) -> Self {
+        let trusted_proxies = vars
+            .get(TRUSTED_PROXIES_ENV)
+            .map(String::as_str)
+            .unwrap_or_default()
+            .parse()
+            .unwrap_or_else(|error| panic!("{TRUSTED_PROXIES_ENV}: {error}"));
         Self {
             db,
             blobs,
             auth,
             events,
             vars: Arc::new(vars),
+            trusted_proxies: Arc::new(trusted_proxies),
             in_flight: Arc::default(),
         }
     }
@@ -227,12 +246,22 @@ fn collect_headers(
 
 async fn handle_engine_request(
     State(env): State<ServerEnv>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
     let (header_pairs, host) = collect_headers(&headers, uri.authority().map(|a| a.as_str()));
+    let peer_ip = connect_info.map(|Extension(ConnectInfo(addr))| {
+        let forwarded_for = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .map(|value| value.to_str().unwrap_or_default());
+        env.trusted_proxies
+            .client_ip(addr.ip(), forwarded_for)
+            .to_string()
+    });
     let scheme = env
         .var("ARTFCT_PUBLIC_BASE_URL")
         .and_then(|base| base.split_once("://").map(|(s, _)| s.to_ascii_lowercase()))
@@ -253,6 +282,7 @@ async fn handle_engine_request(
         query,
         headers: header_pairs,
         body: RequestBody::new(AxumBody(body)),
+        peer_ip,
     };
     // hyper drops this future when the client disconnects. The engine call has
     // its own task so that it still reaches the code that releases its locks.

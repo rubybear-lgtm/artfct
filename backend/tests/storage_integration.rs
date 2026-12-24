@@ -1145,6 +1145,12 @@ async fn caller_written_request_headers_change_real_anonymous_view_keys(
     ] {
         assert!(env::var_os(name).is_some(), "{name} must be configured");
     }
+    // The Worker reads CF-Connecting-IP, which Cloudflare writes. The native
+    // server takes the address from the socket and must ignore that header.
+    let expected_keys = match context.db {
+        DbTarget::Wrangler { .. } => 3,
+        DbTarget::Postgres { .. } => 2,
+    };
     let client = RetryingClient::new();
     let bytes = unique_html("anonymous-view-ranking");
     let (artifact_id, _) = create_and_upload(&context, &client, &bytes, json!({})).await?;
@@ -1179,13 +1185,15 @@ async fn caller_written_request_headers_change_real_anonymous_view_keys(
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let keys = anonymous_viewer_keys(&artifact_id)?;
-            if keys.len() == requests.len() {
-                break Ok(keys);
+            if keys.len() >= expected_keys {
+                // Give an event that should not exist time to arrive.
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                break anonymous_viewer_keys(&artifact_id);
             }
             if std::time::Instant::now() >= deadline {
                 break Err(format!(
                     "timed out waiting for {} anonymous view events; received {}",
-                    requests.len(),
+                    expected_keys,
                     keys.len()
                 )
                 .into());
@@ -1208,8 +1216,8 @@ async fn caller_written_request_headers_change_real_anonymous_view_keys(
         keys.iter().filter_map(Option::as_deref).collect();
     assert_eq!(
         distinct_keys.len(),
-        3,
-        "changing CF-Connecting-IP or User-Agent on real /p requests must vary anonymous ranking keys"
+        expected_keys,
+        "User-Agent varies the anonymous key everywhere, CF-Connecting-IP only on the Worker"
     );
 
     Ok(())

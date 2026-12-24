@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\CacheControl;
 use App\Http\Middleware\CaptureFirstTouchAttribution;
+use App\Http\Middleware\EnforceSessionIdleTimeout;
 use App\Http\Middleware\EnsureStaff;
 use App\Http\Middleware\EnsureTermsAccepted;
 use App\Http\Middleware\EnsureUserIsActive;
@@ -56,6 +57,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->web(append: [
             CaptureFirstTouchAttribution::class,
+            EnforceSessionIdleTimeout::class,
             HandleInertiaRequests::class,
             CacheControl::class,
             NoIndexOutsideProduction::class,

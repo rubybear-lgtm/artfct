@@ -72,6 +72,11 @@ pub(crate) struct OrgJwtClaims {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) scope: Option<String>,
     pub(crate) exp: i64,
+    /// Not the registered `iat`: Laravel's JWT library refuses a token whose `iat`
+    /// is ahead of its own clock, so replicas a second apart would refuse each
+    /// other's tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) issued_at: Option<i64>,
     pub(crate) jti: String,
 }
 
@@ -86,6 +91,7 @@ pub(crate) struct OrgCredential {
     pub(crate) role: String,
     pub(crate) scope: Option<String>,
     pub(crate) token_id: String,
+    pub(crate) issued_at: Option<i64>,
 }
 
 pub(crate) fn credential_has_scope(credential: &OrgCredential, required_scope: &str) -> bool {
@@ -213,6 +219,7 @@ pub(crate) fn resolve_org_credential(
         role: claims.role,
         scope: claims.scope,
         token_id: claims.jti,
+        issued_at: claims.issued_at,
     })
 }
 
@@ -264,6 +271,7 @@ pub(crate) async fn resolve_request_credential<E: EngineEnv>(
                 role: "admin".to_string(),
                 scope: None,
                 token_id: LEGACY_ORG_TOKEN_ID.to_string(),
+                issued_at: None,
             });
         }
     }
@@ -285,6 +293,67 @@ pub(crate) async fn resolve_request_credential<E: EngineEnv>(
         .await
         .map_err(|_| CredentialError::UnknownKey)?;
     resolve_org_credential(claims, |candidate_jti| candidate_jti == jti && denylisted)
+}
+
+/// The denylist value of an entry that refuses its subject for as long as it
+/// lives, whatever was issued when. It is also what entries held before
+/// [`UserRevocation`] existed.
+pub(crate) const REVOKED_OUTRIGHT: &str = "1";
+
+/// The denylist value of a `user:{id}` entry. It ends what the user already
+/// held and nothing issued later, so a user who is removed and added back can
+/// open artifacts at once while their old links stay dead.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct UserRevocation {
+    pub(crate) revoked_at: i64,
+    /// Artifact access tokens carry an expiry and no issue time. All of them
+    /// live this long, so the issue time is the expiry minus this.
+    pub(crate) access_token_ttl: i64,
+}
+
+fn issued_after(revocation: &UserRevocation, issued_at: Option<i64>) -> bool {
+    issued_at.is_some_and(|issued_at| issued_at > revocation.revoked_at)
+}
+
+/// Whether a user's credential was ended by a `user:{id}` denylist entry. Fails
+/// closed on a denylist error, a credential with no issue time, and an entry
+/// that does not say when it was written.
+pub(crate) async fn user_revoked<E: EngineEnv>(
+    env: &E,
+    user_id: &str,
+    issued_at: Option<i64>,
+) -> bool {
+    user_revoked_unless(env, user_id, |entry| issued_after(entry, issued_at)).await
+}
+
+/// [`user_revoked`] for a verified artifact access token.
+pub(crate) async fn access_token_user_revoked<E: EngineEnv>(
+    env: &E,
+    user_id: &str,
+    token: &str,
+) -> bool {
+    let expires_at = token
+        .split('.')
+        .nth(1)
+        .and_then(|raw| raw.parse::<i64>().ok());
+    user_revoked_unless(env, user_id, |entry| {
+        issued_after(entry, expires_at.map(|at| at - entry.access_token_ttl))
+    })
+    .await
+}
+
+async fn user_revoked_unless<E: EngineEnv>(
+    env: &E,
+    user_id: &str,
+    still_good: impl Fn(&UserRevocation) -> bool,
+) -> bool {
+    match env.auth().revocation(&format!("user:{user_id}")).await {
+        Ok(None) => false,
+        Ok(Some(raw)) => {
+            !serde_json::from_str::<UserRevocation>(&raw).is_ok_and(|entry| still_good(&entry))
+        }
+        Err(_) => true,
+    }
 }
 
 /// Whether the denylist KV get indicates a hit. `Err` is fail-closed so a

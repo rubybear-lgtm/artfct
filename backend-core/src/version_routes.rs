@@ -2,7 +2,8 @@
 //! versions of a permanent artifact.
 
 use super::*;
-use crate::sharing::{self, can_view, EditAccess, Sharing, Viewer};
+use crate::events::regulated_mode_enabled;
+use crate::sharing::{self, can_view, honoured_tier, EditAccess, Sharing, Viewer};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ArtifactVersionResponse {
@@ -61,7 +62,10 @@ pub(crate) struct LiveArtifactRow {
     pub(crate) content_hash: String,
     pub(crate) current_version: i64,
     pub(crate) user_id: Option<String>,
+    /// The tier this deployment honours ([`honoured_tier`]).
     pub(crate) tier: String,
+    /// The tier in the row, for a write guard that compares against the row.
+    pub(crate) stored_tier: String,
     pub(crate) edit_access: String,
     pub(crate) title: Option<String>,
     pub(crate) description: Option<String>,
@@ -243,21 +247,25 @@ pub(crate) fn promotion_statements(
     ]
 }
 
-pub(crate) async fn live_artifact<D: SqlDb>(
-    database: &D,
+pub(crate) async fn live_artifact<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
 ) -> EngineResult<Option<LiveArtifactRow>> {
-    database
+    let row = env
+        .db()
         .query_first::<LiveArtifactRow>(
             SqlStatement::new(
-                "SELECT row_id, org_id, content_hash, current_version, user_id, tier, edit_access, title, description FROM artifacts WHERE id = ? AND org_id = ? AND revoked_at IS NULL ORDER BY row_id LIMIT 1",
+                "SELECT row_id, org_id, content_hash, current_version, user_id, tier, tier AS stored_tier, edit_access, title, description FROM artifacts WHERE id = ? AND org_id = ? AND revoked_at IS NULL ORDER BY row_id LIMIT 1",
             )
             .bind_str(artifact_id)
             .bind_str(org),
         )
-        .await
-        .map_err(Into::into)
+        .await?;
+    Ok(row.map(|row| LiveArtifactRow {
+        tier: honoured_tier(env, row.tier),
+        ..row
+    }))
 }
 
 pub(crate) fn cross_org_edit_allowed(sharing: Sharing, edit_access: EditAccess) -> bool {
@@ -308,13 +316,13 @@ pub(crate) fn select_version_target(
     .then_some((other, false))
 }
 
-pub(crate) async fn version_target<D: SqlDb>(
-    database: &D,
+pub(crate) async fn version_target<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
     viewer: &Viewer<'_>,
 ) -> EngineResult<Option<(LiveArtifactRow, bool)>> {
-    let same_org = live_artifact(database, org, artifact_id).await?;
+    let same_org = live_artifact(env, org, artifact_id).await?;
     let same_org_visible = same_org.as_ref().is_some_and(|row| {
         can_view(
             Sharing::from_tier(&row.tier),
@@ -325,10 +333,14 @@ pub(crate) async fn version_target<D: SqlDb>(
     if same_org_visible {
         return Ok(select_version_target(same_org, None, viewer));
     }
-    let other_org = database
+    if regulated_mode_enabled(env) {
+        return Ok(None);
+    }
+    let other_org = env
+        .db()
         .query_first::<LiveArtifactRow>(
             SqlStatement::new(
-                "SELECT row_id, org_id, content_hash, current_version, user_id, tier, edit_access, title, description FROM artifacts WHERE id = ? AND tier = 'public' AND edit_access = 'edit' AND revoked_at IS NULL ORDER BY row_id LIMIT 1",
+                "SELECT row_id, org_id, content_hash, current_version, user_id, tier, tier AS stored_tier, edit_access, title, description FROM artifacts WHERE id = ? AND tier = 'public' AND edit_access = 'edit' AND revoked_at IS NULL ORDER BY row_id LIMIT 1",
             )
             .bind_str(artifact_id),
         )
@@ -355,8 +367,7 @@ pub(crate) async fn get_version<E: EngineEnv>(
         Err(refusal) => return Ok(refusal),
     };
     let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
-    let Some(artifact) = live_artifact(storage.database, &credential.org_id, artifact_id).await?
-    else {
+    let Some(artifact) = live_artifact(env, &credential.org_id, artifact_id).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
     let viewer = Viewer::from_credential(&credential);
@@ -510,9 +521,7 @@ async fn create_version<E: EngineEnv>(
         );
     }
     let viewer = Viewer::from_credential(&credential);
-    let Some((artifact, same_org)) =
-        version_target(storage.database, &org, artifact_id, &viewer).await?
-    else {
+    let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
     let artifact_org = artifact.org_id.clone();
@@ -529,6 +538,16 @@ async fn create_version<E: EngineEnv>(
         return json_error(
             ErrorCode::Forbidden,
             "You may not publish a new version of this artifact.",
+            403,
+        );
+    }
+    if !manifest.external_origins.is_empty()
+        && !crate::artifact_routes::external_origins_allowed(storage.database, env, &artifact_org)
+            .await?
+    {
+        return json_error(
+            ErrorCode::ExternalOriginsDisabled,
+            "External origins are disabled for this workspace.",
             403,
         );
     }
@@ -789,9 +808,7 @@ async fn restore_version<E: EngineEnv>(
     let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
     let org = credential.org_id.clone();
     let viewer = Viewer::from_credential(&credential);
-    let Some((artifact, same_org)) =
-        version_target(storage.database, &org, artifact_id, &viewer).await?
-    else {
+    let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
     let artifact_org = artifact.org_id.clone();
@@ -1095,6 +1112,7 @@ mod tests {
                 current_version: 1,
                 user_id: Some("owner".to_string()),
                 tier: tier.to_string(),
+                stored_tier: tier.to_string(),
                 edit_access: edit_access.to_string(),
                 title: Some("Kept title".to_string()),
                 description: Some("Kept description".to_string()),
@@ -1231,6 +1249,7 @@ mod tests {
             current_version: 1,
             user_id: Some("owner".to_string()),
             tier: "secure".to_string(),
+            stored_tier: "secure".to_string(),
             edit_access: "edit".to_string(),
             title: Some("Kept title".to_string()),
             description: Some("Kept description".to_string()),

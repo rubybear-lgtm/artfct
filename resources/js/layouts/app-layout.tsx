@@ -136,8 +136,16 @@ export default function AppLayout({
     children: ReactNode;
     railContext?: ReactNode;
 }) {
-    const { auth, teams, currentTeam, quota, entitlements, features } =
-        usePage<SharedProps>().props;
+    const {
+        auth,
+        teams,
+        currentTeam,
+        quota,
+        entitlements,
+        features,
+        selfHosted,
+        license,
+    } = usePage<SharedProps>().props;
     const { flash, url } = usePage();
     const toastMessage = flash?.toast;
 
@@ -1110,6 +1118,25 @@ export default function AppLayout({
                             ) : (
                                 'Ask a team admin to upgrade.'
                             )}
+                        </Alert>
+                    </div>
+                )}
+                {selfHosted && isAdmin && license?.showBanner && (
+                    <div className="mx-auto w-full max-w-[1120px] min-w-0 px-4 pt-4 break-words md:px-5 xl:max-w-[1280px] 2xl:max-w-[1480px]">
+                        <Alert
+                            data-testid="license-banner"
+                            variant={
+                                license.status === 'grace_period'
+                                    ? 'warning'
+                                    : 'destructive'
+                            }
+                            role="status"
+                        >
+                            {license.status === 'grace_period'
+                                ? `Enterprise license expired. ${license.daysRemaining ?? 0} day${license.daysRemaining === 1 ? '' : 's'} left in grace period before new publishes and database writes pause. Existing artifacts remain readable.`
+                                : license.status === 'expired'
+                                  ? 'Enterprise license expired more than 30 days ago. New publishes and workspace database writes are paused; existing artifacts remain readable.'
+                                  : 'Enterprise license signature is invalid. New publishes and workspace database writes are paused; existing artifacts remain readable.'}
                         </Alert>
                     </div>
                 )}

@@ -118,7 +118,8 @@ abstract class DatabaseTool extends FeatureFlaggedTool
         $request = Http::withToken((string) McpContext::httpRequest()->bearerToken())
             ->acceptJson()
             ->timeout(20)
-            ->withQueryParameters(array_filter($query, static fn ($value): bool => $value !== null));
+            ->withQueryParameters(array_filter($query, static fn ($value): bool => $value !== null))
+            ->withHeaders(McpContext::forwardedFor());
 
         try {
             $response = match ($method) {

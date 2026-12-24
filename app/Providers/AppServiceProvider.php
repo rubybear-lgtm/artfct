@@ -60,6 +60,7 @@ use App\Services\Tenancy\FakeTenantProvisioner;
 use App\Services\Tenancy\RealTenantProvisioner;
 use App\Services\Tenancy\TenantProvisionerContract;
 use App\Services\WorkerEvents\ArtifactCreatedHandler;
+use App\Services\WorkerEvents\ArtifactDbAuditHandler;
 use App\Services\WorkerEvents\ArtifactDeletedHandler;
 use App\Services\WorkerEvents\ArtifactSharingChangedHandler;
 use App\Services\WorkerEvents\ArtifactVersionCreatedHandler;
@@ -321,6 +322,14 @@ class AppServiceProvider extends ServiceProvider
         $this->app->make(WorkerEventHandlers::class)->register(
             'artifact.viewed',
             fn (array $event) => $this->app->make(ArtifactViewedHandler::class)->handle($event),
+        );
+        $this->app->make(WorkerEventHandlers::class)->register(
+            'artifact_db.read',
+            fn (array $event) => $this->app->make(ArtifactDbAuditHandler::class)->handle($event),
+        );
+        $this->app->make(WorkerEventHandlers::class)->register(
+            'artifact_db.write',
+            fn (array $event) => $this->app->make(ArtifactDbAuditHandler::class)->handle($event),
         );
     }
 

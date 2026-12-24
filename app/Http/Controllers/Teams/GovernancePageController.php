@@ -42,7 +42,7 @@ class GovernancePageController extends Controller
             'team' => ['slug' => $team->slug, 'name' => $team->name],
             'retentionDays' => $team->retention_days,
             'defaultRetentionDays' => RetentionService::defaultRetentionDays(),
-            'isEnterprise' => PlanGate::isEnterprise($team),
+            'isEnterprise' => PlanGate::hasFeature($team, 'retention_legal_hold'),
             'heldArtifacts' => $held,
             'preview' => $request->session()->get('retention_preview'),
         ]);

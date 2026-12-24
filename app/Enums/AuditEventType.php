@@ -13,6 +13,8 @@ enum AuditEventType: string
     case ArtifactCreated = 'artifact.created';
     case ArtifactDeployed = 'artifact.deployed';
     case ArtifactViewed = 'artifact.viewed';
+    case ArtifactDbRead = 'artifact_db.read';
+    case ArtifactDbWrite = 'artifact_db.write';
     case ArtifactShared = 'artifact.shared';
     case ArtifactSharingChanged = 'artifact.sharing_changed';
     case ArtifactRevoked = 'artifact.revoked';
@@ -73,6 +75,8 @@ enum AuditEventType: string
             self::ArtifactCreated => 'Artifact created',
             self::ArtifactDeployed => 'Artifact deployed',
             self::ArtifactViewed => 'Artifact viewed',
+            self::ArtifactDbRead => 'Artifact database read',
+            self::ArtifactDbWrite => 'Artifact database write',
             self::ArtifactShared => 'Artifact shared',
             self::ArtifactSharingChanged => 'Artifact sharing changed',
             self::ArtifactRevoked => 'Artifact revoked',

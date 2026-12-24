@@ -50,16 +50,37 @@ final class RevocationWriter
      */
     public function revoke(string $jti, CarbonInterface $expiresAt): bool
     {
+        return $this->write([
+            'jti' => $jti,
+            'expires_at_unix' => $expiresAt->timestamp,
+        ]);
+    }
+
+    /**
+     * Ends every artifact link and session `$userId` holds now, and none issued
+     * later, so a user who is removed and added back is not locked out. The
+     * engine needs `$accessTokenTtlSeconds` because those links carry an expiry
+     * and no issue time.
+     */
+    public function revokeUserSessions(int $userId, int $accessTokenTtlSeconds): bool
+    {
+        return $this->write([
+            'jti' => "user:{$userId}",
+            'expires_at_unix' => now()->addSeconds(max($accessTokenTtlSeconds, 3600))->timestamp,
+            'revoked_at_unix' => now()->timestamp,
+            'access_token_ttl_seconds' => $accessTokenTtlSeconds,
+        ]);
+    }
+
+    /** @param  array<string, int|string>  $entry */
+    private function write(array $entry): bool
+    {
         if (! $this->baseUrl || ! $this->secret) {
             return false;
         }
 
-        $response = Http::withToken($this->secret)
-            ->post(rtrim($this->baseUrl, '/').'/v1/internal/revocations', [
-                'jti' => $jti,
-                'expires_at_unix' => $expiresAt->timestamp,
-            ]);
-
-        return $response->successful();
+        return Http::withToken($this->secret)
+            ->post(rtrim($this->baseUrl, '/').'/v1/internal/revocations', $entry)
+            ->successful();
     }
 }

@@ -166,6 +166,18 @@ pub(crate) fn emit_artifact_deleted<E: EngineEnv>(env: &E, org: &str, artifact_i
     env.events().emit(url, secret, event);
 }
 
+pub(crate) struct ArtifactView<'a> {
+    pub org: &'a str,
+    pub artifact_id: &'a str,
+    pub viewer_user_id: Option<&'a str>,
+    pub viewer_key: Option<&'a str>,
+    pub ip: &'a str,
+    pub version: Option<u32>,
+    /// Sent only because auditing is on. It must not count toward usage, which
+    /// search ranking reads, or turning auditing on would change the ranking.
+    pub audit_only: bool,
+}
+
 /// Queues `artifact.viewed` after a permanent artifact is served. The event
 /// carries only the owning org, artifact id, an optional verified viewer id,
 /// and — only when no verified viewer id was resolved — a daily-salted
@@ -183,13 +195,7 @@ pub(crate) fn emit_artifact_deleted<E: EngineEnv>(env: &E, org: &str, artifact_i
 /// in-memory or KV state) it is naturally idempotent against redelivery of
 /// this same event, which the Worker->Laravel channel already has to
 /// tolerate elsewhere (see `worker_events_received`'s replay handling).
-pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
-    env: &E,
-    org: &str,
-    artifact_id: &str,
-    viewer_user_id: Option<&str>,
-    viewer_key: Option<&str>,
-) {
+pub(crate) fn emit_artifact_viewed<E: EngineEnv>(env: &E, view: &ArtifactView<'_>) {
     let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
@@ -197,20 +203,71 @@ pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
         return;
     };
     let now = Utc::now();
+    let mut data = serde_json::json!({
+        "artifact_id": view.artifact_id,
+        "viewer_user_id": view.viewer_user_id,
+        "viewer_key": view.viewer_key,
+        "source": "worker_preview",
+    });
+    if view.audit_only {
+        data["audit_only"] = true.into();
+    }
+    if events::audit_jsonl_enabled(env) {
+        data["ip"] = view.ip.into();
+        data["version"] = view.version.into();
+    }
     let event = events::build_event(
         &secret,
         "artifact.viewed",
-        org,
+        view.org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
         now.timestamp(),
-        serde_json::json!({
-            "artifact_id": artifact_id,
-            "viewer_user_id": viewer_user_id,
-            "viewer_key": viewer_key,
-            "source": "worker_preview",
-        }),
+        data,
     );
     env.events().emit(url, secret, event);
+}
+
+/// Records that a credential, rather than a browser, was given an artifact's
+/// content. The app reads as `system` on behalf of the indexer or of a person,
+/// and records the person itself, so a `system` read stays out of the export.
+pub(crate) fn record_content_read<E: EngineEnv>(
+    env: &E,
+    req: &EngineRequest,
+    credential: &OrgCredential,
+    artifact_id: &str,
+    action: &str,
+    version: Option<u32>,
+) {
+    let ip = req.peer_ip.as_deref().unwrap_or("unknown");
+    events::emit_hipaa_audit(
+        env,
+        &events::HipaaAuditRecord {
+            event: "artifact.viewed",
+            actor: &credential.user_id,
+            org_id: &credential.org_id,
+            artifact_id,
+            ip,
+            timestamp: &Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            action: Some(action),
+            collection: None,
+            doc_id: None,
+            version,
+        },
+    );
+    if events::audit_jsonl_enabled(env) && credential.user_id != "system" {
+        emit_artifact_viewed(
+            env,
+            &ArtifactView {
+                org: &credential.org_id,
+                artifact_id,
+                viewer_user_id: Some(&credential.user_id),
+                viewer_key: None,
+                ip,
+                version,
+                audit_only: true,
+            },
+        );
+    }
 }
 
 pub(crate) async fn resolve_artifact<E: EngineEnv>(

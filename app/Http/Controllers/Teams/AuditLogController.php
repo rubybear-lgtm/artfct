@@ -83,7 +83,7 @@ class AuditLogController extends Controller
                 'from' => $filters['from'] ?? null,
                 'to' => $filters['to'] ?? null,
             ],
-            'canExport' => PlanGate::isEnterprise($team),
+            'canExport' => PlanGate::hasFeature($team, 'siem_export'),
         ]);
     }
 

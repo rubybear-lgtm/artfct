@@ -265,6 +265,8 @@ pub(crate) struct OrgSettingsWriteRequest {
     public_sharing_allowed: bool,
     #[serde(default)]
     artifact_db_enabled: Option<bool>,
+    #[serde(default)]
+    external_origins_allowed: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -322,12 +324,13 @@ pub(crate) async fn write_org_settings<E: EngineEnv>(
                 .collect::<Vec<_>>()
         };
         let mut statements = vec![SqlStatement::new(
-            "INSERT INTO org_settings (org_id, public_sharing_allowed, updated_at, artifact_db_enabled) VALUES (?, ?, ?, ?) ON CONFLICT(org_id) DO UPDATE SET public_sharing_allowed = excluded.public_sharing_allowed, updated_at = excluded.updated_at, artifact_db_enabled = COALESCE(excluded.artifact_db_enabled, org_settings.artifact_db_enabled)",
+            "INSERT INTO org_settings (org_id, public_sharing_allowed, updated_at, artifact_db_enabled, external_origins_allowed) VALUES (?, ?, ?, ?, COALESCE(?, 1)) ON CONFLICT(org_id) DO UPDATE SET public_sharing_allowed = excluded.public_sharing_allowed, updated_at = excluded.updated_at, artifact_db_enabled = COALESCE(excluded.artifact_db_enabled, org_settings.artifact_db_enabled), external_origins_allowed = COALESCE(excluded.external_origins_allowed, org_settings.external_origins_allowed)",
         )
         .bind_str(&payload.org)
         .bind_i64(i64::from(payload.public_sharing_allowed))
         .bind_str(&now)
-        .bind_opt_i64(payload.artifact_db_enabled.map(i64::from))];
+        .bind_opt_i64(payload.artifact_db_enabled.map(i64::from))
+        .bind_opt_i64(payload.external_origins_allowed.map(i64::from))];
         if !payload.public_sharing_allowed {
             statements.push(
                 SqlStatement::new(

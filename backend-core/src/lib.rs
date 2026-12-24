@@ -22,6 +22,8 @@ mod governance_routes;
 mod markdown;
 mod org_admin;
 mod preview;
+#[cfg(test)]
+mod regulated_mode_tests;
 mod sharing;
 #[cfg(test)]
 mod signing_vectors_tests;
@@ -56,19 +58,18 @@ use artifact_routes::{
 };
 use auth::{
     authorization_matches, check_and_increment_rate_limit, require_org_scope, resolve_tenant_org,
-    Jwks,
+    Jwks, OrgCredential,
 };
 #[cfg(test)]
 use auth::{
     bearer_token, credential_has_scope, decode_org_jwt, extract_bearer_token, parse_jwks,
-    rate_limit_kv_key_for_token, resolve_org_credential, CredentialError, JwkKey, OrgCredential,
-    OrgJwtClaims,
+    rate_limit_kv_key_for_token, resolve_org_credential, CredentialError, JwkKey, OrgJwtClaims,
 };
 use edit_routes::{get_source, parse_edits_path, parse_source_path, post_edits};
 use entry_routes::{
     create_artifact, emit_artifact_created, emit_artifact_deleted, emit_artifact_sharing_changed,
-    emit_artifact_version_created, emit_artifact_viewed, resolve_artifact, PermanentHashRow,
-    PresenceRow,
+    emit_artifact_version_created, emit_artifact_viewed, record_content_read, resolve_artifact,
+    ArtifactView, PermanentHashRow, PresenceRow,
 };
 use governance_routes::governance_route;
 use org_admin::{
@@ -179,6 +180,7 @@ enum ErrorCode {
     VersionConflict,
     VersionNotFound,
     PublicSharingDisabled,
+    ExternalOriginsDisabled,
     StaleBase,
     EditNoMatch,
     EditAmbiguousMatch,
@@ -188,7 +190,7 @@ enum ErrorCode {
 
 impl ErrorCode {
     #[allow(dead_code, reason = "used by native contract tests")]
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 27] = [
         Self::InvalidJson,
         Self::ValidationFailed,
         Self::InvalidArtifactId,
@@ -210,6 +212,7 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VersionNotFound,
         Self::PublicSharingDisabled,
+        Self::ExternalOriginsDisabled,
         Self::StaleBase,
         Self::EditNoMatch,
         Self::EditAmbiguousMatch,
@@ -1752,6 +1755,7 @@ mod tests {
             current_version: 2,
             user_id: None,
             tier: "secure".to_string(),
+            stored_tier: "secure".to_string(),
             edit_access: "view".to_string(),
             title: Some("Kept title".to_string()),
             description: None,
@@ -2840,6 +2844,7 @@ mod tests {
             role: "admin".to_string(),
             scope: None,
             exp,
+            issued_at: None,
             jti: "jti-1".to_string(),
         }
     }
@@ -2942,6 +2947,7 @@ mod tests {
             role: "admin".to_string(),
             scope: None,
             token_id: "legacy".to_string(),
+            issued_at: None,
         };
         assert!(credential_has_scope(&legacy_static, "artifacts:deploy"));
 
@@ -3115,6 +3121,7 @@ mod tests {
             role: "admin".to_string(),
             scope: None,
             token_id: "jti-1".to_string(),
+            issued_at: None,
         };
         let raw = serde_json::json!({ "org_id": "org-b", "tier": "public" });
 

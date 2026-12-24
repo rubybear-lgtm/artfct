@@ -320,3 +320,16 @@ test('a version publish sends db only when told to: left out keeps the database,
         ->and($bodies[1])->toContain('"db":null')
         ->and($bodies[2])->toContain('"db":{"collections":{"cards":{"index":"column"}}');
 });
+
+test('only a self-hosted server tells the engine which address the agent called from', function (bool $selfHosted) {
+    config(['artfct.self_hosted' => $selfHosted]);
+    $team = Team::factory()->create(['slug' => 'db-address']);
+    releaseArtifactDb($team);
+    Http::fake(['worker.test/*' => Http::response(['id' => 'c1', 'collection' => 'cards', 'version' => 1, 'data' => []])]);
+    $token = remoteMcpToken($team);
+
+    $this->withHeader('X-Forwarded-For', '203.0.113.9')->withServerVariables(['REMOTE_ADDR' => '10.0.0.2']);
+    callMcpTool($token, 'db_get', ['id' => DB_ARTIFACT_ID, 'collection' => 'cards', 'doc_id' => 'c1'])->assertOk();
+
+    Http::assertSent(fn (Request $request): bool => $request->header('X-Forwarded-For') === ($selfHosted ? ['203.0.113.9, 10.0.0.2'] : []));
+})->with(['self-hosted' => true, 'hosted' => false]);

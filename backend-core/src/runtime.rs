@@ -125,6 +125,7 @@ pub struct EngineRequest {
     pub query: Option<String>,
     pub headers: Vec<(String, String)>,
     pub body: RequestBody,
+    pub peer_ip: Option<String>,
 }
 
 impl EngineRequest {
@@ -497,9 +498,15 @@ pub trait AuthStore: MaybeSendSync {
 
     async fn put_jwks(&self, raw: &str) -> Result<(), String>;
 
-    async fn is_jti_revoked(&self, jti: &str) -> Result<bool, String>;
+    /// The value stored for a live denylist entry, or `None` when there is none.
+    async fn revocation(&self, jti: &str) -> Result<Option<String>, String>;
 
-    async fn revoke_jti(&self, jti: &str, ttl_seconds: u64) -> Result<(), String>;
+    async fn revoke_jti(&self, jti: &str, value: &str, ttl_seconds: u64) -> Result<(), String>;
+
+    async fn is_jti_revoked(&self, jti: &str) -> Result<bool, String> {
+        crate::denylist_hit(self.revocation(jti).await.map_err(|_| ()))
+            .map_err(|_| "denylist unavailable".to_string())
+    }
 
     async fn check_and_increment_rate_limit(
         &self,
@@ -511,6 +518,8 @@ pub trait AuthStore: MaybeSendSync {
 
 pub trait EventSink: MaybeSendSync {
     fn emit(&self, url: String, secret: String, event: SignedEvent);
+
+    fn emit_audit_jsonl(&self, _line: &str) {}
 }
 
 pub trait EngineEnv: MaybeSendSync {
@@ -558,6 +567,7 @@ mod tests {
                 .map(|(name, value)| (name.to_string(), value.to_string()))
                 .collect(),
             body,
+            peer_ip: None,
         }
     }
 

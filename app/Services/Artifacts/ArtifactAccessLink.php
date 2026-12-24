@@ -3,6 +3,7 @@
 namespace App\Services\Artifacts;
 
 use App\Rules\TeamSlug;
+use App\Support\SelfHosted;
 use Carbon\CarbonInterface;
 use RuntimeException;
 
@@ -47,7 +48,7 @@ final class ArtifactAccessLink
         return new self(
             config('services.artifact_access.token_secret') ?: null,
             (string) config('services.artifact_access.origin_suffix', '.artfct.dev'),
-            (int) config('services.artifact_access.token_ttl_minutes', 60),
+            SelfHosted::artifactTokenTtlMinutes(),
         );
     }
 

@@ -24,6 +24,7 @@ use App\Services\Billing\TeamEntitlements;
 use App\Services\Governance\AuditLogger;
 use App\Services\Sharing\OrgSettingsWriter;
 use App\Services\Teams\LastAdminGuard;
+use App\Support\SelfHosted;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -143,7 +144,9 @@ class TeamController extends Controller
                 'authMode' => $team->auth_mode->value,
                 'plan' => ($team->plan ?? Plan::Free)->value,
                 'ownerId' => $team->owner_user_id,
-                'publicSharingAllowed' => (bool) $team->public_sharing_allowed,
+                'publicSharingAllowed' => $team->allowsPublicSharing(),
+                'externalOriginsAllowed' => $team->allowsExternalOrigins(),
+                'regulatedMode' => SelfHosted::isRegulatedMode(),
             ],
             'viewer' => [
                 'id' => $user->id,
@@ -240,6 +243,10 @@ class TeamController extends Controller
             return to_route('teams.edit', ['team' => $team->slug]);
         }
 
+        if ($request->has('external_origins_allowed') && ! $this->updateExternalOrigins($request, $team, $settingsWriter, $auditLogger)) {
+            return to_route('teams.edit', ['team' => $team->slug]);
+        }
+
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Team updated.')]);
 
         return to_route('teams.edit', ['team' => $team->slug]);
@@ -256,6 +263,10 @@ class TeamController extends Controller
     {
         $allowed = $request->boolean('public_sharing_allowed');
         $previous = (bool) $team->public_sharing_allowed;
+
+        if ($allowed && SelfHosted::isRegulatedMode()) {
+            abort(422, 'Public links cannot be enabled in regulated mode.');
+        }
 
         if ($allowed === $previous) {
             return true;
@@ -292,6 +303,38 @@ class TeamController extends Controller
             $team,
             (string) $request->user()->id,
             'public_sharing_allowed '.($previous ? 'on' : 'off').' -> '.($allowed ? 'on' : 'off'),
+        );
+
+        return true;
+    }
+
+    private function updateExternalOrigins(SaveTeamRequest $request, Team $team, OrgSettingsWriter $settingsWriter, AuditLogger $auditLogger): bool
+    {
+        $allowed = $request->boolean('external_origins_allowed');
+        $previous = (bool) ($team->external_origins_allowed ?? true);
+
+        if ($allowed && SelfHosted::isRegulatedMode()) {
+            abort(422, 'External origins cannot be enabled in regulated mode.');
+        }
+
+        if ($allowed === $previous) {
+            return true;
+        }
+
+        if (! $settingsWriter->pushExternalOrigins($team, $allowed)) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => __("Couldn't update external origins. Try again.")]);
+
+            return false;
+        }
+
+        $team->forceFill(['external_origins_allowed' => $allowed])->save();
+
+        $auditLogger->recordForRequest(
+            $request,
+            AuditEventType::TeamPreferenceChanged,
+            $team,
+            (string) $request->user()->id,
+            'external_origins_allowed '.($previous ? 'on' : 'off').' -> '.($allowed ? 'on' : 'off'),
         );
 
         return true;

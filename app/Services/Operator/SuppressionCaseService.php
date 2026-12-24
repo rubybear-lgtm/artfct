@@ -8,6 +8,7 @@ use App\Models\OperatorAuditEvent;
 use App\Models\OperatorSuppressionCase;
 use App\Models\Team;
 use App\Models\User;
+use App\Support\SelfHosted;
 use Carbon\CarbonInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,10 @@ final class SuppressionCaseService
         string $ip = 'internal',
         string $userAgent = 'operator',
     ): OperatorSuppressionCase {
+        if (SelfHosted::isSelfHosted()) {
+            throw new \DomainException('Operator suppression cases are disabled in self-hosted mode.');
+        }
+
         $this->authorize($actor, $team, 'create', $reference, $ip, $userAgent);
 
         $reference = $this->validated($category, $reference, $expiresAt);
@@ -88,6 +93,10 @@ final class SuppressionCaseService
         string $ip = 'internal',
         string $userAgent = 'operator',
     ): OperatorSuppressionCase {
+        if (SelfHosted::isSelfHosted()) {
+            throw new \DomainException('Operator suppression cases are disabled in self-hosted mode.');
+        }
+
         $team = Team::query()->find($case->team_id);
 
         $this->authorize($actor, $team, 'renew', $reference, $ip, $userAgent, $case);
@@ -138,6 +147,10 @@ final class SuppressionCaseService
         string $ip = 'internal',
         string $userAgent = 'operator',
     ): OperatorSuppressionCase {
+        if (SelfHosted::isSelfHosted()) {
+            throw new \DomainException('Operator suppression cases are disabled in self-hosted mode.');
+        }
+
         $team = Team::query()->find($case->team_id);
 
         $this->authorize($actor, $team, 'release', $case->reference, $ip, $userAgent, $case);
@@ -174,6 +187,10 @@ final class SuppressionCaseService
      */
     public function publishWithheldEvents(OperatorSuppressionCase $case): ?int
     {
+        if (SelfHosted::isSelfHosted()) {
+            throw new \DomainException('Operator suppression cases are disabled in self-hosted mode.');
+        }
+
         return DB::transaction(function () use ($case): ?int {
             $locked = OperatorSuppressionCase::query()->lockForUpdate()->find($case->id);
 

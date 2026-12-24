@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Contracts\ArtifactContentSource;
+use App\Enums\AuditEventType;
 use App\Mcp\Support\McpContext;
 use App\Mcp\Support\McpErrorResponse;
 use App\Mcp\Support\McpTelemetry;
@@ -11,8 +12,10 @@ use App\Models\ArtifactIndexingFailure;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Artifacts\ArtifactIdShape;
+use App\Services\Governance\AuditLogger;
 use App\Services\Indexing\ExtractionHeuristics;
 use App\Services\Sharing\ArtifactVisibility;
+use App\Support\SelfHosted;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Facades\Cache;
@@ -276,6 +279,18 @@ final class ReadArtifactTool extends Tool
             $servedVersion ?? $currentVersion,
         );
 
+        // This text comes from the app's own index, so the engine, which records
+        // every other read of an artifact's content, never sees it.
+        if (SelfHosted::auditStdoutEnabled()) {
+            app(AuditLogger::class)->recordForRequest(
+                McpContext::httpRequest(),
+                AuditEventType::ArtifactViewed,
+                McpContext::team(),
+                McpContext::actor(),
+                "artifact:{$validated['id']}",
+            );
+        }
+
         app(McpTelemetry::class)->record('read_artifact', 'success', $startedAt, $validated['id']);
 
         return Response::structured([
@@ -328,7 +343,7 @@ final class ReadArtifactTool extends Tool
         }
 
         try {
-            $response = Http::withToken(McpContext::httpRequest()->bearerToken())->get(
+            $response = Http::withToken(McpContext::httpRequest()->bearerToken())->withHeaders(McpContext::forwardedFor())->get(
                 rtrim($workerBaseUrl, '/').'/v1/artifacts/'.$validated['id'].'/source',
                 array_filter([
                     'path' => $validated['path'] ?? null,

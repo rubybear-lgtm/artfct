@@ -26,7 +26,7 @@ class GovernanceController extends Controller
         Gate::authorize('manageGovernance', $team);
 
         try {
-            PlanGate::requireEnterprise($team, 'Custom retention policy');
+            PlanGate::requireFeature($team, 'retention_legal_hold', 'Custom retention policy');
         } catch (PlanGateException $exception) {
             throw ValidationException::withMessages(['retention_days' => $exception->getMessage()]);
         }

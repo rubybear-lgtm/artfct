@@ -286,8 +286,7 @@ pub(crate) async fn get_source<E: EngineEnv>(
         }
     }
     let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
-    let Some(artifact) = live_artifact(storage.database, &credential.org_id, artifact_id).await?
-    else {
+    let Some(artifact) = live_artifact(env, &credential.org_id, artifact_id).await? else {
         return artifact_not_found();
     };
     if !can_view(
@@ -310,6 +309,14 @@ pub(crate) async fn get_source<E: EngineEnv>(
         Ok(content) => content,
         Err(refusal) => return Ok(refusal),
     };
+    record_content_read(
+        env,
+        req,
+        &credential,
+        artifact_id,
+        "GET_SOURCE",
+        Some(version),
+    );
     JsonResponseDefinition::json(
         build_source_response(
             artifact_id,
@@ -400,9 +407,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
     let org = credential.org_id.clone();
     let viewer = Viewer::from_credential(&credential);
-    let Some((artifact, same_org)) =
-        version_target(storage.database, &org, artifact_id, &viewer).await?
-    else {
+    let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return artifact_not_found();
     };
     if !may_edit(&artifact, &viewer, same_org) {
@@ -491,7 +496,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     );
     let operation: EngineResult<EngineResponse> = async {
         let Some((artifact, same_org)) =
-            version_target(storage.database, &org, artifact_id, &viewer).await?
+            version_target(env, &org, artifact_id, &viewer).await?
         else {
             return artifact_not_found();
         };
@@ -561,7 +566,12 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             cross_org_guard_statement(
                 &artifact.row_id,
                 &now,
-                &edit_write_guard(dialect, base_version, &artifact.tier, &artifact.edit_access),
+                &edit_write_guard(
+                    dialect,
+                    base_version,
+                    &artifact.stored_tier,
+                    &artifact.edit_access,
+                ),
             ),
             SqlStatement::new(insert_user)
                 .bind_str(&credential.user_id)
@@ -607,7 +617,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             release_blob_if_unreferenced(&storage, &file_hash).await?;
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
-                let live = version_target(storage.database, &org, artifact_id, &viewer).await?;
+                let live = version_target(env, &org, artifact_id, &viewer).await?;
                 return match live {
                     None => artifact_not_found(),
                     Some((live, same_org)) if !may_edit(&live, &viewer, same_org) => {
