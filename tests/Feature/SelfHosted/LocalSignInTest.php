@@ -9,6 +9,7 @@ use App\Models\AuditEvent;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\User;
+use App\Services\Auth\OrgTokenRevoker;
 use App\Services\AuthKit\AuthKitProfile;
 use App\Services\AuthKit\FakeAuthKitClient;
 use App\Services\Billing\PlanGate;
@@ -314,6 +315,33 @@ test('single sign-on opens no account without a usable invitation', function (Cl
         User::factory()->create(['email' => 'nina@acme.test', 'deactivated_at' => now()]);
     }],
 ]);
+
+test('someone an admin removed cannot come back with an unused invitation', function () {
+    $invitation = inviteToAcme();
+    $team = $invitation->team;
+    $admin = memberOfTeam($team, TeamRole::Admin);
+    $member = memberOfTeam($team, TeamRole::Member);
+    $member->forceFill(['email' => 'nina@acme.test', 'current_team_id' => $team->id])->save();
+    $this->mock(OrgTokenRevoker::class)->shouldReceive('revokeForMember')->andReturnTrue();
+
+    $this->actingAs($admin)->delete(route('teams.members.destroy', [$team, $member]))->assertRedirect();
+    Auth::logout();
+
+    ssoSignIn('nina@acme.test')->assertRedirect(route('login'))->assertSessionHasErrors('sso');
+    expect($member->fresh()->teamRole($team))->toBeNull();
+});
+
+test('a team can be deleted when a member has no personal team', function () {
+    $team = Team::factory()->create();
+    $admin = memberOfTeam($team, TeamRole::Admin);
+    $member = memberOfTeam($team, TeamRole::Member);
+    $member->forceFill(['current_team_id' => $team->id])->save();
+
+    $this->actingAs($admin)->delete(route('teams.destroy', $team), ['name' => $team->name])->assertRedirect(route('teams.index'));
+
+    expect($team->fresh()->trashed())->toBeTrue()
+        ->and($member->fresh()->current_team_id)->toBeNull();
+});
 
 test('hosted Artfct still creates no account from single sign-on', function () {
     inviteToAcme();

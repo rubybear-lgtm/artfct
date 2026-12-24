@@ -14,6 +14,7 @@ use App\Services\Teams\LastAdminGuard;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 class TeamMemberController extends Controller
@@ -73,11 +74,12 @@ class TeamMemberController extends Controller
         }
 
         $team->memberships()->where('user_id', $user->id)->delete();
+        $team->invitations()->whereRaw('lower(email) = ?', [Str::lower($user->email)])->whereNull('accepted_at')->delete();
 
         $auditLogger->recordForRequest($request, AuditEventType::MemberRemoved, $team, (string) $request->user()->id, "user:{$user->id}");
 
         if ($user->isCurrentTeam($team)) {
-            $user->switchTeam($user->personalTeam());
+            $user->switchToPersonalTeam();
         }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Member removed.')]);

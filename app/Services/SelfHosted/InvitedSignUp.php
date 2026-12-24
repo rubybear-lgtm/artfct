@@ -37,7 +37,6 @@ final class InvitedSignUp
         return DB::transaction(function () use ($request, $team, $profile, $email): bool {
             $invitation = $team->invitations()
                 ->whereRaw('lower(email) = ?', [$email])
-                ->whereNull('accepted_at')
                 ->lockForUpdate()
                 ->get()
                 ->first(fn (TeamInvitation $invitation): bool => $invitation->isPending());

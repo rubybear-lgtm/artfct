@@ -1665,6 +1665,7 @@ test('RUB-674: replaying old refresh token after successor refresh token was rot
 });
 
 test('RUB-674: honors 30-second concurrent grace window through the exact 30s boundary even if successor access token was used', function () {
+    $this->freezeSecond();
     $verifier = str_repeat('d', 64);
     $user = User::factory()->create();
     $team = Team::factory()->create();
