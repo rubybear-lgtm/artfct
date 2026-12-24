@@ -1,0 +1,12 @@
+{
+    "artifact_type": "document",
+    "content_kept_in": "html",
+    "description": "A structured team memo or brief with printable layout and export helper.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "doc-starter",
+    "requires": [],
+    "sharing": "team",
+    "title": "Team document",
+    "version": 1
+}

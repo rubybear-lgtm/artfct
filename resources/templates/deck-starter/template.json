@@ -1,0 +1,12 @@
+{
+    "artifact_type": "slide_deck",
+    "content_kept_in": "html",
+    "description": "A fullscreen keyboard-navigable HTML slide deck with design tokens.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "deck-starter",
+    "requires": [],
+    "sharing": "team",
+    "title": "Slide deck",
+    "version": 1
+}

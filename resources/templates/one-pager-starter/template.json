@@ -1,0 +1,12 @@
+{
+    "artifact_type": "document",
+    "content_kept_in": "html",
+    "description": "A crisp single-page executive summary with live typography tweaks.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "one-pager-starter",
+    "requires": [],
+    "sharing": "team",
+    "title": "One-pager brief",
+    "version": 1
+}

@@ -34,6 +34,7 @@ final class TemplateListing
                 'description' => $template->description,
                 'version' => $template->version,
                 'artifact_type' => $template->artifactType,
+                'content_kept_in' => $template->contentKeptIn,
                 'requires' => $template->requires,
                 'available' => $missing === [],
                 'unavailable_reason' => $missing === [] ? null : 'Requires features not released for this workspace: '.implode(', ', $missing).'.',

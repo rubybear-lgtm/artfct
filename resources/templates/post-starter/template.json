@@ -1,0 +1,12 @@
+{
+    "artifact_type": "post",
+    "content_kept_in": "html",
+    "description": "A decision, announcement, or brand note formatted for team discovery.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "post-starter",
+    "requires": [],
+    "sharing": "team",
+    "title": "Team context post",
+    "version": 1
+}

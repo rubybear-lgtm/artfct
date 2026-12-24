@@ -1,0 +1,12 @@
+{
+    "artifact_type": "document",
+    "content_kept_in": "html",
+    "description": "A print-ready one-sheet flier with editorial typography.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "flier-starter",
+    "requires": [],
+    "sharing": "team",
+    "title": "Event flier",
+    "version": 1
+}
