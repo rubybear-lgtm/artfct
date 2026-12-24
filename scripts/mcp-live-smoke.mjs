@@ -78,6 +78,22 @@ const supportedTools = new Set([
     'search_artifact_mentions',
 ]);
 
+// Set where the artifact-db feature is on for both organizations.
+const databaseTools = new Set(
+    process.env.MCP_LIVE_ARTIFACT_DATA === '1'
+        ? [
+              'db_schema',
+              'db_get',
+              'db_list',
+              'db_set',
+              'db_update',
+              'db_delete',
+              'db_batch',
+          ]
+        : [],
+);
+databaseTools.forEach((name) => supportedTools.add(name));
+
 const client = {
     name: 'artfct-live-smoke',
     version: '1.0.0',
@@ -100,7 +116,8 @@ for (const tool of tools.result?.tools ?? []) {
         tool.name + ' omitted its owner metadata',
     );
     assert(
-        metadata?.compatibility === 'stable',
+        metadata?.compatibility ===
+            (databaseTools.has(tool.name) ? 'experimental' : 'stable'),
         tool.name + ' reported unexpected compatibility metadata',
     );
     assert(

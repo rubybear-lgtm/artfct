@@ -212,7 +212,9 @@ export async function connectTool(page) {
             client_id: client.client_id,
             redirect_uri: redirect,
             response_type: 'code',
-            scope: client.scope ?? 'artifacts:read artifacts:deploy',
+            scope:
+                client.scope ??
+                'artifacts:read artifacts:deploy data:read data:write',
             state: 's',
             code_challenge: createHash('sha256')
                 .update(verifier)

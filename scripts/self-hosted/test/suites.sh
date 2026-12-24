@@ -19,5 +19,5 @@ php artisan tinker --execute '
     }
 '
 MCP_LIVE_BASE_URL="$ISO_LARAVEL_URL" MCP_LIVE_EXPECTED_ORG_A=zz-mcp-e2e MCP_LIVE_EXPECTED_ORG_B=zz-mcp-e2e-b \
-    MCP_LIVE_DEV_LOGIN_EMAIL=admin@northwind.example MCP_LIVE_PASSWORD="$SUITE_PASSWORD" MCP_LIVE_INDEXING_ENABLED=1 \
+    MCP_LIVE_DEV_LOGIN_EMAIL=admin@northwind.example MCP_LIVE_PASSWORD="$SUITE_PASSWORD" MCP_LIVE_INDEXING_ENABLED=1 MCP_LIVE_ARTIFACT_DATA=1 \
     node scripts/mcp-live-smoke.mjs

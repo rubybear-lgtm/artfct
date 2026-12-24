@@ -74,6 +74,7 @@ env:
   - { name: ORG_JWT_ISSUER, value: {{ include "artfct.appUrl" . | quote }} }
   - { name: ORG_JWT_AUDIENCE, value: artfct-engine }
   - { name: ARTFCT_REGULATED_MODE, value: {{ .Values.regulatedMode | quote }} }
+  - { name: ARTFCT_ARTIFACT_DB_ENABLED, value: {{ .Values.artifactData | quote }} }
   - { name: DB_CONNECTION, value: pgsql }
   - { name: DB_HOST, value: {{ required "database.host is required" .Values.database.host | quote }} }
   - { name: DB_PORT, value: {{ .Values.database.port | quote }} }

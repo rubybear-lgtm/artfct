@@ -5,12 +5,13 @@ namespace App\Services;
 use App\Enums\FeatureReleaseState;
 use App\Models\FeatureRelease;
 use App\Models\Team;
+use App\Support\SelfHosted;
 use Illuminate\Support\Collection;
 use Laravel\Pennant\Feature;
 
 class FeatureFlags
 {
-    /** @return array<string, array{name: string, description: string, expose_to_browser?: bool}> */
+    /** @return array<string, array{name: string, description: string, expose_to_browser?: bool, self_hosted?: bool}> */
     public function registry(): array
     {
         return config('features.registry', []);
@@ -30,6 +31,10 @@ class FeatureFlags
     {
         foreach (array_keys($this->registry()) as $key) {
             Feature::store('releases')->define($key, function (Team $team) use ($key): bool {
+                if (SelfHosted::isSelfHosted()) {
+                    return $this->registry()[$key]['self_hosted'] ?? false;
+                }
+
                 $release = $this->release($key);
 
                 return match ($release?->state) {

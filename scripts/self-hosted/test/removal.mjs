@@ -95,10 +95,6 @@ await journey(async (open) => {
     check('the admin still signs in with a password', true, true);
     state.adminSession = await admin.context().cookies(APP);
     await connectTool(admin);
-    // Teams get artifact data from /ops, which a self-hosted deployment turns off.
-    sql(
-        `insert into feature_releases(key,environment,state,selected_team_ids,created_at,updated_at) select 'artifact-db','production','selected',json_build_array(id),now(),now() from teams where slug='${TEAM}'`,
-    );
     const rows = (text) => ({
         collections: { notes: {} },
         seed: [{ collection: 'notes', doc_id: 'first', body: { text } }],
@@ -114,5 +110,13 @@ await journey(async (open) => {
         'Move the booking desk in May.',
         'team',
         rows('Budget is not approved'),
+    );
+
+    const note = { id: state.teamPage, collection: 'notes', doc_id: 'second' };
+    await mcp('db_set', { ...note, data: { text: 'Ask about parking' } });
+    check(
+        'an AI tool reads back the data it wrote',
+        (await mcp('db_get', note)).text,
+        (text) => text.includes('Ask about parking'),
     );
 });

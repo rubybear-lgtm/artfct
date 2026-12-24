@@ -61,6 +61,7 @@ spec:
             - { name: ARTFCT_JWT_AUDIENCE, value: artfct-engine }
             - { name: ARTFCT_WORKER_EVENT_URL, value: "http://{{ $name }}-web:8080/internal/worker-events" }
             - { name: ARTFCT_REGULATED_MODE, value: {{ .Values.regulatedMode | quote }} }
+            - { name: ARTFCT_ARTIFACT_DB_ENABLED, value: {{ .Values.artifactData | quote }} }
             - { name: ARTFCT_TRUSTED_PROXIES, value: {{ .Values.engine.trustedProxies | quote }} }
             {{- range $key, $value := merge (dict) .Values.engine.env .Values.storage.env }}
             - { name: {{ $key }}, value: {{ $value | quote }} }

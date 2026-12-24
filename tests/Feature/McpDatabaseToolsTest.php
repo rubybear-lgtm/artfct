@@ -322,7 +322,7 @@ test('a version publish sends db only when told to: left out keeps the database,
 });
 
 test('only a self-hosted server tells the engine which address the agent called from', function (bool $selfHosted) {
-    config(['artfct.self_hosted' => $selfHosted]);
+    config(['artfct.self_hosted' => $selfHosted, 'features.registry.artifact-db.self_hosted' => $selfHosted]);
     $team = Team::factory()->create(['slug' => 'db-address']);
     releaseArtifactDb($team);
     Http::fake(['worker.test/*' => Http::response(['id' => 'c1', 'collection' => 'cards', 'version' => 1, 'data' => []])]);
