@@ -107,6 +107,10 @@ services:
   queue:
     <<: *web
     command: ['queue']
+    healthcheck:
+      test: ['CMD', 'grep', '-aq', 'queue:work', '/proc/1/cmdline']
+      interval: 3s
+      retries: 20
     networks: [internal, render]
     depends_on:
       setup: { condition: service_completed_successfully }
@@ -114,6 +118,10 @@ services:
   scheduler:
     <<: *web
     command: ['scheduler']
+    healthcheck:
+      test: ['CMD', 'grep', '-aq', 'schedule:work', '/proc/1/cmdline']
+      interval: 3s
+      retries: 20
     depends_on:
       setup: { condition: service_completed_successfully }
 
@@ -155,7 +163,14 @@ services:
     <<: *hardened
     image: ${ARTFCT_RENDERER_IMAGE:-artfct-renderer:local}
     command: ['node', '/model-server.mjs', '8000']
-    healthcheck: { disable: true }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - require('node:net').connect(8000, '127.0.0.1').end()
+      interval: 3s
+      retries: 20
     volumes:
       ['./scripts/self-hosted/test/model-server.mjs:/model-server.mjs:ro']
     networks: [internal]

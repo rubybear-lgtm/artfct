@@ -16,10 +16,14 @@ cluster_up() {
     cluster_down
     # k3s loads every archive in this folder when it starts.
     mkdir -p "$STATE/images"
-    docker image inspect "$MINIO_IMAGE" >/dev/null 2>&1 || docker pull -q "$MINIO_IMAGE"
+    local image
+    local tagged_images=(boxyhq/jackson:26.2.0 pgvector/pgvector:pg17)
+    for image in "${tagged_images[@]}" "$MINIO_IMAGE"; do
+        docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image"
+    done
     docker tag "$MINIO_IMAGE" artfct-test/minio:local
     docker save -o "$STATE/images/artfct.tar" artfct-web:local artfct-engine:local artfct-renderer:local \
-        boxyhq/jackson:26.2.0 pgvector/pgvector:pg17 artfct-test/minio:local
+        "${tagged_images[@]}" artfct-test/minio:local
     docker run -d --privileged --name "$K3S" -p 127.0.0.1::6443 --tmpfs /run --tmpfs /var/run \
         -v "$STATE/images:/var/lib/rancher/k3s/agent/images:ro" "$K3S_IMAGE" server --disable traefik --disable metrics-server --disable servicelb >/dev/null
     local attempt
