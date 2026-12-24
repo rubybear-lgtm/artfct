@@ -31,7 +31,36 @@ test('a wrong or empty indexnow key path returns 404', function () {
     $this->get('/50d96f4c059cd7c2cc3a3478915e491e.txt')->assertNotFound();
 });
 
+test('an INDEXNOW_KEY override with UUID-style characters is served at that path', function () {
+    $key = 'EdD8dkmd-NLlx-REi2-LkhJ-jYOH2kyQbJqM';
+
+    config(['services.indexnow.key' => $key]);
+
+    $this->get('/'.$key.'.txt')
+        ->assertOk()
+        ->assertHeader('Content-Type', 'text/plain; charset=utf-8')
+        ->assertSee($key, escape: false);
+
+    // Specific marketing .txt routes stay their own handlers under the broader pattern.
+    $this->get('/llms-full.txt')->assertOk();
+    $this->get('/llms.txt')->assertOk();
+    $this->get('/robots.txt')->assertOk();
+});
+
+test('an invalid INDEXNOW_KEY format is not served', function () {
+    config(['services.indexnow.key' => 'short']);
+
+    $this->get('/short.txt')->assertNotFound();
+
+    config(['services.indexnow.key' => 'has_underscore_chars']);
+
+    $this->get('/has_underscore_chars.txt')->assertNotFound();
+});
+
 test('indexnow ping --force submits the sitemap payload and accepts 200 and 202', function () {
+    $key = 'EdD8dkmd-NLlx-REi2-LkhJ-jYOH2kyQbJqM';
+    config(['services.indexnow.key' => $key]);
+
     Http::fake([
         'api.indexnow.org/indexnow' => Http::sequence()
             ->push('', 200)
@@ -50,13 +79,13 @@ test('indexnow ping --force submits the sitemap payload and accepts 200 and 202'
 
     Http::assertSentCount(2);
 
-    Http::assertSent(function ($request): bool {
+    Http::assertSent(function ($request) use ($key): bool {
         $payload = $request->data();
 
         return $request->url() === 'https://api.indexnow.org/indexnow'
             && $payload['host'] === 'artfct.dev'
-            && $payload['key'] === '50d96f4c059cd7c2cc3a3478915e491e'
-            && $payload['keyLocation'] === 'https://artfct.dev/50d96f4c059cd7c2cc3a3478915e491e.txt'
+            && $payload['key'] === $key
+            && $payload['keyLocation'] === 'https://artfct.dev/'.$key.'.txt'
             && $payload['urlList'] === ['https://artfct.dev/', 'https://artfct.dev/docs'];
     });
 });

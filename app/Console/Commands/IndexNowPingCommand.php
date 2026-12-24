@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Support\IndexNowKey;
 use App\Support\SitemapUrls;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -24,7 +25,7 @@ class IndexNowPingCommand extends Command
 
     public function handle(SitemapUrls $sitemapUrls): int
     {
-        $key = trim((string) config('services.indexnow.key'));
+        $key = IndexNowKey::configured();
         $enabled = (bool) config('services.indexnow.enabled');
         $force = (bool) $this->option('force');
         $dryRun = (bool) $this->option('dry-run');
@@ -44,14 +45,14 @@ class IndexNowPingCommand extends Command
             }
 
             if ($key === '') {
-                $this->components->info('Skipping IndexNow: INDEXNOW_KEY is empty.');
+                $this->components->info('Skipping IndexNow: INDEXNOW_KEY is empty or invalid.');
 
                 return self::SUCCESS;
             }
         }
 
         if ($key === '') {
-            $this->components->error('INDEXNOW_KEY is empty; cannot submit.');
+            $this->components->error('INDEXNOW_KEY is empty or invalid; cannot submit.');
 
             return $strict ? self::FAILURE : self::SUCCESS;
         }

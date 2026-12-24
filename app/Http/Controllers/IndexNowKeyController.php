@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Support\IndexNowKey;
 use Illuminate\Http\Response;
 
 /**
@@ -14,7 +15,7 @@ final class IndexNowKeyController extends Controller
 {
     public function __invoke(string $key): Response
     {
-        $configured = trim((string) config('services.indexnow.key'));
+        $configured = IndexNowKey::configured();
 
         if ($configured === '' || ! hash_equals($configured, $key)) {
             abort(404);

@@ -20,6 +20,7 @@ use App\Http\Controllers\WorkerEventController;
 use App\Services\Blog\BlogContent;
 use App\Services\Blog\BlogPost;
 use App\Support\AiToolSetup;
+use App\Support\IndexNowKey;
 use App\Support\LandingAnswers;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Support\Facades\Route;
@@ -92,10 +93,12 @@ Route::get('/blog/{slug}', [BlogController::class, 'show'])
 Route::get('/sitemap.xml', SitemapController::class)->name('sitemap');
 Route::get('/robots.txt', RobotsController::class)->name('robots');
 
-// IndexNow ownership key (public verification token). Matches the configured
-// key dynamically so INDEXNOW_KEY overrides do not need a committed file.
+// IndexNow ownership key (public verification token). Registered after the
+// specific `.txt` routes above so llms/robots keep their handlers. The
+// charset matches IndexNow (8–128 of [A-Za-z0-9-]); the controller still
+// requires an exact match to the configured key.
 Route::get('/{key}.txt', IndexNowKeyController::class)
-    ->where('key', '[a-f0-9]{32}')
+    ->where('key', IndexNowKey::PATTERN)
     ->name('indexnow.key');
 
 // Retired marketing URLs Google still requests as 4xx (RUB-513). Send them to
