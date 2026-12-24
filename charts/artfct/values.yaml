@@ -66,6 +66,7 @@ queue:
         limits: { memory: 1Gi }
 
 scheduler:
+    replicas: 1
     resources:
         requests: { cpu: 50m, memory: 128Mi }
         limits: { memory: 512Mi }

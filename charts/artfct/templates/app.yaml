@@ -40,7 +40,7 @@ kind: Deployment
 metadata:
   {{- include "artfct.meta" (dict "root" $root "component" $role) | nindent 2 }}
 spec:
-  replicas: {{ $settings.replicas | default 1 }}
+  replicas: {{ $settings.replicas }}
   {{- if eq $role "scheduler" }}
   # Two schedulers would run each task twice.
   strategy: { type: Recreate }

@@ -100,14 +100,15 @@ one yourself.
 4. Install the chart:
 
    ```sh
-   helm upgrade --install artfct charts/artfct -n artfct -f values.yaml --wait
+   helm upgrade --install artfct charts/artfct -n artfct -f values.yaml --wait --wait-for-jobs
    ```
 
 5. Open `https://<appHost>/setup`, enter `ARTFCT_SETUP_TOKEN` and create the
    first admin. Setup closes after that.
 
-Upgrade with the same command and new image tags. A job applies database
-changes first, and the app waits for it.
+Upgrade with the same command and new image tags. The app waits for database
+migrations before starting. Helm waits for the setup job to finish both the
+migrations and publication of the app's signing keys to the engine.
 
 The network policies need a network plugin that enforces them. Without one, the
 renderer can reach your network and the internet.

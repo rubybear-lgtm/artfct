@@ -208,11 +208,12 @@ parity() {
 parity_native() (
     ARTFCT_PROJECT=artfct-parity
     export ARTFCT_SUBNET=10.213.78 PARITY_ENGINE_PORT
+    [ "${1:-}" = --no-build ] || build
     PARITY_ENGINE_PORT=$(free_port)
     STATE="$PWD/.self-hosted/$ARTFCT_PROJECT"
     COMPOSE_FILES+=(-f scripts/self-hosted/test/parity.compose.yml)
     trap down EXIT
-    up "${1:-}"
+    up --no-build
 
     curl -sf --retry 10 --retry-delay 1 --retry-all-errors --max-time 20 "http://127.0.0.1:$PARITY_ENGINE_PORT/healthz" >/dev/null || {
         echo "The engine does not answer on port $PARITY_ENGINE_PORT." >&2

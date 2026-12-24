@@ -67,7 +67,7 @@ cluster_settings() {
 
 install_chart() {
     helm upgrade --install artfct charts/artfct --kubeconfig "$STATE/kubeconfig" -n artfct \
-        -f scripts/self-hosted/test/cluster-values.yaml "$@" --wait --timeout 5m >/dev/null
+        -f scripts/self-hosted/test/cluster-values.yaml "$@" --wait --wait-for-jobs --timeout 5m >/dev/null
 }
 
 chart_refuses() {
@@ -143,7 +143,7 @@ chart_test() (
     kube apply -f - <scripts/self-hosted/test/cluster-stores.yaml >/dev/null
     kube rollout status -n stores deploy/postgres deploy/minio --timeout=120s >/dev/null
     install_chart || { kube get pods -n artfct; kube get events -n artfct --sort-by=.lastTimestamp | tail -15; exit 1; }
-    kube wait -n artfct --for=condition=complete job/artfct-setup-1 --timeout=60s >/dev/null
+    kube wait -n artfct --for=condition=complete job/artfct-setup-1 --timeout=0s >/dev/null
     echo "ok   every workload is ready, as user id $(kube exec -n artfct deploy/artfct-web -c web -- id -u)"
 
     docker exec -d "$K3S" kubectl port-forward -n artfct service/artfct-proxy 443:443
@@ -158,8 +158,9 @@ chart_test() (
     cluster_network
 
     echo "==> Upgrading the release"
-    install_chart --set regulatedMode=true
-    kube wait -n artfct --for=condition=complete job/artfct-setup-2 --timeout=60s >/dev/null
+    install_chart --set regulatedMode=true,queue.replicas=0
+    kube wait -n artfct --for=condition=complete job/artfct-setup-2 --timeout=0s >/dev/null
+    cluster_check "the upgrade suspends queue workers" 0 kube get -n artfct deploy/artfct-queue -o 'jsonpath={.spec.replicas}'
     cluster_check "the upgrade reaches the engine" true kube exec -n artfct deploy/artfct-web -c web -- printenv ARTFCT_REGULATED_MODE
     exit "$CLUSTER_FAILED"
 )
