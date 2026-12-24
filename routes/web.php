@@ -4,6 +4,7 @@ use App\Http\Controllers\ArtifactViewerController;
 use App\Http\Controllers\BlogController;
 use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\DocsController;
+use App\Http\Controllers\IndexNowKeyController;
 use App\Http\Controllers\JwksController;
 use App\Http\Controllers\LandingMediaController;
 use App\Http\Controllers\LegalController;
@@ -11,6 +12,7 @@ use App\Http\Controllers\LlmsTextController;
 use App\Http\Controllers\McpFontController;
 use App\Http\Controllers\McpServerCardController;
 use App\Http\Controllers\OpenAiAppsChallengeController;
+use App\Http\Controllers\OpenApiController;
 use App\Http\Controllers\PolisWebhookController;
 use App\Http\Controllers\RobotsController;
 use App\Http\Controllers\SitemapController;
@@ -19,7 +21,9 @@ use App\Http\Controllers\WorkerEventController;
 use App\Services\Blog\BlogContent;
 use App\Services\Blog\BlogPost;
 use App\Support\AiToolSetup;
+use App\Support\IndexNowKey;
 use App\Support\LandingAnswers;
+use App\Support\PublicPricing;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -42,6 +46,7 @@ Route::get('/', fn (BlogContent $blog) => Inertia::render('landing', [
         ->map(fn (BlogPost $post): array => ['slug' => $post->slug, 'title' => $post->title])
         ->values()
         ->all(),
+    'freePlanSummary' => PublicPricing::freePlanSummary(),
 ]))->withoutMiddleware(AddLinkHeadersForPreloadedAssets::class)->name('home');
 
 Route::get('/media/landing/{file}', LandingMediaController::class)
@@ -53,6 +58,7 @@ Route::get('/mcp-fonts/{file}', McpFontController::class)
     ->name('mcp.fonts');
 
 Route::get('/docs', DocsController::class)->name('docs');
+Route::get('/openapi.json', OpenApiController::class)->name('openapi');
 
 // The /connect hub and one page per connectable AI tool. Both read
 // AiToolSetup, the same source the docs page and /llms-full.txt render from,
@@ -90,6 +96,14 @@ Route::get('/blog/{slug}', [BlogController::class, 'show'])
 
 Route::get('/sitemap.xml', SitemapController::class)->name('sitemap');
 Route::get('/robots.txt', RobotsController::class)->name('robots');
+
+// IndexNow ownership key (public verification token). Registered after the
+// specific `.txt` routes above so llms/robots keep their handlers. The
+// charset matches IndexNow (8–128 of [A-Za-z0-9-]); the controller still
+// requires an exact match to the configured key.
+Route::get('/{key}.txt', IndexNowKeyController::class)
+    ->where('key', IndexNowKey::PATTERN)
+    ->name('indexnow.key');
 
 // Retired marketing URLs Google still requests as 4xx (RUB-513). Send them to
 // the closest live page so the 4xx report clears without inventing pages.

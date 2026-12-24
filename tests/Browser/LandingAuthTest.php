@@ -3,6 +3,7 @@
 use App\Actions\Teams\CreateTeam;
 use App\Models\Team;
 use App\Models\User;
+use App\Support\PublicPricing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -33,6 +34,9 @@ test('guest sees the guest account controls on the landing page and shared heade
         ->assertAttributeContains('@landing-account-cta', 'href', '/login')
         // The Free plan card goes to sign-up now that the free tool page is gone.
         ->assertSeeIn('@landing-free-plan', 'Use Free')
+        ->assertSee(PublicPricing::freePlanSummary())
+        ->assertSee('or $50/year (2 months free)')
+        ->assertSee('or $490/year (2 months free)')
         ->assertAttributeContains('@landing-free-plan', 'href', '/login?screen_hint=sign-up');
 
     visit('/blog')

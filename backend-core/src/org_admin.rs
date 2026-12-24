@@ -87,34 +87,6 @@ pub(crate) async fn load_org_usage<D: SqlDb>(
     })
 }
 
-#[cfg(test)]
-mod usage_sql_tests {
-    use super::{ORG_ARTIFACTS_PERIOD_USAGE_SQL, ORG_STORAGE_USAGE_SQL, ORG_STORAGE_USAGE_SQL_PG};
-
-    #[test]
-    fn usage_sql_excludes_revoked_artifacts() {
-        assert!(ORG_STORAGE_USAGE_SQL.contains("a.revoked_at IS NULL"));
-        assert!(ORG_STORAGE_USAGE_SQL_PG.contains("a.revoked_at IS NULL"));
-        assert!(ORG_ARTIFACTS_PERIOD_USAGE_SQL.contains("revoked_at IS NULL"));
-        assert_eq!(
-            ORG_STORAGE_USAGE_SQL.matches("revoked_at IS NULL").count(),
-            1
-        );
-        assert_eq!(
-            ORG_STORAGE_USAGE_SQL_PG
-                .matches("revoked_at IS NULL")
-                .count(),
-            1
-        );
-        assert_eq!(
-            ORG_ARTIFACTS_PERIOD_USAGE_SQL
-                .matches("revoked_at IS NULL")
-                .count(),
-            1
-        );
-    }
-}
-
 pub(crate) async fn quota_refusal<D: SqlDb, E: EngineEnv>(
     database: &D,
     env: &E,
@@ -1022,4 +994,32 @@ pub(crate) async fn download_export_blob<E: EngineEnv>(
 #[derive(Debug, Deserialize)]
 pub(crate) struct BlobReferenceRow {
     pub(crate) count: i64,
+}
+
+#[cfg(test)]
+mod usage_sql_tests {
+    use super::{ORG_ARTIFACTS_PERIOD_USAGE_SQL, ORG_STORAGE_USAGE_SQL, ORG_STORAGE_USAGE_SQL_PG};
+
+    #[test]
+    fn usage_sql_excludes_revoked_artifacts() {
+        assert!(ORG_STORAGE_USAGE_SQL.contains("a.revoked_at IS NULL"));
+        assert!(ORG_STORAGE_USAGE_SQL_PG.contains("a.revoked_at IS NULL"));
+        assert!(ORG_ARTIFACTS_PERIOD_USAGE_SQL.contains("revoked_at IS NULL"));
+        assert_eq!(
+            ORG_STORAGE_USAGE_SQL.matches("revoked_at IS NULL").count(),
+            1
+        );
+        assert_eq!(
+            ORG_STORAGE_USAGE_SQL_PG
+                .matches("revoked_at IS NULL")
+                .count(),
+            1
+        );
+        assert_eq!(
+            ORG_ARTIFACTS_PERIOD_USAGE_SQL
+                .matches("revoked_at IS NULL")
+                .count(),
+            1
+        );
+    }
 }

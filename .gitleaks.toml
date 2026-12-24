@@ -22,6 +22,8 @@ regexes = [
     '''https?://127\.0\.0\.1''',
     # The 40-char hex rule fires on git SHAs in workflows — allow those
     '''uses: [a-zA-Z0-9_/-]+@[0-9a-f]{40}''',
+    # IndexNow's ownership key is public: engines read it at /<key>.txt
+    '''INDEXNOW_KEY', '50d96f4c059cd7c2cc3a3478915e491e''',
 ]
 
 paths = [

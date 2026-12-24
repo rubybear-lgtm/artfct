@@ -3,7 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Support\AiToolSetup;
-use Illuminate\Support\Facades\File;
+use App\Support\PublicOpenApi;
+use App\Support\PublicPricing;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -22,19 +23,9 @@ class DocsController extends Controller
                 'description' => 'Connect Claude, ChatGPT, Cursor, Codex and other AI tools to Artfct in about a minute, then use skills and the REST API.',
             ],
             'setup' => fn (): array => AiToolSetup::forCurrentEnvironment()->toArray(),
-            'contract' => function (): array {
-                $contract = json_decode(
-                    File::get(base_path('openapi/artfct.yaml')),
-                    true,
-                    flags: JSON_THROW_ON_ERROR,
-                );
-
-                $contract['servers'] = [[
-                    'url' => rtrim((string) config('app.url'), '/'),
-                ]];
-
-                return $contract;
-            },
+            'freePlanLimits' => PublicPricing::freePlanSentence(),
+            'openapiUrl' => url('/openapi.json'),
+            'contract' => fn (): array => PublicOpenApi::document(rtrim((string) config('app.url'), '/')),
         ]);
     }
 }

@@ -3,6 +3,8 @@
 use App\Mcp\Servers\ArtfctServer;
 use App\Mcp\Tools\OpenAiUiTool;
 use App\Support\AiToolSetup;
+use App\Support\PublicOpenApi;
+use App\Support\PublicPricing;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Mcp\Server\Attributes\Name;
 
@@ -31,25 +33,18 @@ test('docs page renders the generated OpenAPI contract', function () {
             ->has('contract.paths'));
 
     $contract = $response->inertiaProps('contract');
-    $source = json_decode(
-        file_get_contents(base_path('openapi/artfct.yaml')),
-        true,
-        flags: JSON_THROW_ON_ERROR,
-    );
-
-    $source['servers'] = [[
-        'url' => config('app.url'),
-    ]];
 
     expect($contract)
-        ->toBe($source)
+        ->toBe(PublicOpenApi::document((string) config('app.url')))
         ->and($contract['paths'])
         ->toHaveKeys([
             '/v1/artifacts',
             '/v1/artifacts/{id}',
             '/p/{id}',
-            '/v1/search',
-        ]);
+        ])
+        ->and($contract['paths'])->not->toHaveKey('/v1/search')
+        ->and($contract['paths'])->not->toHaveKey('/internal/worker-events')
+        ->and($contract['paths']['/v1/artifacts'])->not->toHaveKey('get');
 });
 
 test('hosted MCP docs and API reference use the URL configured for the current environment', function (string $baseUrl) {
@@ -348,9 +343,119 @@ test('llms-full.txt carries every setup guide, action and endpoint the docs page
         expect($body)->toContain($row['name']);
     }
 
-    foreach (['GET /v1/artifacts', 'POST /v1/artifacts', 'POST /v1/search'] as $endpoint) {
-        expect($body)->toContain("`{$endpoint}");
+    expect($body)
+        ->toContain('`POST /v1/artifacts`')
+        ->toContain('/openapi.json')
+        ->not->toContain('`GET /v1/artifacts`')
+        ->not->toContain('`POST /v1/search`')
+        ->not->toContain('`POST /internal/worker-events`')
+        ->not->toContain('`POST /v1/internal/org-limits`');
+});
+
+test('openapi.json serves the public contract without internal or unimplemented routes', function () {
+    config(['app.url' => 'https://staging.artfct.dev']);
+
+    $response = $this->get('/openapi.json');
+
+    $response->assertOk()->assertHeader('Content-Type', 'application/json; charset=UTF-8');
+
+    $document = $response->json();
+
+    expect($document['openapi'])->toBe('3.1.0')
+        ->and($document['servers'][0]['url'])->toBe('https://staging.artfct.dev')
+        ->and($document['paths'])->toHaveKey('/v1/artifacts')
+        ->and($document['paths']['/v1/artifacts'])->toHaveKey('post')
+        ->and($document['paths']['/v1/artifacts'])->not->toHaveKey('get')
+        ->and($document['paths'])->not->toHaveKey('/v1/search')
+        ->and($document['paths'])->not->toHaveKey('/internal/worker-events')
+        ->and($document['paths'])->not->toHaveKey('/v1/internal/org-limits')
+        ->and($document['components']['schemas'])->not->toHaveKey('SearchRequest')
+        ->and(collect($document['tags'] ?? [])->pluck('name')->all())->toContain('Retrieval');
+});
+
+function docsHtmlWithoutInertiaPage(string $html): string
+{
+    $html = preg_replace('#<script data-page="app" type="application/json">.*?</script>#s', '', $html) ?? $html;
+
+    return preg_replace('#<script[^>]*type="application/(ld\+)?json"[^>]*>.*?</script>#s', '', $html) ?? $html;
+}
+
+test('docs crawler fallback states Free plan limits without relying on Inertia JSON', function () {
+    $html = docsHtmlWithoutInertiaPage($this->get(route('docs'))->assertOk()->getContent());
+
+    expect($html)
+        ->toContain(PublicPricing::freePlanSentence())
+        ->toContain('no npm or CLI install');
+});
+
+test('docs SSR HTML renders every AI tool tab panel when the SSR server is available', function () {
+    $html = $this->get(route('docs'))->assertOk()->getContent();
+    $guideIds = collect(AiToolSetup::forCurrentEnvironment()->guides())->pluck('id')->all();
+
+    expect($html)->toContain('data-server-rendered')
+        ->and(substr_count($html, 'role="tabpanel"'))->toBe(21)
+        ->and(preg_match_all('/role="tabpanel"[^>]*\shidden|hidden[^>]*role="tabpanel"/', $html))->toBe(20)
+        ->and($html)->toContain(PublicPricing::freePlanSentence());
+
+    foreach ($guideIds as $id) {
+        expect($html)->toContain('id="'.$id.'-panel"');
     }
+})->skip(fn () => getenv('TEST_INERTIA_SSR') !== 'true', 'Needs TEST_INERTIA_SSR=true so feature requests use the Inertia SSR daemon.');
+
+test('docs Inertia payload and HTML omit internal and unimplemented OpenAPI routes', function () {
+    $response = $this->get(route('docs'))->assertOk();
+    $html = docsHtmlWithoutInertiaPage($response->getContent());
+    $paths = $response->inertiaProps('contract.paths');
+
+    expect($paths)->not->toHaveKey('/v1/search')
+        ->and($paths)->not->toHaveKey('/internal/worker-events')
+        ->and($paths)->not->toHaveKey('/v1/internal/org-limits')
+        ->and($html)->not->toContain('/internal/worker-events')
+        ->and($html)->not->toContain('/v1/internal/org-limits');
+});
+
+test('docs and llms copy state Free plan limits and that there is no npm CLI', function () {
+    config(['app.url' => 'https://staging.artfct.dev']);
+
+    $docs = preg_replace('/\s+/', ' ', file_get_contents(resource_path('js/pages/docs.tsx')));
+    $llms = $this->get('/llms-full.txt')->assertOk()->getContent();
+    $index = $this->get('/llms.txt')->assertOk()->getContent();
+    $agentToken = AiToolSetup::forCurrentEnvironment()->agentTokenSetup();
+
+    $docsHtml = docsHtmlWithoutInertiaPage($this->get(route('docs'))->assertOk()->getContent());
+
+    expect($docs)
+        ->toContain('npx artfct')
+        ->toContain('unrelated package')
+        ->and($this->get(route('docs'))->assertOk()->inertiaProps('freePlanLimits'))
+        ->toBe(PublicPricing::freePlanSentence())
+        ->and($docsHtml)
+        ->toContain(PublicPricing::freePlanSentence())
+        ->and($llms)
+        ->toContain('50 artifacts per month')
+        ->toContain('500 MiB storage')
+        ->toContain('npx artfct')
+        ->toContain('unrelated package')
+        ->and(substr_count($llms, $agentToken['intro']))->toBe(1)
+        ->and($index)
+        ->toContain('50 artifacts per month')
+        ->toContain('npx artfct');
+});
+
+test('artfct-pstack blog uses namespaced setup commands for Claude Code and Codex', function () {
+    $markdown = $this->get('/blog/artfct-pstack', ['Accept' => 'text/markdown'])
+        ->assertOk()
+        ->getContent();
+
+    expect($markdown)
+        ->toContain('/artfct-pstack:setup-artfct')
+        ->toContain('/artfct-pstack:setup-pstack-omp')
+        ->toContain('/artfct-pstack:poteto-mode')
+        ->toContain('/artfct-pstack:publish-evidence')
+        ->toContain('artfct-pstack:setup-artfct')
+        ->toContain('artfct-pstack:setup-pstack-omp')
+        ->not->toContain("```bash\n/setup-artfct\n/setup-pstack-omp\n```")
+        ->not->toContain('- `/poteto-mode fix the scroll drift');
 });
 
 test('the MausBot guide and its failure check appear on the docs page and in llms-full.txt', function () {

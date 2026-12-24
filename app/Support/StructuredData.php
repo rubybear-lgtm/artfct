@@ -82,11 +82,7 @@ final class StructuredData
                     'description' => LandingAnswers::DESCRIPTION,
                     'applicationCategory' => 'DeveloperApplication',
                     'operatingSystem' => 'Web',
-                    'offers' => [
-                        '@type' => 'Offer',
-                        'price' => '0',
-                        'priceCurrency' => 'USD',
-                    ],
+                    'offers' => PublicPricing::schemaOffers(),
                 ],
                 [
                     '@type' => 'Organization',

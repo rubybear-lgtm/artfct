@@ -61,7 +61,7 @@ test('docs page acts as an internal-link hub with plugin heading, 6 blog guides,
         // rec-08: rescue /support orphan inside <main> troubleshooting section.
         ->toContain('support.url()')
         // rec-claude-04 deferred: REST API stays on /docs.
-        ->toContain('<OpenApiReferencecontract={contract}/>');
+        ->toContain('<OpenApiReference');
 });
 
 test('connect detail pages expose tool-matched blog reading links in main', function (string $tool, array $expectedSlugs) {
