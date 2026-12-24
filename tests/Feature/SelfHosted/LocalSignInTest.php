@@ -16,8 +16,10 @@ use App\Services\Polis\FakePolisClient;
 use App\Services\Readiness\IntegrationReadiness;
 use App\Services\SelfHosted\FirstRunSetup;
 use App\Support\TeamSignIn;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Inertia\Testing\AssertableInertia as Assert;
 
 const LOCAL_SETUP_TOKEN = 'readable-setup-token';
@@ -284,4 +286,29 @@ test('readiness asks for Polis and not for WorkOS or Stripe', function () {
 
     config(['artfct.self_hosted' => false]);
     expect(array_column(app(IntegrationReadiness::class)->check(), 'name'))->toBe(['WorkOS sign-in', 'Stripe payments', 'Invitation email', 'Worker and org-token keys']);
+});
+
+test('one company behind one proxy is not held to the hosted limits', function () {
+    $mcpKeys = fn (): array => array_column((RateLimiter::limiter('mcp'))(Request::create('/mcp', 'POST')), 'key');
+    $signInLimit = fn (string $selfHosted): int => (function () use ($selfHosted): int {
+        $before = $_SERVER['ARTFCT_SELF_HOSTED'] ?? null;
+        $_SERVER['ARTFCT_SELF_HOSTED'] = $selfHosted;
+
+        try {
+            return (int) (require config_path('auth.php'))['throttle_per_minute'];
+        } finally {
+            if ($before === null) {
+                unset($_SERVER['ARTFCT_SELF_HOSTED']);
+            } else {
+                $_SERVER['ARTFCT_SELF_HOSTED'] = $before;
+            }
+        }
+    })();
+
+    expect($mcpKeys())->toBe(['mcp:127.0.0.1'])
+        ->and($signInLimit('true'))->toBe(600)
+        ->and($signInLimit('false'))->toBe(20);
+
+    config(['artfct.self_hosted' => false]);
+    expect($mcpKeys())->toBe(['mcp-org:127.0.0.1', 'mcp:127.0.0.1']);
 });

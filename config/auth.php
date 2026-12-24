@@ -114,7 +114,10 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
-    'throttle_per_minute' => env('AUTH_THROTTLE_PER_MINUTE', 20),
+    // Sign-in and token requests a minute, per network peer and per team. A
+    // self-hosted company is one team behind one proxy, so everyone there
+    // shares both. Password tries are also limited per account.
+    'throttle_per_minute' => env('AUTH_THROTTLE_PER_MINUTE', env('ARTFCT_SELF_HOSTED', false) ? 600 : 20),
     'mcp_throttle_per_minute' => env('MCP_THROTTLE_PER_MINUTE', 120),
     // How long a hosted MCP session stays valid after `initialize`. Clients
     // such as Claude Code do not re-initialize on their own, so a short TTL

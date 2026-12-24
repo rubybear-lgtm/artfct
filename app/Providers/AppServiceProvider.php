@@ -72,6 +72,7 @@ use App\Services\WorkerEvents\ArtifactVersionCreatedHandler;
 use App\Services\WorkerEvents\ArtifactViewedHandler;
 use App\Services\WorkerEvents\WorkerEventHandlers;
 use App\Support\ClientIp;
+use App\Support\SelfHosted;
 use App\Support\StaffAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Events\Login;
@@ -447,10 +448,13 @@ class AppServiceProvider extends ServiceProvider
             $claims = $request->attributes->get('org_jwt_claims');
             $team = $request->attributes->get('org_jwt_team');
 
-            return [
-                Limit::perMinute($limit)->by('mcp-org:'.($team->slug ?? ClientIp::for($request))),
-                Limit::perMinute($limit)->by('mcp:'.($claims['jti'] ?? ClientIp::for($request))),
-            ];
+            $perConnection = Limit::perMinute($limit)->by('mcp:'.($claims['jti'] ?? ClientIp::for($request)));
+
+            // A self-hosted deployment is one organization, so a limit on the
+            // organization would let one busy AI tool stop everyone else's.
+            return SelfHosted::isSelfHosted()
+                ? [$perConnection]
+                : [Limit::perMinute($limit)->by('mcp-org:'.($team->slug ?? ClientIp::for($request))), $perConnection];
         });
 
         DB::prohibitDestructiveCommands(
