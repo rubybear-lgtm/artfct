@@ -23,6 +23,7 @@ use App\Support\SelfHosted;
 use App\Support\StaffAccess;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 test('self-hosted mode disables /ops routes even for staff on loopback', function () {
@@ -105,10 +106,12 @@ test('self-hosted and regulated mode strip PostHog and external fonts from HTML'
         ->not->toContain('phc_test_key')
         ->not->toContain('us.i.posthog.com');
 
-    $loginHtml = $this->get('/login')->assertOk()->getContent();
-    expect($loginHtml)
-        ->not->toContain('fonts.bunny.net')
-        ->not->toContain('phc_test_key');
+    foreach (['/setup', '/login'] as $path) {
+        expect($this->get($path)->assertOk()->getContent())
+            ->not->toContain('fonts.bunny.net')
+            ->not->toContain('phc_test_key');
+        DB::table('self_hosted_setups')->insertOrIgnore(['id' => 1, 'completed_at' => now()]);
+    }
 
     config(['artfct.self_hosted' => false, 'artfct.regulated_mode' => true]);
     expect(app(PostHogAnalytics::class)->enabled())->toBeFalse();

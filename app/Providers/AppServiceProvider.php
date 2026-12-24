@@ -88,6 +88,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
 use Inertia\Inertia;
@@ -421,6 +422,10 @@ class AppServiceProvider extends ServiceProvider
 
             return $limits;
         });
+        // The account under attack, whatever address the guesses come from. The
+        // `auth` limit on the same route covers the address.
+        RateLimiter::for('password-login', fn (Request $request): Limit => Limit::perMinute(5)
+            ->by('password-login:'.hash('sha256', Str::lower(trim($request->string('email')->value())))));
         // Registration is open to anyone, so this only guards the endpoint
         // against bursts. The budget for creating new clients is spent in the
         // controller, where a repeat of an existing registration costs nothing.

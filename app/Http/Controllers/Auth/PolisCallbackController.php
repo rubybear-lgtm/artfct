@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Team;
 use App\Services\Identity\EnterpriseIdentityResolver;
 use App\Services\Polis\PolisClientContract;
+use App\Support\SelfHosted;
 use App\Support\TeamSignIn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -49,6 +50,12 @@ class PolisCallbackController extends Controller
         }
 
         $result = $resolver->resolveOrgLogin($organization, $profile);
+
+        if ($result->status === 'unlinked' && SelfHosted::usesLocalSignIn()) {
+            return redirect()->route('login')->withErrors([
+                'sso' => __('Your organization has not added you to Artfct yet. Ask an admin of :team to add you, then try again.', ['team' => $organization->name]),
+            ]);
+        }
 
         if ($result->status === 'unlinked') {
             return redirect()

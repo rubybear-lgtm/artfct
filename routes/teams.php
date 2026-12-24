@@ -115,6 +115,8 @@ Route::middleware(['auth', EnsureTeamSignIn::class])->group(function () {
         Route::get('settings/teams/{team}/authentication', [AuthenticationController::class, 'show'])->name('teams.authentication.show');
         Route::post('settings/teams/{team}/authentication/connection', [AuthenticationController::class, 'storeConnection'])->name('teams.authentication.connection.store');
         Route::delete('settings/teams/{team}/authentication/connection', [AuthenticationController::class, 'destroyConnection'])->name('teams.authentication.connection.destroy');
+        Route::post('settings/teams/{team}/authentication/directory', [AuthenticationController::class, 'storeDirectory'])->name('teams.authentication.directory.store');
+        Route::delete('settings/teams/{team}/authentication/directory', [AuthenticationController::class, 'destroyDirectory'])->name('teams.authentication.directory.destroy');
         Route::patch('settings/teams/{team}/auth-mode', [AuthModeController::class, 'update'])->name('teams.auth-mode.update');
 
         Route::patch('settings/teams/{team}/retention', [GovernanceController::class, 'updateRetention'])->name('teams.retention.update');

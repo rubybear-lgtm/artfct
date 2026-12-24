@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Validation\Rules\Password;
+
 /**
  * Central policy accessor for Self-Hosted and Regulated (HIPAA) mode flags.
  */
@@ -20,6 +22,37 @@ final class SelfHosted
     public static function isSelfHosted(): bool
     {
         return (bool) config('artfct.self_hosted', false);
+    }
+
+    /**
+     * Whether people sign in here with a local password or their own identity
+     * provider. Any WorkOS setting turns it off, so a half-configured WorkOS
+     * fails loudly instead of opening a second way in.
+     */
+    public static function usesLocalSignIn(): bool
+    {
+        return self::isSelfHosted()
+            && blank(config('services.workos.client_id'))
+            && blank(config('services.workos.secret'))
+            && blank(config('services.workos.redirect_url'));
+    }
+
+    /**
+     * bcrypt reads only the first 72 bytes, so nothing longer is accepted.
+     */
+    public static function passwordRule(): Password
+    {
+        return Password::min(12)->max(72);
+    }
+
+    /**
+     * Identity providers on the operator's own network that Polis may reach.
+     *
+     * @return list<string>
+     */
+    public static function privateIdpHosts(): array
+    {
+        return self::isSelfHosted() ? (array) config('services.polis.private_idp_hosts', []) : [];
     }
 
     public static function isRegulatedMode(): bool

@@ -34,6 +34,8 @@ services:
       # Shared with Laravel as POLIS_CLIENT_SECRET_VERIFIER.
       CLIENT_SECRET_VERIFIER: ${POLIS_CLIENT_SECRET_VERIFIER}
       SAML_AUDIENCE: https://saml.artfct.dev
+      # Polis reports anonymous usage to its maker unless told not to.
+      DO_NOT_TRACK: "1"
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:5225/api/health"]
       interval: 30s
