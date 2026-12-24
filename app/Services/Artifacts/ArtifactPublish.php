@@ -45,5 +45,8 @@ final class ArtifactPublish
         public bool $recordTelemetry = true,
         public ?array $db = null,
         public bool $dbGiven = false,
+        public string $mode = 'replace',
+        /** @var list<string> */
+        public array $remove = [],
     ) {}
 }

@@ -57,7 +57,7 @@ final class ArtifactPublisher
         foreach ($files as $file) {
             $totalBytes += strlen($file['bytes']);
         }
-        $entryBytes = $files[$entrypoint]['bytes'];
+        $entryBytes = $files[$entrypoint]['bytes'] ?? '';
         $typeSourceBytes = $entryBytes;
 
         if (! PlanGate::canPublish($team)) {
@@ -133,6 +133,13 @@ final class ArtifactPublisher
 
             // A new version keeps the artifact's existing sharing, so those
             // fields are deliberately absent from a version request.
+            if ($versionPublish && $command->mode === 'patch') {
+                $payload['mode'] = 'patch';
+                if ($command->remove !== []) {
+                    $payload['remove'] = array_values($command->remove);
+                }
+            }
+
             if (! $versionPublish) {
                 $payload = [
                     'mode' => 'permanent',

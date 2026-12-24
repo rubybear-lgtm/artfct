@@ -100,6 +100,9 @@ final class DeployArtifactTool extends Tool
             'entrypoint' => ['nullable', 'string', 'max:255'],
             'artifact_id' => ['nullable', 'string', 'max:128'],
             'base_version' => ['nullable', 'integer', 'min:1'],
+            'mode' => ['nullable', 'string', 'in:replace,patch'],
+            'remove' => ['nullable', 'array', 'max:'.self::MAX_BUNDLE_FILES],
+            'remove.*' => ['required', 'string', 'max:255'],
             'artifact_type' => ['nullable', 'string', 'in:'.implode(',', ArtifactType::values())],
             'sharing' => ['nullable', 'string', 'in:private,team,public'],
             'edit_access' => ['nullable', 'string', 'in:view,edit'],
@@ -153,6 +156,21 @@ final class DeployArtifactTool extends Tool
             return McpErrorResponse::error('`base_version` only applies when `artifact_id` is given.', 'invalid_request');
         }
 
+        $mode = $validated['mode'] ?? 'replace';
+        /** @var list<string> $remove */
+        $remove = array_values($validated['remove'] ?? []);
+        if (($mode === 'patch' || $remove !== []) && ! $versionPublish) {
+            return McpErrorResponse::error('`mode: "patch"` and `remove` only apply when updating an existing artifact with `artifact_id`.', 'invalid_request');
+        }
+        if ($remove !== [] && $mode !== 'patch') {
+            return McpErrorResponse::error('`remove` requires `mode: "patch"`.', 'invalid_request');
+        }
+        foreach ($remove as $removePath) {
+            if (! $this->isValidPath($removePath) || str_starts_with($removePath, '__artfct/')) {
+                return McpErrorResponse::error("Invalid path [{$removePath}] in `remove`: use a relative bundle path without leading slash, `..`, or `__artfct/`.", 'invalid_request');
+            }
+        }
+
         // Collection membership only applies to a new artifact; a version
         // publish keeps the existing collections and ignores this field.
         $targetCollection = null;
@@ -169,7 +187,14 @@ final class DeployArtifactTool extends Tool
 
         $hasHtml = isset($validated['html']) && trim($validated['html']) !== '';
         $hasFiles = ! empty($validated['files']);
-        if ($hasHtml === $hasFiles) {
+        if ($mode === 'patch') {
+            if ($hasHtml) {
+                return McpErrorResponse::error('`mode: "patch"` uses `files` and/or `remove`, not `html`.', 'invalid_request');
+            }
+            if (! $hasFiles && $remove === []) {
+                return McpErrorResponse::error('`mode: "patch"` requires at least one file in `files` or one path in `remove`.', 'invalid_request');
+            }
+        } elseif ($hasHtml === $hasFiles) {
             return McpErrorResponse::error('Provide either `html` (one document) or `files` (a bundle), not both and not neither.', 'invalid_request');
         }
 
@@ -185,8 +210,10 @@ final class DeployArtifactTool extends Tool
         }
 
         $bundle = $hasFiles
-            ? $this->bundleFromFiles($validated['files'], $validated['entrypoint'] ?? self::DEFAULT_ENTRYPOINT)
-            : $this->bundleFromHtml(trim($validated['html']));
+            ? $this->bundleFromFiles($validated['files'], $validated['entrypoint'] ?? self::DEFAULT_ENTRYPOINT, requireEntrypoint: $mode !== 'patch')
+            : ($mode === 'patch'
+                ? ['entrypoint' => $validated['entrypoint'] ?? '', 'files' => []]
+                : $this->bundleFromHtml(trim($validated['html'])));
 
         if (is_string($bundle)) {
             return McpErrorResponse::error($bundle, 'invalid_request');
@@ -194,21 +221,36 @@ final class DeployArtifactTool extends Tool
 
         $entrypoint = $bundle['entrypoint'];
         $files = $bundle['files'];
+
+        if ($mode === 'patch') {
+            foreach ($files as $path => $file) {
+                if (str_ends_with(strtolower($path), '.json')) {
+                    json_decode($file['bytes']);
+                    if (json_last_error() !== JSON_ERROR_NONE) {
+                        return McpErrorResponse::error("Patched JSON file [{$path}] is not valid JSON: ".json_last_error_msg(), 'invalid_request');
+                    }
+                }
+            }
+        }
+
         // Markdown entrypoints keep raw bytes (and text/markdown) for type
         // inference and Worker-side render — never pre-render to HTML here.
-        $typeSourceBytes = $files[$entrypoint]['bytes'];
+        $typeSourceBytes = $files[$entrypoint]['bytes'] ?? '';
 
         $totalBytes = 0;
         foreach ($files as $file) {
             $totalBytes += strlen($file['bytes']);
         }
-        $entryBytes = $files[$entrypoint]['bytes'];
+        $entryBytes = $files[$entrypoint]['bytes'] ?? '';
         $dbGiven = array_key_exists('db', $validated);
         $dbFragment = $dbGiven && $validated['db'] !== null ? $this->databaseManifest($validated['db']) : null;
         $warnings = ArtifactContentWarnings::for($files, $dbFragment !== null);
 
-        if ($totalBytes < 1 || $totalBytes > ($hasFiles ? self::MAX_BUNDLE_BYTES : self::MAX_HTML_BYTES)) {
+        if ($mode !== 'patch' && ($totalBytes < 1 || $totalBytes > ($hasFiles ? self::MAX_BUNDLE_BYTES : self::MAX_HTML_BYTES))) {
             return McpErrorResponse::error($hasFiles ? 'The bundle must be between 1 byte and 8 MB in total.' : 'The HTML payload must be between 1 byte and 1 MB.', 'payload_too_large');
+        }
+        if ($mode === 'patch' && $totalBytes > self::MAX_BUNDLE_BYTES) {
+            return McpErrorResponse::error('The patch files exceed the 8 MB bundle limit.', 'payload_too_large');
         }
 
         $team = McpContext::team();
@@ -254,6 +296,8 @@ final class DeployArtifactTool extends Tool
                 clientName: is_string($clientName = $httpRequest->header('MCP-Client-Name')) && trim($clientName) !== '' ? trim($clientName) : null,
                 db: $dbFragment,
                 dbGiven: $dbGiven,
+                mode: $mode,
+                remove: $remove,
             ));
         } catch (PublishFailedException $exception) {
             return McpErrorResponse::error(
@@ -347,6 +391,8 @@ final class DeployArtifactTool extends Tool
             'artifact_id' => $schema->string()->max(128)->description('To update an artifact you published before, pass its id; this publishes a new version with the same link instead of a new artifact. Omitted title, description, sharing, edit_access and collection keep their previous values.')->nullable(),
             'artifact_type' => $schema->string()->enum(ArtifactType::values())->description('What this is: report, table, document, mockup, slide_deck, dashboard, post, design_system or other. Optional; inferred from the content when omitted, and a later version keeps a type you declared.')->nullable(),
             'base_version' => $schema->integer()->min(1)->description('Optional. With `artifact_id`: the version your change is built on (from get_artifact or read_artifact). When omitted, the publish overwrites without a conflict check and the response sets base_version_checked to false. When given and the artifact has moved on, nothing is published and a stale_base error returns live_version; read that version with read_artifact and format source, or use edit_artifact. A base_version ahead of the live version is rejected as invalid_request.')->nullable(),
+            'mode' => $schema->string()->enum(['replace', 'patch'])->description('With `artifact_id`: `replace` (default) replaces the whole bundle; `patch` carries over unchanged files and only adds/overwrites `files` and deletes paths in `remove`.')->nullable(),
+            'remove' => $schema->array()->items($schema->string()->max(255))->max(self::MAX_BUNDLE_FILES)->description('With `artifact_id` and `mode: "patch"`: relative file paths to remove from the bundle (cannot remove the entrypoint without replacing it).')->nullable(),
             'sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Who can open it: team (default, everyone on your team), private (only you and team admins) or public (anyone with the link). A version published with `artifact_id` never changes sharing.')->nullable(),
             'edit_access' => $schema->string()->enum(['view', 'edit'])->description('Whether the people it is shared with can publish new versions. Defaults to view. A version published with `artifact_id` never changes it.')->nullable(),
             'tier' => $schema->string()->enum(['public', 'secure'])->description('Deprecated alias for sharing on input only; use sharing. Not returned in the response.')->nullable(),
@@ -369,7 +415,7 @@ final class DeployArtifactTool extends Tool
      * @param  list<array{path: string, content: string, encoding?: ?string, content_type?: ?string}>  $input
      * @return array{entrypoint: string, files: array<string, array{path: string, bytes: string, content_type: string, sha256: string}>}|string An error message when the bundle is invalid.
      */
-    private function bundleFromFiles(array $input, string $entrypoint): array|string
+    private function bundleFromFiles(array $input, string $entrypoint, bool $requireEntrypoint = true): array|string
     {
         $files = [];
         foreach ($input as $file) {
@@ -401,11 +447,11 @@ final class DeployArtifactTool extends Tool
             ];
         }
 
-        if (! $this->isValidPath($entrypoint) || ! isset($files[$entrypoint])) {
+        if ($requireEntrypoint && (! $this->isValidPath($entrypoint) || ! isset($files[$entrypoint]))) {
             return "The entrypoint [{$entrypoint}] must be one of the files in the bundle.";
         }
 
-        return ['entrypoint' => $entrypoint, 'files' => $files];
+        return ['entrypoint' => $requireEntrypoint ? $entrypoint : '', 'files' => $files];
     }
 
     /**
