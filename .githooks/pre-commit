@@ -69,7 +69,7 @@ HAS_FRONTEND=false
 
 for FILE in "${STAGED_FILES[@]}"; do
     case "$FILE" in
-        Cargo.toml|Cargo.lock|backend/*)
+        Cargo.toml|Cargo.lock|backend/*|backend-core/*|backend-server/*)
             HAS_RUST=true
             ;;
     esac
@@ -102,7 +102,7 @@ if [ "$HAS_RUST" = true ]; then
     cargo check --workspace --locked
     cargo check -p artfct-backend --target wasm32-unknown-unknown --locked
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo test -p artfct-backend --locked
+    cargo test --workspace --locked
 
     echo "✅ Rust checks passed."
 fi

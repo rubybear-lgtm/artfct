@@ -504,16 +504,21 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         release_result.map_err(|error| EngineError::new(error.to_string()))?;
         return Ok(response);
     }
-    let bytes = &req.body;
-    if bytes.len() > MAX_FILE_BYTES {
-        let _ = storage.release_content_locks(&locks).await;
-        return json_error(
-            ErrorCode::BundleTooLarge,
-            "The permanent file is too large.",
-            413,
-        );
-    }
-    if uploaded_file_error(content_hash, row.expected_size as usize, bytes)
+    let bytes = match req.read_body(MAX_FILE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = storage.release_content_locks(&locks).await;
+            return match error {
+                BodyError::TooLarge => json_error(
+                    ErrorCode::BundleTooLarge,
+                    "The permanent file is too large.",
+                    413,
+                ),
+                BodyError::Failed(_) => Err(error.into()),
+            };
+        }
+    };
+    if uploaded_file_error(content_hash, row.expected_size as usize, &bytes)
         == Some(ErrorCode::HashMismatch)
     {
         let _ = storage.release_content_locks(&locks).await;
@@ -523,7 +528,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             422,
         );
     }
-    if uploaded_file_error(content_hash, row.expected_size as usize, bytes)
+    if uploaded_file_error(content_hash, row.expected_size as usize, &bytes)
         == Some(ErrorCode::ValidationFailed)
     {
         let _ = storage.release_content_locks(&locks).await;
@@ -755,7 +760,7 @@ pub(crate) async fn write_revocation<E: EngineEnv>(
             401,
         );
     }
-    let payload = match req.json::<RevocationWriteRequest>() {
+    let payload = match req.json::<RevocationWriteRequest>().await {
         Ok(payload) => payload,
         Err(_) => return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400),
     };
@@ -1499,7 +1504,7 @@ pub(crate) async fn update_artifact_sharing<E: EngineEnv>(
         Ok(credential) => credential,
         Err(refusal) => return Ok(refusal),
     };
-    let request = match req.json::<ArtifactSharingRequest>() {
+    let request = match req.json::<ArtifactSharingRequest>().await {
         Ok(request) => request,
         Err(_) => return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400),
     };

@@ -21,8 +21,8 @@ mod worker_adapter {
 
     use artfct_backend_core::{
         denylist_hit, denylist_kv_key, events, rate_limit_allows, AuthStore, BlobObject, BlobStore,
-        DbError, EngineEnv, EngineRequest, EngineResponse, EventSink, ExecuteResult, SqlDb,
-        SqlDialect, SqlParam, SqlStatement, JWKS_KV_KEY,
+        BodyError, BodySource, DbError, EngineEnv, EngineRequest, EngineResponse, EventSink,
+        ExecuteResult, RequestBody, SqlDb, SqlDialect, SqlParam, SqlStatement, JWKS_KV_KEY,
     };
     use serde_json::Value;
     use worker::wasm_bindgen::JsValue;
@@ -298,21 +298,40 @@ mod worker_adapter {
         }
     }
 
-    async fn into_engine_request(mut req: Request) -> Result<EngineRequest> {
+    struct WorkerBody(Request);
+
+    #[async_trait::async_trait(?Send)]
+    impl BodySource for WorkerBody {
+        async fn read(
+            mut self: Box<Self>,
+            max_bytes: usize,
+        ) -> std::result::Result<Vec<u8>, BodyError> {
+            let bytes = self
+                .0
+                .bytes()
+                .await
+                .map_err(|e| BodyError::Failed(e.to_string()))?;
+            if bytes.len() > max_bytes {
+                return Err(BodyError::TooLarge);
+            }
+            Ok(bytes)
+        }
+    }
+
+    fn into_engine_request(req: Request) -> Result<EngineRequest> {
         let method = super::convert_method(req.method());
         let url = req.url()?;
         let path = url.path().to_string();
         let query = url.query().map(str::to_string);
         let url_string = url.to_string();
         let headers: Vec<(String, String)> = req.headers().entries().collect();
-        let body = req.bytes().await?;
         Ok(EngineRequest {
             method,
             url: url_string,
             path,
             query,
             headers,
-            body,
+            body: RequestBody::new(WorkerBody(req)),
         })
     }
 
@@ -335,7 +354,7 @@ mod worker_adapter {
     pub async fn main(req: Request, env: Env, ctx: worker::Context) -> Result<Response> {
         console_error_panic_hook::set_once();
 
-        let engine_req = into_engine_request(req).await?;
+        let engine_req = into_engine_request(req)?;
         let worker_env = WorkerEnv {
             env: &env,
             db: D1SqlDb(env.d1("ARTIFACTS_DB")?),

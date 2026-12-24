@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -18,6 +19,63 @@ pub trait MaybeSendSync {}
 
 #[cfg(target_arch = "wasm32")]
 impl<T: ?Sized> MaybeSendSync for T {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> MaybeSend for T {}
+
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSend for T {}
+
+/// The largest request body any handler accepts.
+pub const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyError {
+    TooLarge,
+    Failed(String),
+}
+
+/// An unread request body, supplied by the platform adapter.
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+pub trait BodySource: MaybeSend {
+    /// Read the body, refusing one longer than `max_bytes`.
+    async fn read(self: Box<Self>, max_bytes: usize) -> Result<Vec<u8>, BodyError>;
+}
+
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+impl BodySource for Vec<u8> {
+    async fn read(self: Box<Self>, max_bytes: usize) -> Result<Vec<u8>, BodyError> {
+        if self.len() > max_bytes {
+            return Err(BodyError::TooLarge);
+        }
+        Ok(*self)
+    }
+}
+
+/// A request body that is not received until a handler asks for it, so routing,
+/// authentication and length checks all answer without waiting for the upload.
+/// It can be read once.
+pub struct RequestBody(Mutex<Option<Box<dyn BodySource>>>);
+
+impl RequestBody {
+    pub fn new(source: impl BodySource + 'static) -> Self {
+        Self(Mutex::new(Some(Box::new(source))))
+    }
+}
+
+impl fmt::Debug for RequestBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RequestBody")
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -59,14 +117,14 @@ impl HttpMethod {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct EngineRequest {
     pub method: HttpMethod,
     pub url: String,
     pub path: String,
     pub query: Option<String>,
     pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+    pub body: RequestBody,
 }
 
 impl EngineRequest {
@@ -101,12 +159,28 @@ impl EngineRequest {
             .collect()
     }
 
-    pub fn body_text(&self) -> Result<&str, std::str::Utf8Error> {
-        std::str::from_utf8(&self.body)
+    /// Receive the body. Call this only after the request is authorized.
+    pub async fn read_body(&self, max_bytes: usize) -> Result<Vec<u8>, BodyError> {
+        let declared_too_large = self
+            .header("Content-Length")
+            .and_then(|value| value.parse::<usize>().ok())
+            .is_some_and(|length| length > max_bytes);
+        if declared_too_large {
+            return Err(BodyError::TooLarge);
+        }
+        let source = self
+            .body
+            .0
+            .lock()
+            .map_err(|_| BodyError::Failed("request body lock poisoned".to_string()))?
+            .take()
+            .ok_or_else(|| BodyError::Failed("request body already read".to_string()))?;
+        source.read(max_bytes).await
     }
 
-    pub fn json<T: DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
-        serde_json::from_slice(&self.body)
+    pub async fn json<T: DeserializeOwned>(&self) -> Result<T, EngineError> {
+        let bytes = self.read_body(MAX_REQUEST_BODY_BYTES).await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 }
 
@@ -207,6 +281,15 @@ impl std::error::Error for EngineError {}
 impl From<DbError> for EngineError {
     fn from(error: DbError) -> Self {
         Self(error.0)
+    }
+}
+
+impl From<BodyError> for EngineError {
+    fn from(error: BodyError) -> Self {
+        Self(match error {
+            BodyError::TooLarge => "request body too large".to_string(),
+            BodyError::Failed(message) => message,
+        })
     }
 }
 
@@ -448,5 +531,52 @@ pub fn pick_sql(dialect: SqlDialect, sqlite: &'static str, postgres: &'static st
     match dialect {
         SqlDialect::Sqlite => sqlite,
         SqlDialect::Postgres => postgres,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NeverArrives;
+
+    #[async_trait::async_trait]
+    impl BodySource for NeverArrives {
+        async fn read(self: Box<Self>, _max_bytes: usize) -> Result<Vec<u8>, BodyError> {
+            std::future::pending().await
+        }
+    }
+
+    fn request(headers: &[(&str, &str)], body: RequestBody) -> EngineRequest {
+        EngineRequest {
+            method: HttpMethod::Put,
+            url: "https://artfct.test/".to_string(),
+            path: "/".to_string(),
+            query: None,
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            body,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_declared_oversized_body_is_refused_without_reading_it() {
+        let req = request(&[("Content-Length", "11")], RequestBody::new(NeverArrives));
+        assert_eq!(req.read_body(10).await, Err(BodyError::TooLarge));
+    }
+
+    #[tokio::test]
+    async fn an_undeclared_oversized_body_is_refused() {
+        let req = request(&[], RequestBody::new(vec![0; 11]));
+        assert_eq!(req.read_body(10).await, Err(BodyError::TooLarge));
+    }
+
+    #[tokio::test]
+    async fn a_body_is_read_once() {
+        let req = request(&[], RequestBody::new(b"hello".to_vec()));
+        assert_eq!(req.read_body(5).await, Ok(b"hello".to_vec()));
+        assert!(matches!(req.read_body(5).await, Err(BodyError::Failed(_))));
     }
 }

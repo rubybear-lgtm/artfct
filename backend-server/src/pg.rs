@@ -4,9 +4,9 @@ use artfct_backend_core::{
     AuthStore, DbError, ExecuteResult, SqlDb, SqlDialect, SqlParam, SqlStatement,
 };
 use serde_json::{Map, Value};
-use sqlx::postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgRow};
+use sqlx::postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgQueryResult, PgRow};
 use sqlx::query::Query;
-use sqlx::{Column, PgPool, Postgres, Row, TypeInfo, ValueRef};
+use sqlx::{Column, PgPool, Postgres, Row, Transaction, TypeInfo, ValueRef};
 
 pub const ENGINE_SCHEMA: &str = "artfct_engine";
 
@@ -18,6 +18,12 @@ pub async fn connect_and_migrate(database_url: &str) -> Result<PgPool, sqlx::Err
     let bootstrap_pool = PgPoolOptions::new()
         .max_connections(1)
         .connect_with(connect_options.clone())
+        .await?;
+    // `IF NOT EXISTS` still fails when two replicas create the schema at once.
+    // Closing the pool releases the lock.
+    sqlx::query("SELECT pg_advisory_lock(hashtext($1))")
+        .bind(ENGINE_SCHEMA)
+        .execute(&bootstrap_pool)
         .await?;
     sqlx::query(&format!("CREATE SCHEMA IF NOT EXISTS {ENGINE_SCHEMA}"))
         .execute(&bootstrap_pool)
@@ -178,6 +184,37 @@ fn map_decode_err(error: sqlx::Error) -> DbError {
     DbError(error.to_string())
 }
 
+/// Attempts before a transaction that keeps losing to concurrent writers is
+/// reported as failed.
+const MAX_TX_ATTEMPTS: u32 = 12;
+
+/// Postgres aborted the transaction so that another could commit. Nothing was
+/// written, and running the whole transaction again is safe.
+fn is_retryable(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|e| e.code())
+        .is_some_and(|code| matches!(code.as_ref(), "40001" | "40P01"))
+}
+
+/// Exponential delay capped at 200 ms, with jitter so that transactions that
+/// collided do not collide again.
+fn retry_delay(attempt: u32) -> Duration {
+    let ceiling_us = (4_000u64 << attempt.min(6)).min(200_000);
+    let jitter = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::from(elapsed.subsec_nanos()) / 1_000);
+    Duration::from_micros(ceiling_us / 2 + jitter % (ceiling_us / 2))
+}
+
+/// A lone `SELECT` sees one consistent snapshot already. Everything else may
+/// write, including `INSERT ... RETURNING` and `WITH ... UPDATE`.
+fn is_plain_select(sql: &str) -> bool {
+    sql.trim_start()
+        .get(..6)
+        .is_some_and(|word| word.eq_ignore_ascii_case("select"))
+}
+
 #[derive(Clone)]
 pub struct PgSqlDb {
     pool: PgPool,
@@ -191,6 +228,92 @@ impl PgSqlDb {
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
+
+    /// Run statements as one SERIALIZABLE transaction.
+    ///
+    /// The shared engine SQL repeats its guards in every statement and relies
+    /// on D1 running writes one at a time. READ COMMITTED gives each statement
+    /// a new snapshot, so a concurrent write could satisfy a guard in one
+    /// statement and fail it in the next.
+    async fn run_serializable(
+        &self,
+        stmts: &[SqlStatement],
+    ) -> Result<Vec<PgQueryResult>, DbError> {
+        let prepared = prepare(stmts);
+        retrying(|| async {
+            let mut tx = begin_serializable(&self.pool).await?;
+            let mut results = Vec::with_capacity(prepared.len());
+            for (sql, params) in &prepared {
+                let result = bind_params(sqlx::query(sql), params)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| (sql.clone(), e))?;
+                results.push(result);
+            }
+            commit(tx).await?;
+            Ok(results)
+        })
+        .await
+    }
+
+    /// Rows from one statement. A statement that writes and returns rows runs
+    /// under the same isolation as `run_serializable`.
+    async fn fetch_rows(&self, stmt: SqlStatement) -> Result<Vec<PgRow>, DbError> {
+        let sql = rewrite_placeholders(&stmt.sql);
+        if is_plain_select(&sql) {
+            return bind_params(sqlx::query(&sql), &stmt.params)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| map_sqlx_err(&sql, e));
+        }
+        retrying(|| async {
+            let mut tx = begin_serializable(&self.pool).await?;
+            let rows = bind_params(sqlx::query(&sql), &stmt.params)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(|e| (sql.clone(), e))?;
+            commit(tx).await?;
+            Ok(rows)
+        })
+        .await
+    }
+}
+
+type TxError = (String, sqlx::Error);
+
+fn prepare(stmts: &[SqlStatement]) -> Vec<(String, &[SqlParam])> {
+    stmts
+        .iter()
+        .map(|stmt| (rewrite_placeholders(&stmt.sql), stmt.params.as_slice()))
+        .collect()
+}
+
+async fn begin_serializable(pool: &PgPool) -> Result<Transaction<'static, Postgres>, TxError> {
+    pool.begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
+        .await
+        .map_err(|e| ("BEGIN".to_string(), e))
+}
+
+async fn commit(tx: Transaction<'static, Postgres>) -> Result<(), TxError> {
+    tx.commit().await.map_err(|e| ("COMMIT".to_string(), e))
+}
+
+/// Repeat a whole transaction while Postgres aborts it for a concurrent one.
+async fn retrying<T, F, Fut>(mut transaction: F) -> Result<T, DbError>
+where
+    F: FnMut() -> Fut + Send,
+    Fut: std::future::Future<Output = Result<T, TxError>> + Send,
+{
+    let mut attempt = 0;
+    loop {
+        match transaction().await {
+            Err((_, error)) if is_retryable(&error) && attempt + 1 < MAX_TX_ATTEMPTS => {
+                tokio::time::sleep(retry_delay(attempt)).await;
+                attempt += 1;
+            }
+            outcome => return outcome.map_err(|(sql, error)| map_sqlx_err(&sql, error)),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -200,57 +323,28 @@ impl SqlDb for PgSqlDb {
     }
 
     async fn query_json(&self, stmt: SqlStatement) -> Result<Vec<Value>, DbError> {
-        let sql = rewrite_placeholders(&stmt.sql);
-        let query = bind_params(sqlx::query(&sql), &stmt.params);
-        let rows = query
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|e| map_sqlx_err(&sql, e))?;
+        let rows = self.fetch_rows(stmt).await?;
         rows.iter().map(pg_row_to_json).collect()
     }
 
     async fn query_first_json(&self, stmt: SqlStatement) -> Result<Option<Value>, DbError> {
-        let sql = rewrite_placeholders(&stmt.sql);
-        let query = bind_params(sqlx::query(&sql), &stmt.params);
-        let row = query
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| map_sqlx_err(&sql, e))?;
-        row.as_ref().map(pg_row_to_json).transpose()
+        let rows = self.fetch_rows(stmt).await?;
+        rows.first().map(pg_row_to_json).transpose()
     }
 
     async fn execute(&self, stmt: SqlStatement) -> Result<ExecuteResult, DbError> {
-        let sql = rewrite_placeholders(&stmt.sql);
-        let query = bind_params(sqlx::query(&sql), &stmt.params);
-        let result = query
-            .execute(&self.pool)
-            .await
-            .map_err(|e| map_sqlx_err(&sql, e))?;
-        Ok(ExecuteResult {
-            rows_affected: result.rows_affected(),
-        })
+        let results = self.batch(vec![stmt]).await?;
+        Ok(results.first().copied().unwrap_or_default())
     }
 
     async fn batch(&self, stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| map_sqlx_err("BEGIN", e))?;
-        let mut results = Vec::with_capacity(stmts.len());
-        for stmt in stmts {
-            let sql = rewrite_placeholders(&stmt.sql);
-            let query = bind_params(sqlx::query(&sql), &stmt.params);
-            let result = query
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| map_sqlx_err(&sql, e))?;
-            results.push(ExecuteResult {
+        let results = self.run_serializable(&stmts).await?;
+        Ok(results
+            .iter()
+            .map(|result| ExecuteResult {
                 rows_affected: result.rows_affected(),
-            });
-        }
-        tx.commit().await.map_err(|e| map_sqlx_err("COMMIT", e))?;
-        Ok(results)
+            })
+            .collect())
     }
 
     async fn sleep_ms(&self, ms: u64) {
@@ -389,6 +483,15 @@ impl AuthStore for PgAuthStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_lone_select_skips_the_serializable_transaction() {
+        assert!(is_plain_select("  select 1"));
+        assert!(!is_plain_select("INSERT INTO t VALUES (1) RETURNING id"));
+        assert!(!is_plain_select(
+            "WITH gone AS (DELETE FROM t RETURNING id) SELECT id FROM gone"
+        ));
+    }
 
     #[test]
     fn rewrites_positional_placeholders_skipping_literals() {

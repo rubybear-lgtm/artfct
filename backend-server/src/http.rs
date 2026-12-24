@@ -3,9 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use artfct_backend_core::events::SignedEvent;
-use artfct_backend_core::{EngineEnv, EngineRequest, EngineResponse, EventSink, HttpMethod};
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use artfct_backend_core::{
+    BodyError, BodySource, EngineEnv, EngineRequest, EngineResponse, EventSink, HttpMethod,
+    RequestBody,
+};
+use axum::body::{Body, HttpBody};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -14,7 +17,27 @@ use axum::Router;
 use crate::pg::{PgAuthStore, PgSqlDb};
 use crate::storage::ObjectStoreBlobStore;
 
-const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
+struct AxumBody(Body);
+
+#[async_trait::async_trait]
+impl BodySource for AxumBody {
+    async fn read(self: Box<Self>, max_bytes: usize) -> Result<Vec<u8>, BodyError> {
+        let mut body = self.0;
+        let mut bytes = Vec::new();
+        while let Some(frame) =
+            std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
+        {
+            let frame = frame.map_err(|e| BodyError::Failed(e.to_string()))?;
+            if let Some(data) = frame.data_ref() {
+                if data.len() > max_bytes - bytes.len() {
+                    return Err(BodyError::TooLarge);
+                }
+                bytes.extend_from_slice(data);
+            }
+        }
+        Ok(bytes)
+    }
+}
 
 #[derive(Clone)]
 pub struct ReqwestEventSink {
@@ -124,7 +147,6 @@ pub fn build_router(env: ServerEnv) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .fallback(handle_engine_request)
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .with_state(env)
 }
 
@@ -198,7 +220,7 @@ async fn handle_engine_request(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let (header_pairs, host) = collect_headers(&headers, uri.authority().map(|a| a.as_str()));
     let scheme = env
@@ -220,7 +242,7 @@ async fn handle_engine_request(
         path,
         query,
         headers: header_pairs,
-        body: body.to_vec(),
+        body: RequestBody::new(AxumBody(body)),
     };
     let engine_res = artfct_backend_core::handle_request(engine_req, &env).await;
     into_axum_response(engine_res)
