@@ -216,8 +216,13 @@ test('local sign-in does not exist on hosted Artfct or next to WorkOS', function
     'WorkOS configured' => [['services.workos.client_id' => 'client_1', 'services.workos.secret' => 'sk', 'services.workos.redirect_url' => 'https://x.test']],
     'only a WorkOS client id' => [['services.workos.client_id' => 'client_1']],
     'only a WorkOS secret' => [['services.workos.secret' => 'sk']],
-    'only a WorkOS return address' => [['services.workos.redirect_url' => 'https://x.test']],
 ]);
+
+test('the return address that .env.example fills in does not turn local sign-in off', function () {
+    config(['services.workos.redirect_url' => 'https://artfct.corp/authenticate']);
+
+    test()->get(route('setup.show'))->assertOk();
+});
 
 test('sign-in offers SSO for the organizations that turned it on', function () {
     finishSetup();

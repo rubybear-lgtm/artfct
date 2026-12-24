@@ -26,15 +26,15 @@ final class SelfHosted
 
     /**
      * Whether people sign in here with a local password or their own identity
-     * provider. Any WorkOS setting turns it off, so a half-configured WorkOS
-     * fails loudly instead of opening a second way in.
+     * provider. A WorkOS client id or secret turns it off, so a half-configured
+     * WorkOS fails loudly instead of opening a second way in. The return address
+     * does not count, because `.env.example` fills it in.
      */
     public static function usesLocalSignIn(): bool
     {
         return self::isSelfHosted()
             && blank(config('services.workos.client_id'))
-            && blank(config('services.workos.secret'))
-            && blank(config('services.workos.redirect_url'));
+            && blank(config('services.workos.secret'));
     }
 
     /**

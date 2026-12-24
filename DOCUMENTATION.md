@@ -351,9 +351,9 @@ tested Laravel code, not a description of intended behavior.
 
 Everything here needs `ARTFCT_SELF_HOSTED=true`. Hosted Artfct ignores it.
 
-**Sign-in without WorkOS.** Leave `WORKOS_CLIENT_ID`, `WORKOS_API_KEY` and
-`WORKOS_REDIRECT_URL` all empty. If any of them is set, the deployment uses
-WorkOS, and a partial configuration fails.
+**Sign-in without WorkOS.** Leave `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` empty.
+If either is set, the deployment uses WorkOS, and a partial configuration
+fails.
 
 1. Set `ARTFCT_SETUP_TOKEN` to a random value of at least 16 characters.
 2. Open `/setup`, enter the token and create the first admin and organization.
