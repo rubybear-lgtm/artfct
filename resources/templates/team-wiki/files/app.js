@@ -661,6 +661,29 @@
     });
     window.addEventListener('hashchange', route);
 
+    if (window.artfct && window.artfct.hot) {
+        window.artfct.hot.snapshot(function () {
+            return {
+                filter: filter,
+                kindFilter: kindFilter,
+                hash: window.location.hash,
+            };
+        });
+        window.artfct.hot.ready(function (snap) {
+            if (!snap || typeof snap !== 'object') return;
+            if (typeof snap.filter === 'string') filter = snap.filter;
+            if (typeof snap.kindFilter === 'string')
+                kindFilter = snap.kindFilter;
+            if (
+                typeof snap.hash === 'string' &&
+                snap.hash.indexOf('#/') === 0 &&
+                window.location.hash !== snap.hash
+            ) {
+                window.location.hash = snap.hash;
+            }
+        });
+    }
+
     if (!window.artfct || typeof window.artfct.use !== 'function') {
         onReadOnly('the Artfct runtime is not available');
     } else {

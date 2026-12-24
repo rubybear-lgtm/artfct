@@ -526,6 +526,21 @@
             });
     }
 
+    if (window.artfct && window.artfct.hot) {
+        window.artfct.hot.snapshot(function () {
+            return { activeTag: activeTag };
+        });
+        window.artfct.hot.ready(function (snap) {
+            if (
+                snap &&
+                typeof snap.activeTag === 'string' &&
+                (snap.activeTag === 'all' || TAGS.indexOf(snap.activeTag) >= 0)
+            ) {
+                activeTag = snap.activeTag;
+            }
+        });
+    }
+
     render();
     initSession().then(function (ok) {
         if (ok) return refresh();

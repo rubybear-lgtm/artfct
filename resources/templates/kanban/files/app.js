@@ -592,6 +592,18 @@
         window.location.reload();
     });
 
+    if (window.artfct && window.artfct.hot) {
+        window.artfct.hot.snapshot(function () {
+            return { filter: filter };
+        });
+        window.artfct.hot.ready(function (snap) {
+            if (snap && typeof snap.filter === 'string') {
+                filter = snap.filter;
+                searchInput.value = filter;
+            }
+        });
+    }
+
     loadSession()
         .then(function () {
             return loadPage();

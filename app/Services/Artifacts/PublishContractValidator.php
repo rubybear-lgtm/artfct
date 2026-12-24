@@ -210,7 +210,7 @@ final class PublishContractValidator
                 }
 
                 if (str_starts_with($ref, '/')) {
-                    if ($this->isAllowedFirstPartyAsset($ref)) {
+                    if (self::isAllowedFirstPartyAsset($ref)) {
                         continue;
                     }
 
@@ -256,11 +256,50 @@ final class PublishContractValidator
     }
 
     /**
-     * Allowlisted first-party `/__artfct/fonts/*` assets served by the engine
-     * under strict CSP (`external_origins: []`). Unknown or traversal paths
-     * stay rejected.
+     * Non-blocking warnings for mistyped or disallowed `/__artfct/*` asset
+     * references in HTML, CSS, or SVG files (safe on single-file edits and
+     * patch-mode deploys). Ignores `/__artfct/db/*` JSON endpoints.
+     *
+     * @return list<string>
      */
-    private function isAllowedFirstPartyAsset(string $ref): bool
+    public static function firstPartyReferenceWarnings(string $path, string $bytes): array
+    {
+        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $refs = [];
+
+        if (in_array($extension, ['html', 'htm', 'svg'], true)) {
+            if (preg_match_all('/(?:xlink:href|href|src)\s*=\s*["\']([^"\'#<>]+)(?:#[^"\']*)?["\']/i', $bytes, $matches) !== false) {
+                $refs = array_merge($refs, $matches[1]);
+            }
+            if (preg_match_all('/url\(\s*["\']?([^)"\'#]+)(?:#[^)"\']*)?["\']?\s*\)/i', $bytes, $matches) !== false) {
+                $refs = array_merge($refs, $matches[1]);
+            }
+        } elseif ($extension === 'css') {
+            if (preg_match_all('/url\(\s*["\']?([^)"\'#]+)(?:#[^)"\']*)?["\']?\s*\)/i', $bytes, $matches) !== false) {
+                $refs = array_merge($refs, $matches[1]);
+            }
+        }
+
+        $warnings = [];
+        foreach (array_unique($refs) as $raw) {
+            $ref = trim($raw);
+            if (! str_starts_with($ref, '/__artfct/') || str_starts_with($ref, '/__artfct/db')) {
+                continue;
+            }
+            if (! self::isAllowedFirstPartyAsset($ref)) {
+                $warnings[] = "`{$path}` references unknown first-party asset `{$ref}` (will 404). Valid paths are `/__artfct/runtime.js` and `/__artfct/fonts/{newsreader,instrument-sans,manrope,jetbrains-mono,all}.css`.";
+            }
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * Allowlisted first-party `/__artfct/fonts/*` and `/__artfct/runtime.js`
+     * assets served by the engine under strict CSP (`external_origins: []`).
+     * Unknown or traversal paths stay rejected.
+     */
+    public static function isAllowedFirstPartyAsset(string $ref): bool
     {
         return in_array($ref, [
             '/__artfct/runtime.js',

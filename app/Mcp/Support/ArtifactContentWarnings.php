@@ -2,6 +2,9 @@
 
 namespace App\Mcp\Support;
 
+use App\Services\Artifacts\PublishContractValidator;
+use App\Services\Dataviz\ChartPaletteValidator;
+
 /**
  * Warnings for published content the served page will not run or load. Shared
  * by every tool that publishes, so an edit is told the same as a deploy.
@@ -53,6 +56,11 @@ final class ArtifactContentWarnings
                 && preg_match('/\bfetch\s*\(/', $file['bytes']) === 1) {
                 $hasRuntimeFetch = true;
             }
+
+            $warnings = [
+                ...$warnings,
+                ...PublishContractValidator::firstPartyReferenceWarnings($file['path'], $file['bytes']),
+            ];
         }
 
         if ($hasRuntimeFetch && ! $hasDatabase && ! $hasDataFile) {
@@ -104,6 +112,12 @@ final class ArtifactContentWarnings
 
         $warnings = [];
         $seen = [];
+        $seriesLight = [];
+        $seriesDark = [];
+        $surfaceLight = null;
+        $surfaceDark = null;
+        $hasDarkValues = false;
+
         foreach ($colors as $token) {
             if (! is_array($token) || ! is_string($token['name'] ?? null) || ! str_starts_with($token['name'], '--chart-')) {
                 continue;
@@ -126,10 +140,63 @@ final class ArtifactContentWarnings
             }
 
             $trimmed = trim($value);
-            $validHex = preg_match('/^#[0-9a-fA-F]{6}$/', $trimmed) === 1;
-            $validLightDark = preg_match('/^light-dark\(\s*#[0-9a-fA-F]{6}\s*,\s*#[0-9a-fA-F]{6}\s*\)$/', $trimmed) === 1;
-            if (! $validHex && ! $validLightDark) {
+            $lightHex = null;
+            $darkHex = null;
+            if (preg_match('/^#[0-9a-fA-F]{6}$/', $trimmed) === 1) {
+                $lightHex = $trimmed;
+            } elseif (preg_match('/^light-dark\(\s*(#[0-9a-fA-F]{6})\s*,\s*(#[0-9a-fA-F]{6})\s*\)$/', $trimmed, $m) === 1) {
+                $lightHex = $m[1];
+                $darkHex = $m[2];
+                $hasDarkValues = true;
+            } else {
                 $warnings[] = "`tokens.json` chart token `{$name}` should be a 6-digit hex color or `light-dark(#light, #dark)`.";
+
+                continue;
+            }
+
+            if ($name === '--chart-surface') {
+                $surfaceLight = $lightHex;
+                $surfaceDark = $darkHex;
+            } elseif (preg_match('/^--chart-series-([1-8])$/', $name, $sm) === 1) {
+                $slot = (int) $sm[1];
+                $seriesLight[$slot] = $lightHex;
+                $seriesDark[$slot] = $darkHex ?? $lightHex;
+            }
+        }
+
+        if ($seriesLight !== []) {
+            ksort($seriesLight);
+            $warnings = [...$warnings, ...self::formatPaletteViolations('light', ChartPaletteValidator::validate(array_values($seriesLight), 'light', $surfaceLight))];
+        }
+
+        if ($hasDarkValues && $seriesDark !== []) {
+            ksort($seriesDark);
+            $warnings = [...$warnings, ...self::formatPaletteViolations('dark', ChartPaletteValidator::validate(array_values($seriesDark), 'dark', $surfaceDark))];
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * @param  array{ok: bool, violations: list<array<string, mixed>>}  $result
+     * @return list<string>
+     */
+    private static function formatPaletteViolations(string $mode, array $result): array
+    {
+        if ($result['ok']) {
+            return [];
+        }
+
+        $warnings = [];
+        foreach ($result['violations'] as $v) {
+            $code = is_string($v['code'] ?? null) ? $v['code'] : 'palette_violation';
+            if (isset($v['pair']) && is_array($v['pair']) && count($v['pair']) === 2) {
+                $a = (int) $v['pair'][0] + 1;
+                $b = (int) $v['pair'][1] + 1;
+                $warnings[] = "`tokens.json` ({$mode} mode) `--chart-series-{$a}` and `--chart-series-{$b}` failed `{$code}`. See get_guidance topic dataviz.";
+            } elseif (isset($v['index'])) {
+                $slot = (int) $v['index'] + 1;
+                $warnings[] = "`tokens.json` ({$mode} mode) `--chart-series-{$slot}` failed `{$code}`. See get_guidance topic dataviz.";
             }
         }
 
