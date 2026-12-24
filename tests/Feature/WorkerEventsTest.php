@@ -187,6 +187,24 @@ test('an mcp retrieval followed by an open is recorded as a correlated usage row
     expect(usageEventTypes($team, $artifactId))->toBe(['retrieved_then_opened']);
 });
 
+test('a view sent only for the audit trail is audited and does not count as usage', function () {
+    $team = Team::factory()->create();
+    $viewer = User::factory()->create();
+    $artifactId = 'a'.str_repeat('c', 31);
+    McpActivity::factory()->create([
+        'team_id' => $team->id, 'tool' => 'get_artifact', 'artifact_id' => $artifactId,
+        'actor' => (string) $viewer->id, 'outcome' => 'success', 'created_at' => now()->subMinutes(5),
+    ]);
+    $event = viewedEvent($team, $artifactId, $viewer->id);
+    $audited = fn (): int => AuditEvent::query()->where('team_id', $team->id)->where('target', "artifact:{$artifactId}")->count();
+
+    app(ArtifactViewedHandler::class)->handle([...$event, 'data' => [...$event['data'], 'audit_only' => true]]);
+    expect(usageEventTypes($team, $artifactId))->toBe([])->and($audited())->toBe(1);
+
+    app(ArtifactViewedHandler::class)->handle($event);
+    expect(usageEventTypes($team, $artifactId))->toBe(['retrieved_then_opened'])->and($audited())->toBe(2);
+});
+
 test('an open with no preceding retrieval is recorded as a plain view', function () {
     $team = Team::factory()->create();
     $viewer = User::factory()->create();

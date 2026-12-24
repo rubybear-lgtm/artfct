@@ -166,6 +166,18 @@ pub(crate) fn emit_artifact_deleted<E: EngineEnv>(env: &E, org: &str, artifact_i
     env.events().emit(url, secret, event);
 }
 
+pub(crate) struct ArtifactView<'a> {
+    pub org: &'a str,
+    pub artifact_id: &'a str,
+    pub viewer_user_id: Option<&'a str>,
+    pub viewer_key: Option<&'a str>,
+    pub ip: &'a str,
+    pub version: Option<u32>,
+    /// Sent only because auditing is on. It must not count toward usage, which
+    /// search ranking reads, or turning auditing on would change the ranking.
+    pub audit_only: bool,
+}
+
 /// Queues `artifact.viewed` after a permanent artifact is served. The event
 /// carries only the owning org, artifact id, an optional verified viewer id,
 /// and — only when no verified viewer id was resolved — a daily-salted
@@ -183,15 +195,7 @@ pub(crate) fn emit_artifact_deleted<E: EngineEnv>(env: &E, org: &str, artifact_i
 /// in-memory or KV state) it is naturally idempotent against redelivery of
 /// this same event, which the Worker->Laravel channel already has to
 /// tolerate elsewhere (see `worker_events_received`'s replay handling).
-pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
-    env: &E,
-    org: &str,
-    artifact_id: &str,
-    viewer_user_id: Option<&str>,
-    viewer_key: Option<&str>,
-    ip: &str,
-    version: Option<u32>,
-) {
+pub(crate) fn emit_artifact_viewed<E: EngineEnv>(env: &E, view: &ArtifactView<'_>) {
     let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
@@ -200,19 +204,22 @@ pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
     };
     let now = Utc::now();
     let mut data = serde_json::json!({
-        "artifact_id": artifact_id,
-        "viewer_user_id": viewer_user_id,
-        "viewer_key": viewer_key,
+        "artifact_id": view.artifact_id,
+        "viewer_user_id": view.viewer_user_id,
+        "viewer_key": view.viewer_key,
         "source": "worker_preview",
     });
+    if view.audit_only {
+        data["audit_only"] = true.into();
+    }
     if events::audit_jsonl_enabled(env) {
-        data["ip"] = ip.into();
-        data["version"] = version.into();
+        data["ip"] = view.ip.into();
+        data["version"] = view.version.into();
     }
     let event = events::build_event(
         &secret,
         "artifact.viewed",
-        org,
+        view.org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
         now.timestamp(),
         data,
@@ -250,12 +257,15 @@ pub(crate) fn record_content_read<E: EngineEnv>(
     if events::audit_jsonl_enabled(env) && credential.user_id != "system" {
         emit_artifact_viewed(
             env,
-            &credential.org_id,
-            artifact_id,
-            Some(&credential.user_id),
-            None,
-            ip,
-            version,
+            &ArtifactView {
+                org: &credential.org_id,
+                artifact_id,
+                viewer_user_id: Some(&credential.user_id),
+                viewer_key: None,
+                ip,
+                version,
+                audit_only: true,
+            },
         );
     }
 }

@@ -69,7 +69,7 @@ use edit_routes::{get_source, parse_edits_path, parse_source_path, post_edits};
 use entry_routes::{
     create_artifact, emit_artifact_created, emit_artifact_deleted, emit_artifact_sharing_changed,
     emit_artifact_version_created, emit_artifact_viewed, record_content_read, resolve_artifact,
-    PermanentHashRow, PresenceRow,
+    ArtifactView, PermanentHashRow, PresenceRow,
 };
 use governance_routes::governance_route;
 use org_admin::{

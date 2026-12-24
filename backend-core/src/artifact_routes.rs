@@ -1118,12 +1118,15 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
         if version.is_none() || events::audit_jsonl_enabled(env) {
             emit_artifact_viewed(
                 env,
-                &row.org,
-                artifact_id,
-                viewer_user_id.as_deref(),
-                viewer_key.as_deref(),
-                client_ip,
-                version,
+                &ArtifactView {
+                    org: &row.org,
+                    artifact_id,
+                    viewer_user_id: viewer_user_id.as_deref(),
+                    viewer_key: viewer_key.as_deref(),
+                    ip: client_ip,
+                    version,
+                    audit_only: version.is_some(),
+                },
             );
         }
     }
