@@ -20,7 +20,7 @@ final class LegalHoldService
 
     public function place(Team $team, string $artifactId, string $actor): void
     {
-        PlanGate::requireEnterprise($team, 'Legal hold');
+        PlanGate::requireFeature($team, 'retention_legal_hold', 'Legal hold');
 
         $this->governance->placeLegalHold($team->slug, $artifactId);
         $this->auditLogger->record(

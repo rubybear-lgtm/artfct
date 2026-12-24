@@ -93,6 +93,8 @@ interface Props {
         plan: string;
         ownerId: number | null;
         publicSharingAllowed: boolean;
+        externalOriginsAllowed?: boolean;
+        regulatedMode?: boolean;
     };
     viewer: {
         id: number;
@@ -157,6 +159,10 @@ export default function TeamEdit({
     const sharingForm = useForm({
         name: team.name,
         public_sharing_allowed: team.publicSharingAllowed,
+    });
+    const originsForm = useForm({
+        name: team.name,
+        external_origins_allowed: team.externalOriginsAllowed ?? true,
     });
     const deleteForm = useForm({ name: '' });
     const [removing, setRemoving] = useState<Member | null>(null);
@@ -914,24 +920,44 @@ export default function TeamEdit({
                 )}
 
                 {permissions.canUpdateTeam && (
-                    <Card>
+                    <Card data-testid="security-policy-card">
                         <CardHeader>
-                            <CardTitle>Public links</CardTitle>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle>Public links</CardTitle>
+                                {team.regulatedMode && (
+                                    <Badge
+                                        variant="warning"
+                                        data-testid="regulated-mode-badge"
+                                    >
+                                        Regulated Mode
+                                    </Badge>
+                                )}
+                            </div>
                             <CardDescription>
-                                When this is off, nobody on the team can share
-                                an artifact with people outside it, and
-                                artifacts that are public now become visible to
-                                the team only.
+                                {team.regulatedMode
+                                    ? 'Regulated Mode is active. Public links and external origins are locked off to prevent outbound data egress.'
+                                    : 'When this is off, nobody on the team can share an artifact with people outside it, and artifacts that are public now become visible to the team only.'}
                             </CardDescription>
                         </CardHeader>
-                        <CardContent>
+                        <CardContent className="space-y-4">
                             <label className="flex items-center gap-3">
                                 <input
                                     type="checkbox"
                                     role="switch"
-                                    aria-checked={team.publicSharingAllowed}
-                                    checked={team.publicSharingAllowed}
-                                    disabled={sharingForm.processing}
+                                    aria-checked={
+                                        team.regulatedMode
+                                            ? false
+                                            : team.publicSharingAllowed
+                                    }
+                                    checked={
+                                        team.regulatedMode
+                                            ? false
+                                            : team.publicSharingAllowed
+                                    }
+                                    disabled={
+                                        sharingForm.processing ||
+                                        Boolean(team.regulatedMode)
+                                    }
                                     onChange={(e) => {
                                         // The switch reads from the server prop,
                                         // not local form state: a push the
@@ -952,6 +978,44 @@ export default function TeamEdit({
                                 />
                                 <span className="text-sm font-medium">
                                     Allow public links
+                                </span>
+                            </label>
+                            <label className="flex items-center gap-3">
+                                <input
+                                    type="checkbox"
+                                    role="switch"
+                                    aria-checked={
+                                        team.regulatedMode
+                                            ? false
+                                            : (team.externalOriginsAllowed ??
+                                              true)
+                                    }
+                                    checked={
+                                        team.regulatedMode
+                                            ? false
+                                            : (team.externalOriginsAllowed ??
+                                              true)
+                                    }
+                                    disabled={
+                                        originsForm.processing ||
+                                        Boolean(team.regulatedMode)
+                                    }
+                                    onChange={(e) => {
+                                        originsForm.setData('name', team.name);
+                                        originsForm.setData(
+                                            'external_origins_allowed',
+                                            e.target.checked,
+                                        );
+                                        originsForm.patch(
+                                            TeamController.update.url({
+                                                team: team.slug,
+                                            }),
+                                            { preserveScroll: true },
+                                        );
+                                    }}
+                                />
+                                <span className="text-sm font-medium">
+                                    Allow external origins
                                 </span>
                             </label>
                         </CardContent>

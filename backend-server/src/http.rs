@@ -1,11 +1,13 @@
 use std::collections::HashMap;
+use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use artfct_backend_core::events::SignedEvent;
 use artfct_backend_core::{EngineEnv, EngineRequest, EngineResponse, EventSink, HttpMethod};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -53,6 +55,13 @@ impl EventSink for ReqwestEventSink {
                 tracing::warn!(error = %error, url = %url, "event delivery failed");
             }
         });
+    }
+
+    fn emit_audit_jsonl(&self, line: &str) {
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        let _ = writeln!(handle, "{line}");
+        let _ = handle.flush();
     }
 }
 
@@ -195,12 +204,14 @@ fn collect_headers(
 
 async fn handle_engine_request(
     State(env): State<ServerEnv>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let (header_pairs, host) = collect_headers(&headers, uri.authority().map(|a| a.as_str()));
+    let peer_ip = connect_info.map(|Extension(ConnectInfo(addr))| addr.ip().to_string());
     let scheme = env
         .var("ARTFCT_PUBLIC_BASE_URL")
         .and_then(|base| base.split_once("://").map(|(s, _)| s.to_ascii_lowercase()))
@@ -221,6 +232,7 @@ async fn handle_engine_request(
         query,
         headers: header_pairs,
         body: body.to_vec(),
+        peer_ip,
     };
     let engine_res = artfct_backend_core::handle_request(engine_req, &env).await;
     into_axum_response(engine_res)

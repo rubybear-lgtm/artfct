@@ -43,7 +43,7 @@ class AuthModeController extends Controller
 
         if ($target !== AuthMode::AuthKit) {
             try {
-                PlanGate::requireEnterprise($team, 'Enterprise SSO');
+                PlanGate::requireFeature($team, 'sso_scim', 'Enterprise SSO');
             } catch (PlanGateException $exception) {
                 throw ValidationException::withMessages(['auth_mode' => $exception->getMessage()]);
             }

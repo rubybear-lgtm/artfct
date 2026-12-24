@@ -189,6 +189,8 @@ pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
     artifact_id: &str,
     viewer_user_id: Option<&str>,
     viewer_key: Option<&str>,
+    ip: &str,
+    version: Option<u32>,
 ) {
     let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
@@ -207,6 +209,8 @@ pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
             "artifact_id": artifact_id,
             "viewer_user_id": viewer_user_id,
             "viewer_key": viewer_key,
+            "ip": ip,
+            "version": version,
             "source": "worker_preview",
         }),
     );

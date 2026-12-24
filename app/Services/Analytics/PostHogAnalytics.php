@@ -3,6 +3,7 @@
 namespace App\Services\Analytics;
 
 use App\Contracts\AnalyticsContract;
+use App\Support\SelfHosted;
 use Illuminate\Support\Facades\Log;
 use PostHog\PostHog;
 use Throwable;
@@ -107,6 +108,10 @@ final class PostHogAnalytics implements AnalyticsContract
 
     public function enabled(): bool
     {
+        if (SelfHosted::telemetryDisabled()) {
+            return false;
+        }
+
         return (bool) config('analytics.enabled')
             && is_string(config('analytics.api_key'))
             && config('analytics.api_key') !== '';

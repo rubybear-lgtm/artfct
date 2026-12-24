@@ -133,6 +133,18 @@ pub(crate) async fn get_org_artifact_content<E: EngineEnv>(
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
     let viewer = Viewer::from_credential(&credential);
+    if !matches!(
+        env.auth()
+            .is_jti_revoked(&format!("user:{}", credential.user_id))
+            .await,
+        Ok(false)
+    ) {
+        return json_error(
+            ErrorCode::Forbidden,
+            "This user session has been revoked.",
+            403,
+        );
+    }
     if !can_view(
         Sharing::from_tier(&row.tier),
         row.user_id.as_deref(),
@@ -157,6 +169,23 @@ pub(crate) async fn get_org_artifact_content<E: EngineEnv>(
             .bind_str(&row.row_id),
         )
         .await?;
+    let client_ip = req.peer_ip.as_deref().unwrap_or("unknown");
+    let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    events::emit_hipaa_audit(
+        env,
+        &events::HipaaAuditRecord {
+            event: "artifact.viewed",
+            actor: &credential.user_id,
+            org_id: org,
+            artifact_id,
+            ip: client_ip,
+            timestamp: &timestamp,
+            action: Some("GET_CONTENT"),
+            collection: None,
+            doc_id: None,
+            version: None,
+        },
+    );
     JsonResponseDefinition::json(
         build_org_content_response(
             artifact_id,
@@ -964,11 +993,40 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
     let mut viewer_user_id = None;
     match isolated_access {
         IsolatedAccess::Forbidden => return isolated_forbidden_response(),
-        IsolatedAccess::Authorized => {}
+        IsolatedAccess::Authorized => {
+            if let Some(tok) = token.as_deref() {
+                if let Some(tv) = verified_token_viewer(
+                    artifact_token_secret(env).as_deref(),
+                    tok,
+                    artifact_id,
+                    now,
+                ) {
+                    if let Some(viewer_id) = tv.viewer {
+                        if !matches!(
+                            env.auth()
+                                .is_jti_revoked(&format!("user:{viewer_id}"))
+                                .await,
+                            Ok(false)
+                        ) {
+                            return isolated_forbidden_response();
+                        }
+                        viewer_user_id = Some(viewer_id);
+                    }
+                }
+            }
+        }
         IsolatedAccess::NotIsolated => {
             if !sharing.is_anonymous() {
                 match require_org_scope(authorization, env, "artifacts:read").await? {
                     Ok(credential) if credential.org_id == row.org => {
+                        if !matches!(
+                            env.auth()
+                                .is_jti_revoked(&format!("user:{}", credential.user_id))
+                                .await,
+                            Ok(false)
+                        ) {
+                            return isolated_forbidden_response();
+                        }
                         let viewer = Viewer::from_credential(&credential);
                         if !can_view(sharing, row.user_id.as_deref(), &viewer) {
                             return expired_response();
@@ -980,14 +1038,14 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
             }
         }
     }
+    let client_ip = req.peer_ip.as_deref().unwrap_or("unknown");
     let mut viewer_key = None;
     if viewer_user_id.is_none() {
-        let ip = req.header("CF-Connecting-IP").unwrap_or("unknown");
         let user_agent = req.header("User-Agent").unwrap_or("unknown");
         viewer_key = derive_visitor_key(
             visitor_key_secret(env).as_deref(),
             &row.org,
-            ip,
+            client_ip,
             user_agent,
             now,
         );
@@ -1007,23 +1065,33 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
         requested_path,
         object.bytes,
     );
-    let manifest = serde_json::from_str::<PermanentManifest>(&row.manifest).unwrap_or_else(|_| {
-        PermanentManifest {
-            entrypoint: row.entrypoint.clone(),
-            files: Vec::new(),
-            external_origins: Vec::new(),
-            unsafe_eval: false,
-            db: None,
-        }
-    });
+    let mut manifest =
+        serde_json::from_str::<PermanentManifest>(&row.manifest).unwrap_or_else(|_| {
+            PermanentManifest {
+                entrypoint: row.entrypoint.clone(),
+                files: Vec::new(),
+                external_origins: Vec::new(),
+                unsafe_eval: false,
+                db: None,
+            }
+        });
+    let regulated = events::regulated_mode_enabled(env);
+    if regulated {
+        manifest.external_origins.clear();
+        manifest.unsafe_eval = false;
+    }
     let mut response = EngineResponse::from_bytes(serve_bytes, 200);
     let is_isolated = isolated_access == IsolatedAccess::Authorized;
     let frame_ancestor = app_frame_ancestor(env);
     for (name, value) in permanent_file_response_headers(
         &serve_content_type,
         &manifest,
-        is_isolated,
-        frame_ancestor.as_deref(),
+        is_isolated || regulated,
+        if is_isolated {
+            frame_ancestor.as_deref()
+        } else {
+            None
+        },
     ) {
         response.set_header(name, value);
     }
@@ -1037,13 +1105,32 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
             }
         }
     }
-    if version.is_none() && requested_path.is_none() {
+    if requested_path.is_none() {
+        let actor = viewer_user_id.as_deref().unwrap_or("anonymous");
+        let timestamp = now.to_rfc3339_opts(SecondsFormat::Secs, true);
+        events::emit_hipaa_audit(
+            env,
+            &events::HipaaAuditRecord {
+                event: "artifact.viewed",
+                actor,
+                org_id: &row.org,
+                artifact_id,
+                ip: client_ip,
+                timestamp: &timestamp,
+                action: Some("GET"),
+                collection: None,
+                doc_id: None,
+                version,
+            },
+        );
         emit_artifact_viewed(
             env,
             &row.org,
             artifact_id,
             viewer_user_id.as_deref(),
             viewer_key.as_deref(),
+            client_ip,
+            version,
         );
     }
     let _ = row.expires_at;
@@ -1328,6 +1415,11 @@ struct OrgSettingsRow {
     public_sharing_allowed: i64,
 }
 
+#[derive(Debug, Deserialize)]
+struct OrgExternalOriginsRow {
+    external_origins_allowed: i64,
+}
+
 pub(crate) async fn public_sharing_allowed<D: SqlDb>(
     database: &D,
     org: &str,
@@ -1340,6 +1432,25 @@ pub(crate) async fn public_sharing_allowed<D: SqlDb>(
         .await?;
     Ok(row
         .map(|row| row.public_sharing_allowed != 0)
+        .unwrap_or(true))
+}
+
+pub(crate) async fn external_origins_allowed<D: SqlDb, E: EngineEnv>(
+    database: &D,
+    env: &E,
+    org: &str,
+) -> EngineResult<bool> {
+    if events::regulated_mode_enabled(env) {
+        return Ok(false);
+    }
+    let row = database
+        .query_first::<OrgExternalOriginsRow>(
+            SqlStatement::new("SELECT external_origins_allowed FROM org_settings WHERE org_id = ?")
+                .bind_str(org),
+        )
+        .await?;
+    Ok(row
+        .map(|row| row.external_origins_allowed != 0)
         .unwrap_or(true))
 }
 
@@ -1565,7 +1676,8 @@ pub(crate) async fn update_artifact_sharing<E: EngineEnv>(
     };
     if !sharing_allowed(
         sharing,
-        public_sharing_allowed(storage.database, &credential.org_id).await?,
+        !events::regulated_mode_enabled(env)
+            && public_sharing_allowed(storage.database, &credential.org_id).await?,
     ) {
         return json_error(
             ErrorCode::PublicSharingDisabled,
@@ -1725,7 +1837,8 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
     };
     if !sharing_allowed(
         sharing,
-        public_sharing_allowed(storage.database, &org).await?,
+        !events::regulated_mode_enabled(env)
+            && public_sharing_allowed(storage.database, &org).await?,
     ) {
         let _ = storage
             .release_content_lock(&org_key, &org_lock_owner)
@@ -1733,6 +1846,18 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
         return json_error(
             ErrorCode::PublicSharingDisabled,
             "This team has turned off public sharing.",
+            403,
+        );
+    }
+    if !manifest.external_origins.is_empty()
+        && !external_origins_allowed(storage.database, env, &org).await?
+    {
+        let _ = storage
+            .release_content_lock(&org_key, &org_lock_owner)
+            .await;
+        return json_error(
+            ErrorCode::ExternalOriginsDisabled,
+            "External origins are disabled for this workspace.",
             403,
         );
     }
@@ -1963,7 +2088,11 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
                 }
             }
             if sharing == Sharing::Public
-                && !sharing_allowed(sharing, public_sharing_allowed(database, &org).await?)
+                && !sharing_allowed(
+                    sharing,
+                    !events::regulated_mode_enabled(env)
+                        && public_sharing_allowed(database, &org).await?,
+                )
             {
                 return json_error(
                     ErrorCode::PublicSharingDisabled,

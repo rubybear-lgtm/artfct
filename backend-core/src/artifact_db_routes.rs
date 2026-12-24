@@ -180,6 +180,9 @@ async fn handle_agent<E: EngineEnv>(
         Ok(credential) => credential,
         Err(refusal) => return Ok(refusal),
     };
+    if is_user_revoked(env, &credential.user_id).await {
+        return db_error("forbidden", "This user session has been revoked.", 403);
+    }
     let Some(route) = parse_db_path(&format!("{DB_PATH_PREFIX}{rest}")) else {
         return db_not_found();
     };
@@ -326,7 +329,7 @@ async fn handle<E: EngineEnv>(
         if *method != HttpMethod::Get {
             return db_error("method_not_allowed", "Use GET.", 405);
         }
-        return session(req, &row, secret.as_deref(), now);
+        return session(req, env, &row, secret.as_deref(), now).await;
     }
 
     let Some(grant) = bearer_token(req)
@@ -334,10 +337,82 @@ async fn handle<E: EngineEnv>(
     else {
         return db_error("unauthorized", "A valid database token is required.", 401);
     };
+    if grant.viewer != "anon" && is_user_revoked(env, &grant.viewer).await {
+        return db_error("forbidden", "This user session has been revoked.", 403);
+    }
     dispatch(
         req, env, database, &row, &declared, route, method, &grant, now,
     )
     .await
+}
+
+async fn is_user_revoked<E: EngineEnv>(env: &E, viewer: &str) -> bool {
+    // Fail closed: any denylist error refuses access.
+    !matches!(
+        env.auth().is_jti_revoked(&format!("user:{viewer}")).await,
+        Ok(false)
+    )
+}
+
+#[allow(clippy::too_many_arguments, reason = "one argument per audit fact")]
+fn emit_db_audit<E: EngineEnv>(
+    env: &E,
+    req: &EngineRequest,
+    row: &DbArtifactRow,
+    grant: &DbGrant,
+    route: &DbRoute,
+    method: &HttpMethod,
+    is_write: bool,
+    now: chrono::DateTime<Utc>,
+) {
+    let event_type = if is_write {
+        "artifact_db.write"
+    } else {
+        "artifact_db.read"
+    };
+    let timestamp = now.to_rfc3339_opts(SecondsFormat::Secs, true);
+    let ip = req.peer_ip.as_deref().unwrap_or("unknown");
+    let (collection, doc_id) = match route {
+        DbRoute::Doc { collection, doc_id } => (Some(collection.as_str()), Some(doc_id.as_str())),
+        DbRoute::Collection { collection } => (Some(collection.as_str()), None),
+        DbRoute::Schema | DbRoute::Batch | DbRoute::Session => (None, None),
+    };
+    events::emit_hipaa_audit(
+        env,
+        &events::HipaaAuditRecord {
+            event: event_type,
+            actor: &grant.viewer,
+            org_id: &row.org,
+            artifact_id: &row.id,
+            ip,
+            timestamp: &timestamp,
+            action: Some(method.as_str()),
+            collection,
+            doc_id,
+            version: None,
+        },
+    );
+    if let (Some(secret), Some(url)) = (
+        env.var(events::EVENT_SECRET_ENV),
+        env.var(events::EVENT_URL_ENV),
+    ) {
+        let signed = events::build_event(
+            &secret,
+            event_type,
+            &row.org,
+            &timestamp,
+            now.timestamp(),
+            json!({
+                "artifact_id": row.id,
+                "actor": grant.viewer,
+                "action": method.as_str(),
+                "collection": collection,
+                "doc_id": doc_id,
+                "ip": ip,
+            }),
+        );
+        env.events().emit(url, secret, signed);
+    }
 }
 
 #[allow(clippy::too_many_arguments, reason = "one argument per request fact")]
@@ -372,7 +447,8 @@ async fn dispatch<D: SqlDb, E: EngineEnv>(
         limits = load_db_limits(database, &row.org).await?;
     }
 
-    match (route, method) {
+    let audit_route = route.clone();
+    let response = match (route, method) {
         (DbRoute::Schema, HttpMethod::Get) => {
             db_json(json!({"collections": declared.collections}), 200)
         }
@@ -421,7 +497,13 @@ async fn dispatch<D: SqlDb, E: EngineEnv>(
             "That method is not supported here.",
             405,
         ),
+    };
+    if let Ok(ref res) = response {
+        if res.status < 400 || res.status == 403 {
+            emit_db_audit(env, req, row, grant, &audit_route, method, is_write, now);
+        }
     }
+    response
 }
 
 fn declared_db(manifest: &str) -> Option<DbManifest> {
@@ -433,8 +515,9 @@ fn declared_db(manifest: &str) -> Option<DbManifest> {
         .filter(|declared| !declared.collections.is_empty())
 }
 
-fn session(
+async fn session<E: EngineEnv>(
     req: &EngineRequest,
+    env: &E,
     row: &DbArtifactRow,
     secret: Option<&str>,
     now: chrono::DateTime<Utc>,
@@ -443,6 +526,11 @@ fn session(
     let token_viewer = cookie
         .as_deref()
         .and_then(|token| verified_token_viewer(secret, token, &row.id, now));
+    if let Some(viewer_id) = token_viewer.as_ref().and_then(|tv| tv.viewer.as_deref()) {
+        if is_user_revoked(env, viewer_id).await {
+            return db_error("forbidden", "This user session has been revoked.", 403);
+        }
+    }
     let sharing = Sharing::from_tier(&row.tier);
     let edit_access = EditAccess::from_stored(row.edit_access.as_deref().unwrap_or("view"));
     let Some(role) = db_role(

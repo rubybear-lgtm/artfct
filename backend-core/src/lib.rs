@@ -22,6 +22,8 @@ mod governance_routes;
 mod markdown;
 mod org_admin;
 mod preview;
+#[cfg(test)]
+mod regulated_mode_tests;
 mod sharing;
 #[cfg(test)]
 mod signing_vectors_tests;
@@ -178,6 +180,7 @@ enum ErrorCode {
     VersionConflict,
     VersionNotFound,
     PublicSharingDisabled,
+    ExternalOriginsDisabled,
     StaleBase,
     EditNoMatch,
     EditAmbiguousMatch,
@@ -187,7 +190,7 @@ enum ErrorCode {
 
 impl ErrorCode {
     #[allow(dead_code, reason = "used by native contract tests")]
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 27] = [
         Self::InvalidJson,
         Self::ValidationFailed,
         Self::InvalidArtifactId,
@@ -209,6 +212,7 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VersionNotFound,
         Self::PublicSharingDisabled,
+        Self::ExternalOriginsDisabled,
         Self::StaleBase,
         Self::EditNoMatch,
         Self::EditAmbiguousMatch,

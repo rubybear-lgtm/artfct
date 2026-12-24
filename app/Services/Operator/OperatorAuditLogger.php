@@ -9,6 +9,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Services\Governance\AuditLogger;
 use App\Support\ClientIp;
+use App\Support\SelfHosted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -71,7 +72,7 @@ final class OperatorAuditLogger
         return DB::transaction(function () use ($type, $staff, $team, $target, $ip, $userAgent, $reason, $outcome): OperatorAuditEvent {
             $case = null;
 
-            if ($type->isOperatorRead() && $team !== null) {
+            if ($type->isOperatorRead() && $team !== null && ! SelfHosted::isSelfHosted()) {
                 // Locked so a release cannot flush between this check and the
                 // insert, which would strand a withheld row on a released case.
                 $case = OperatorSuppressionCase::query()

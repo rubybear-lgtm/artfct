@@ -4,6 +4,7 @@ namespace App\Services\Billing;
 
 use App\Enums\Plan;
 use App\Models\Team;
+use App\Support\SelfHosted;
 
 /**
  * Human member caps for flat Pro/Team pricing (RUB-529). Bots are free and
@@ -13,6 +14,10 @@ final class MemberCap
 {
     public static function maxHumans(Team $team): ?int
     {
+        if (SelfHosted::isSelfHosted()) {
+            return PlanGate::licenseState()->maxBuilders;
+        }
+
         $plan = $team->plan ?? Plan::Free;
         $cap = config("billing.human_member_caps.{$plan->value}");
 

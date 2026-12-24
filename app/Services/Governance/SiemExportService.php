@@ -23,7 +23,7 @@ final class SiemExportService
 
     public function export(Team $team, string $actor, string $ip = 'internal', string $userAgent = 'governance:export'): string
     {
-        PlanGate::requireEnterprise($team, 'SIEM export');
+        PlanGate::requireFeature($team, 'siem_export', 'SIEM export');
 
         $this->auditLogger->record(
             AuditEventType::ExportPerformed,
@@ -38,17 +38,26 @@ final class SiemExportService
             ->where('team_id', $team->id)
             ->orderBy('created_at')
             ->get()
-            ->map(fn (AuditEvent $event): string => json_encode([
-                'event_type' => $event->event_type->value,
-                'team' => $team->slug,
-                'actor' => str_starts_with($event->actor, 'staff:') ? 'staff' : $event->actor,
-                'target' => $event->target,
-                'ip' => $event->ip,
-                'user_agent' => $event->user_agent,
-                'timestamp' => $event->created_at->toIso8601String(),
-                'outcome' => $event->outcome,
-                'reason' => $event->reason,
-            ], JSON_THROW_ON_ERROR)."\n")
+            ->map(function (AuditEvent $event) use ($team): string {
+                $artifactId = str_starts_with($event->target, 'artifact:')
+                    ? substr($event->target, strlen('artifact:'))
+                    : null;
+
+                return json_encode([
+                    'event' => $event->event_type->value,
+                    'event_type' => $event->event_type->value,
+                    'org_id' => $team->slug,
+                    'team' => $team->slug,
+                    'artifact_id' => $artifactId,
+                    'actor' => str_starts_with($event->actor, 'staff:') ? 'staff' : $event->actor,
+                    'target' => $event->target,
+                    'ip' => $event->ip,
+                    'user_agent' => $event->user_agent,
+                    'timestamp' => $event->created_at->toIso8601String(),
+                    'outcome' => $event->outcome,
+                    'reason' => $event->reason,
+                ], JSON_THROW_ON_ERROR)."\n";
+            })
             ->implode('');
     }
 }

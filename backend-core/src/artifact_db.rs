@@ -162,7 +162,7 @@ pub(crate) const DB_TOKEN_TTL_SECS: i64 = 300;
 const SERVER_FIELDS: [&str; 3] = ["version", "updated_at", "updated_by"];
 
 /// What a db request path names.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DbRoute {
     Session,
     /// The collections the artifact declares (agents ask this first).

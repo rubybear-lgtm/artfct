@@ -261,6 +261,10 @@ mod worker_adapter {
                 }
             });
         }
+
+        fn emit_audit_jsonl(&self, line: &str) {
+            worker::console_log!("{line}");
+        }
     }
 
     struct WorkerEnv<'a> {
@@ -306,6 +310,10 @@ mod worker_adapter {
         let url_string = url.to_string();
         let headers: Vec<(String, String)> = req.headers().entries().collect();
         let body = req.bytes().await?;
+        let peer_ip = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("cf-connecting-ip"))
+            .map(|(_, v)| v.clone());
         Ok(EngineRequest {
             method,
             url: url_string,
@@ -313,6 +321,7 @@ mod worker_adapter {
             query,
             headers,
             body,
+            peer_ip,
         })
     }
 

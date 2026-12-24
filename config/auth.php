@@ -120,6 +120,8 @@ return [
     // such as Claude Code do not re-initialize on their own, so a short TTL
     // forces people to reconnect by hand. 20160 minutes = 14 days.
     'mcp_session_ttl_minutes' => env('MCP_SESSION_TTL_MINUTES', 20160),
+    'mcp_access_token_ttl_seconds' => env('MCP_ACCESS_TOKEN_TTL_SECONDS', 3600),
+    'mcp_refresh_token_ttl_days' => env('MCP_REFRESH_TOKEN_TTL_DAYS', 30),
 
     'oauth_registration_per_hour' => env('OAUTH_REGISTRATION_PER_HOUR', 60),
     'oauth_registration_per_minute' => env('OAUTH_REGISTRATION_PER_MINUTE', 120),

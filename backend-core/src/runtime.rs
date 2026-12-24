@@ -67,6 +67,7 @@ pub struct EngineRequest {
     pub query: Option<String>,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    pub peer_ip: Option<String>,
 }
 
 impl EngineRequest {
@@ -428,6 +429,8 @@ pub trait AuthStore: MaybeSendSync {
 
 pub trait EventSink: MaybeSendSync {
     fn emit(&self, url: String, secret: String, event: SignedEvent);
+
+    fn emit_audit_jsonl(&self, _line: &str) {}
 }
 
 pub trait EngineEnv: MaybeSendSync {

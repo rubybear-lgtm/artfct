@@ -1,0 +1,262 @@
+<?php
+
+use App\Enums\AuditEventType;
+use App\Enums\TeamRole;
+use App\Models\Membership;
+use App\Models\OperatorSuppressionCase;
+use App\Models\OrgToken;
+use App\Models\Team;
+use App\Models\User;
+use App\Services\Analytics\PostHogAnalytics;
+use App\Services\Artifacts\ArtifactAccessLink;
+use App\Services\Artifacts\ArtifactPublish;
+use App\Services\Artifacts\ArtifactPublisher;
+use App\Services\Artifacts\PublishFailedException;
+use App\Services\Identity\ScimProvisioningService;
+use App\Services\Operator\OperatorAuditLogger;
+use App\Services\Operator\SuppressionCaseService;
+use App\Support\SelfHosted;
+use App\Support\StaffAccess;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+
+test('self-hosted mode disables /ops routes even for staff on loopback', function () {
+    $staff = User::factory()->create(['staff_at' => now()]);
+
+    // Control proof: with self_hosted=false, staff can reach /ops on loopback/test.
+    config(['artfct.self_hosted' => false]);
+    expect(StaffAccess::allows($staff))->toBeTrue();
+    $this->actingAs($staff)
+        ->withSession([StaffAccess::SESSION_KEY => ['user_id' => $staff->id, 'at' => now()->timestamp]])
+        ->get('http://127.0.0.1/ops')
+        ->assertOk();
+
+    // Positive proof: with self_hosted=true, /ops returns ordinary 404.
+    config(['artfct.self_hosted' => true]);
+    expect(StaffAccess::allows($staff))->toBeFalse();
+    $this->actingAs($staff)
+        ->withSession([StaffAccess::SESSION_KEY => ['user_id' => $staff->id, 'at' => now()->timestamp]])
+        ->get('http://127.0.0.1/ops')
+        ->assertNotFound();
+    $this->actingAs($staff)
+        ->withSession([StaffAccess::SESSION_KEY => ['user_id' => $staff->id, 'at' => now()->timestamp]])
+        ->get('http://127.0.0.1/ops/health')
+        ->assertNotFound();
+});
+
+test('self-hosted mode blocks OperatorSuppressionCase creation and suppression', function () {
+    $caseManager = User::factory()->create([
+        'staff_at' => now(),
+        'case_manager_at' => now(),
+    ]);
+    $team = Team::factory()->create();
+
+    config(['artfct.self_hosted' => true]);
+
+    expect(fn () => OperatorSuppressionCase::create([
+        'team_id' => $team->id,
+        'category' => OperatorSuppressionCase::CATEGORY_LEGAL_REQUEST,
+        'reference' => 'TICKET-1',
+        'created_by_user_id' => $caseManager->id,
+        'expires_at' => now()->addDays(7),
+    ]))->toThrow(LogicException::class);
+
+    expect(fn () => app(SuppressionCaseService::class)->create(
+        $caseManager,
+        $team,
+        OperatorSuppressionCase::CATEGORY_LEGAL_REQUEST,
+        'TICKET-2',
+        now()->addDays(7),
+    ))->toThrow(DomainException::class);
+
+    $row = app(OperatorAuditLogger::class)->record(
+        AuditEventType::OperatorTenantViewed,
+        $caseManager,
+        $team,
+        "team:{$team->slug}",
+        '127.0.0.1',
+        'pest',
+    );
+    expect($row->suppression_case_id)->toBeNull();
+});
+
+test('self-hosted and regulated mode strip PostHog and external fonts from HTML', function () {
+    config([
+        'analytics.enabled' => true,
+        'analytics.api_key' => 'phc_test_key',
+        'analytics.host' => 'https://us.i.posthog.com',
+        'artfct.self_hosted' => false,
+        'artfct.regulated_mode' => false,
+    ]);
+
+    expect(app(PostHogAnalytics::class)->enabled())->toBeTrue();
+
+    config(['artfct.self_hosted' => true]);
+    expect(app(PostHogAnalytics::class)->enabled())->toBeFalse();
+
+    $homeHtml = $this->get('/')->assertOk()->getContent();
+    expect($homeHtml)
+        ->not->toContain('fonts.bunny.net')
+        ->not->toContain('phc_test_key')
+        ->not->toContain('us.i.posthog.com');
+
+    $loginHtml = $this->get('/login')->assertOk()->getContent();
+    expect($loginHtml)
+        ->not->toContain('fonts.bunny.net')
+        ->not->toContain('phc_test_key');
+
+    config(['artfct.self_hosted' => false, 'artfct.regulated_mode' => true]);
+    expect(app(PostHogAnalytics::class)->enabled())->toBeFalse();
+    $regHtml = $this->get('/login')->assertOk()->getContent();
+    expect($regHtml)
+        ->not->toContain('fonts.bunny.net')
+        ->not->toContain('phc_test_key');
+});
+
+test('regulated mode locks public sharing and external origins off', function () {
+    $owner = User::factory()->create();
+    $team = Team::factory()->create([
+        'owner_user_id' => $owner->id,
+        'public_sharing_allowed' => false,
+        'external_origins_allowed' => false,
+    ]);
+    Membership::create([
+        'team_id' => $team->id,
+        'user_id' => $owner->id,
+        'role' => TeamRole::Admin,
+    ]);
+
+    config(['artfct.regulated_mode' => true, 'services.worker.base_url' => 'https://worker.test']);
+
+    $this->actingAs($owner)
+        ->patch(route('teams.update', ['team' => $team->slug]), [
+            'name' => $team->name,
+            'public_sharing_allowed' => true,
+        ])
+        ->assertStatus(422);
+
+    $this->actingAs($owner)
+        ->patch(route('teams.update', ['team' => $team->slug]), [
+            'name' => $team->name,
+            'external_origins_allowed' => true,
+        ])
+        ->assertStatus(422);
+
+    expect($team->fresh()->allowsPublicSharing())->toBeFalse();
+    expect($team->fresh()->allowsExternalOrigins())->toBeFalse();
+
+    $html = '<!doctype html><p>hi</p>';
+    $command = new ArtifactPublish(
+        team: $team->fresh(),
+        actor: (string) $owner->id,
+        credentialToken: 'fake-token',
+        files: [
+            'index.html' => [
+                'path' => 'index.html',
+                'bytes' => $html,
+                'content_type' => 'text/html',
+                'sha256' => hash('sha256', $html),
+            ],
+        ],
+        entrypoint: 'index.html',
+        startedAt: now()->timestamp,
+        title: 'Test',
+        titleProvided: true,
+        description: 'Desc',
+        descriptionProvided: true,
+        sharing: 'public',
+    );
+
+    expect(fn () => app(ArtifactPublisher::class)->publish($command))
+        ->toThrow(PublishFailedException::class, 'Public sharing is disabled');
+});
+
+test('regulated mode caps TTLs and enforces web session idle timeout', function () {
+    config([
+        'artfct.regulated_mode' => true,
+        'artfct.session_idle_timeout_minutes' => null,
+        'auth.mcp_session_ttl_minutes' => 20160,
+        'auth.mcp_access_token_ttl_seconds' => 3600,
+        'auth.mcp_refresh_token_ttl_days' => 30,
+        'services.artifact_access.token_ttl_minutes' => 60,
+    ]);
+
+    expect(SelfHosted::sessionIdleTimeoutMinutes())->toBe(15);
+    expect(SelfHosted::mcpSessionTtlMinutes())->toBe(480);
+    expect(SelfHosted::mcpAccessTokenTtlSeconds())->toBe(900);
+    expect(SelfHosted::mcpRefreshTokenTtlDays())->toBe(1);
+    expect(SelfHosted::artifactTokenTtlMinutes())->toBe(15);
+    expect(ArtifactAccessLink::default()->ttlMinutes())->toBe(15);
+
+    $user = User::factory()->create();
+    $team = Team::factory()->create(['owner_user_id' => $user->id]);
+    Membership::create(['team_id' => $team->id, 'user_id' => $user->id, 'role' => TeamRole::Admin]);
+    $user->forceFill(['current_team_id' => $team->id])->save();
+
+    // Active within window succeeds.
+    $this->actingAs($user)
+        ->withSession(['last_activity_at' => now()->subMinutes(5)->getTimestamp()])
+        ->get(route('teams.edit', ['team' => $team->slug]))
+        ->assertOk();
+
+    // Stale past 15 minutes logs out and returns 401 for JSON.
+    $this->actingAs($user)
+        ->withSession(['last_activity_at' => now()->subMinutes(20)->getTimestamp()])
+        ->getJson(route('teams.edit', ['team' => $team->slug]))
+        ->assertUnauthorized();
+});
+
+test('scim deprovision revokes both org tokens and user artifact sessions', function () {
+    config([
+        'services.org_jwt.worker_base_url' => 'https://worker.test',
+        'services.org_jwt.revocation_write_secret' => 'rev-secret',
+    ]);
+
+    $team = Team::factory()->create();
+    $user = User::factory()->create();
+    Membership::create(['team_id' => $team->id, 'user_id' => $user->id, 'role' => TeamRole::Member]);
+    $user->externalIdentities()->create([
+        'provider' => "scim:{$team->id}",
+        'external_id' => 'ext-user-1',
+        'email' => $user->email,
+    ]);
+    $token = OrgToken::factory()->create([
+        'team_id' => $team->id,
+        'user_id' => $user->id,
+        'expires_at' => now()->addHour(),
+    ]);
+
+    $revokedJtis = [];
+    Http::fake([
+        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis) {
+            $revokedJtis[] = $request['jti'];
+
+            return Http::response(['revoked' => true], 200);
+        },
+    ]);
+
+    $ok = app(ScimProvisioningService::class)->deprovision($team, 'ext-user-1');
+    expect($ok)->toBeTrue();
+    expect($revokedJtis)->toContain($token->jti, "user:{$user->id}");
+});
+
+test('scim deprovision fails closed when engine refuses user artifact session revocation', function () {
+    config([
+        'services.org_jwt.worker_base_url' => 'https://worker.test',
+        'services.org_jwt.revocation_write_secret' => 'rev-secret',
+    ]);
+
+    $team = Team::factory()->create();
+    $user2 = User::factory()->create();
+    Membership::create(['team_id' => $team->id, 'user_id' => $user2->id, 'role' => TeamRole::Member]);
+    $user2->externalIdentities()->create([
+        'provider' => "scim:{$team->id}",
+        'external_id' => 'ext-user-2',
+        'email' => $user2->email,
+    ]);
+    Http::fake([
+        'https://worker.test/v1/internal/revocations' => Http::response(['error' => 'down'], 503),
+    ]);
+
+    expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-2'))->toBeFalse();
+});

@@ -177,9 +177,13 @@
         @if (($page['component'] ?? null) === 'landing')
             <link rel="preload" as="image" href="/images/landing/hero-burst.jpg" media="(prefers-color-scheme: light)" fetchpriority="high">
             <link rel="preload" as="image" href="/images/backgrounds/dark/06-moor.jpg" media="(prefers-color-scheme: dark)" fetchpriority="high">
-            {{ (clone app(\Illuminate\Foundation\Vite::class))->usePreloadTagAttributes(fn ($key) => $key === 'fonts' ? false : [])->fonts() }}
+            @unless (config('artfct.self_hosted') || config('artfct.regulated_mode'))
+                {{ (clone app(\Illuminate\Foundation\Vite::class))->usePreloadTagAttributes(fn ($key) => $key === 'fonts' ? false : [])->fonts() }}
+            @endunless
         @else
-            @fonts
+            @unless (config('artfct.self_hosted') || config('artfct.regulated_mode'))
+                @fonts
+            @endunless
         @endif
 
         @viteReactRefresh

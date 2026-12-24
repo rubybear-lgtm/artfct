@@ -2,10 +2,12 @@
 
 namespace App\Services\Artifacts;
 
+use App\Enums\LicenseStatus;
 use App\Mcp\Support\McpTelemetry;
 use App\Mcp\Support\McpTimestamp;
 use App\Models\Collection;
 use App\Services\Billing\BundleTooLargeException;
+use App\Services\Billing\PlanGate;
 use App\Services\Billing\QuotaExceededException;
 use App\Services\Collections\CollectionService;
 use App\Services\Indexing\ExtractionHeuristics;
@@ -58,6 +60,15 @@ final class ArtifactPublisher
         $entryBytes = $files[$entrypoint]['bytes'];
         $typeSourceBytes = $entryBytes;
 
+        if (! PlanGate::canPublish($team)) {
+            $status = PlanGate::licenseState()->status;
+            $code = $status === LicenseStatus::Invalid ? 'license_invalid' : 'license_expired';
+            $message = $status === LicenseStatus::Invalid
+                ? 'Enterprise license signature is invalid. New publishes and workspace database writes are paused; existing artifacts remain readable.'
+                : 'Enterprise license expired beyond the 30-day grace period. New publishes and workspace database writes are paused; existing artifacts remain readable.';
+            $this->fail($command, $code, $message);
+        }
+
         try {
             $this->accounting->assertCanPublish($team, $actor, $totalBytes);
         } catch (QuotaExceededException $exception) {
@@ -76,6 +87,10 @@ final class ArtifactPublisher
         $token = $command->credentialToken;
         $title = $command->title;
         $description = $command->description;
+
+        if (! $versionPublish && $command->sharing === 'public' && ! $team->allowsPublicSharing()) {
+            $this->fail($command, 'public_sharing_disabled', 'Public sharing is disabled for this workspace.');
+        }
 
         if ($command->baseVersion !== null) {
             $this->checkBaseVersion($command, $baseUrl, $token);

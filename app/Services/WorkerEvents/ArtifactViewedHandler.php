@@ -61,12 +61,16 @@ final class ArtifactViewedHandler
         $actor = $viewerUserId === null ? 'anonymous' : (string) $viewerUserId;
         $occurredAt = $this->occurredAt($event['occurred_at'] ?? null) ?? Carbon::now();
 
+        $ip = is_string($event['data']['ip'] ?? null) && $event['data']['ip'] !== ''
+            ? $event['data']['ip']
+            : 'worker';
+
         $this->audit->record(
             AuditEventType::ArtifactViewed,
             $team,
             $actor,
             "artifact:{$artifactId}",
-            'worker',
+            $ip,
             'worker-event',
         );
 

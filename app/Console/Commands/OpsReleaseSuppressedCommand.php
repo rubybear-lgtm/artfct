@@ -7,6 +7,7 @@ use App\Models\OperatorSuppressionCase;
 use App\Models\Team;
 use App\Services\Operator\OperatorAuditLogger;
 use App\Services\Operator\SuppressionCaseService;
+use App\Support\SelfHosted;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -17,6 +18,12 @@ class OpsReleaseSuppressedCommand extends Command
 {
     public function handle(SuppressionCaseService $cases, OperatorAuditLogger $logger): int
     {
+        if (SelfHosted::isSelfHosted()) {
+            $this->components->info('Operator suppression cases are disabled in self-hosted mode.');
+
+            return self::SUCCESS;
+        }
+
         $released = 0;
         $written = 0;
 

@@ -48,7 +48,7 @@ final class OrgSettingsWriter
             $response = Http::withToken($this->secret)
                 ->post(rtrim($this->baseUrl, '/').'/v1/internal/org-settings', [
                     'org' => $team->slug,
-                    'public_sharing_allowed' => (bool) ($team->public_sharing_allowed ?? true),
+                    'public_sharing_allowed' => $team->allowsPublicSharing(),
                     'artifact_db_enabled' => $enabled,
                 ]);
         } catch (Throwable $exception) {
@@ -59,6 +59,34 @@ final class OrgSettingsWriter
 
         if (! $response->successful()) {
             Log::warning('Artifact database gate push rejected.', ['org' => $team->slug, 'status' => $response->status()]);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    public function pushExternalOrigins(Team $team, bool $allowed): bool
+    {
+        if (! $this->baseUrl || ! $this->secret) {
+            return false;
+        }
+
+        try {
+            $response = Http::withToken($this->secret)
+                ->post(rtrim($this->baseUrl, '/').'/v1/internal/org-settings', [
+                    'org' => $team->slug,
+                    'public_sharing_allowed' => $team->allowsPublicSharing(),
+                    'external_origins_allowed' => $allowed,
+                ]);
+        } catch (Throwable $exception) {
+            Log::warning('External origins policy push failed.', ['org' => $team->slug, 'error' => $exception->getMessage()]);
+
+            return false;
+        }
+
+        if (! $response->successful()) {
+            Log::warning('External origins policy push rejected.', ['org' => $team->slug, 'status' => $response->status()]);
 
             return false;
         }

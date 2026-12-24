@@ -7,13 +7,14 @@ use App\Models\OAuthRefreshToken;
 use App\Models\OrgToken;
 use App\Models\Team;
 use App\Models\User;
+use App\Support\SelfHosted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class OrgTokenRevoker
 {
-    public function revokeForMember(Team $team, User $user): bool
+    public function revokeForMember(Team $team, User $user, bool $revokeUserSessions = false): bool
     {
         $tokens = OrgToken::query()
             ->where('team_id', $team->id)
@@ -23,6 +24,10 @@ class OrgTokenRevoker
         $revokedAt = now();
 
         if (! $this->denylistTokens($tokens)) {
+            return false;
+        }
+
+        if ($revokeUserSessions && ! $this->revokeUserArtifactSessions($user)) {
             return false;
         }
 
@@ -141,6 +146,48 @@ class OrgTokenRevoker
         }
 
         if ($revocationFailed) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Denylist viewer-bound artifact access tokens and DB sessions for a
+     * deactivated/deprovisioned user (`user:{id}`). Fails closed when the
+     * Worker revocation writer is configured and returns false or throws.
+     */
+    private function revokeUserArtifactSessions(User $user): bool
+    {
+        $writer = RevocationWriter::default();
+
+        if (! $writer->isConfigured()) {
+            if (SelfHosted::isSelfHosted()) {
+                Log::warning('Worker revocation writer is not configured in self-hosted mode; failing closed for user session revocation.', [
+                    'user_id' => $user->id,
+                ]);
+
+                return false;
+            }
+
+            return true;
+        }
+
+        $expiresAt = now()->addSeconds(max(SelfHosted::artifactTokenTtlMinutes() * 60, 3600));
+
+        try {
+            if (! $writer->revoke("user:{$user->id}", $expiresAt)) {
+                Log::warning('Worker user artifact session revocation was not confirmed.', [
+                    'user_id' => $user->id,
+                ]);
+
+                return false;
+            }
+        } catch (Throwable) {
+            Log::warning('Worker user artifact session revocation request failed.', [
+                'user_id' => $user->id,
+            ]);
+
             return false;
         }
 

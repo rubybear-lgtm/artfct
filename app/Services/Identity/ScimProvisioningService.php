@@ -99,7 +99,9 @@ final class ScimProvisioningService
 
         $user = $identity->user;
 
-        if (! $this->tokenRevoker->revokeForMember($team, $user)) {
+        $revokeUserSessions = ! $this->hasOtherMembership($user, except: $team);
+
+        if (! $this->tokenRevoker->revokeForMember($team, $user, revokeUserSessions: $revokeUserSessions)) {
             return false;
         }
 
@@ -190,10 +192,11 @@ final class ScimProvisioningService
             && $team->domains()->whereNotNull('verified_at')->whereRaw('lower(domain) = ?', [$domain])->exists();
     }
 
-    private function hasOtherMembership(User $user): bool
+    private function hasOtherMembership(User $user, ?Team $except = null): bool
     {
         return Membership::query()
             ->where('user_id', $user->id)
+            ->when($except !== null, fn ($query) => $query->where('team_id', '!=', $except->id))
             ->whereHas('team', fn ($query) => $query->where('is_personal', false))
             ->exists();
     }

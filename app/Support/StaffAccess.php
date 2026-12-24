@@ -29,6 +29,10 @@ final class StaffAccess
 
     public static function allows(User $user, ?Request $request = null): bool
     {
+        if (SelfHosted::isSelfHosted()) {
+            return false;
+        }
+
         // The raw column check; `User::isStaff()` is not authorization. A
         // deactivated user has no staff access whatever `staff_at` says (RUB-457).
         if ($user->staff_at === null || $user->deactivated_at !== null) {

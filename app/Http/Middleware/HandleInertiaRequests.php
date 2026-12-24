@@ -5,10 +5,12 @@ namespace App\Http\Middleware;
 use App\Enums\PaymentStatus;
 use App\Enums\Plan;
 use App\Models\Team;
+use App\Services\Billing\PlanGate;
 use App\Services\Billing\QuotaService;
 use App\Services\Billing\TeamEntitlements;
 use App\Services\Billing\TeamTrialService;
 use App\Services\FeatureFlags;
+use App\Support\SelfHosted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Middleware;
@@ -154,16 +156,26 @@ class HandleInertiaRequests extends Middleware
 
                 return TeamEntitlements::resolve($team, $user)->toArray();
             },
+            'selfHosted' => SelfHosted::isSelfHosted(),
+            'regulatedMode' => SelfHosted::isRegulatedMode(),
+            'license' => fn (): ?array => SelfHosted::isSelfHosted() ? PlanGate::licenseState()->toInertiaArray() : null,
             // Public PostHog browser config only. The key is a project token;
             // with enabled false the client must stay a no-op.
-            'analytics' => [
-                'enabled' => (bool) config('analytics.enabled')
-                    && is_string(config('analytics.api_key'))
-                    && config('analytics.api_key') !== '',
-                'apiKey' => config('analytics.enabled') ? config('analytics.api_key') : null,
-                'host' => config('analytics.host'),
-                'environment' => config('analytics.environment'),
-            ],
+            'analytics' => SelfHosted::telemetryDisabled()
+                ? [
+                    'enabled' => false,
+                    'apiKey' => '',
+                    'host' => '',
+                    'environment' => '',
+                ]
+                : [
+                    'enabled' => (bool) config('analytics.enabled')
+                        && is_string(config('analytics.api_key'))
+                        && config('analytics.api_key') !== '',
+                    'apiKey' => config('analytics.enabled') ? config('analytics.api_key') : null,
+                    'host' => config('analytics.host'),
+                    'environment' => config('analytics.environment'),
+                ],
         ];
     }
 }

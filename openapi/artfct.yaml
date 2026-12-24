@@ -2218,6 +2218,7 @@
           "version_conflict",
           "version_not_found",
           "public_sharing_disabled",
+          "external_origins_disabled",
           "stale_base",
           "edit_no_match",
           "edit_ambiguous_match",

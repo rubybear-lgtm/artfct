@@ -21,6 +21,7 @@ class SaveTeamRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255', new TeamName],
             'public_sharing_allowed' => ['sometimes', 'boolean'],
+            'external_origins_allowed' => ['sometimes', 'boolean'],
             'heard_about' => ['nullable', 'string', Rule::in(HeardAboutSource::values())],
             'heard_about_other' => ['nullable', 'string', 'max:120'],
             'slug' => [

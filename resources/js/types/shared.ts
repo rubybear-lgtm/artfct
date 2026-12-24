@@ -67,6 +67,14 @@ export type Quota = {
     artifacts: QuotaDimension;
 } | null;
 
+export type LicenseShared = {
+    status: 'unconfigured' | 'valid' | 'grace_period' | 'expired' | 'invalid';
+    daysRemaining: number | null;
+    expiresAt: string | null;
+    showBanner: boolean;
+    reason: string | null;
+};
+
 export type SharedProps = {
     name: string;
     auth: { user: { id: number; name: string; email: string } | null };
@@ -76,4 +84,7 @@ export type SharedProps = {
     quota: Quota;
     analytics?: AnalyticsShared;
     features?: Record<string, boolean>;
+    selfHosted?: boolean;
+    regulatedMode?: boolean;
+    license?: LicenseShared | null;
 };

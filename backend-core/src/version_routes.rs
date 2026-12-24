@@ -532,6 +532,16 @@ async fn create_version<E: EngineEnv>(
             403,
         );
     }
+    if !manifest.external_origins.is_empty()
+        && !crate::artifact_routes::external_origins_allowed(storage.database, env, &artifact_org)
+            .await?
+    {
+        return json_error(
+            ErrorCode::ExternalOriginsDisabled,
+            "External origins are disabled for this workspace.",
+            403,
+        );
+    }
     let db_key_in_request = raw.pointer("/manifest/db").is_some();
     let (manifest, bundle_hash) = if db_key_in_request {
         (manifest, bundle_hash)
