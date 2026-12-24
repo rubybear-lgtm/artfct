@@ -30,7 +30,7 @@ Call `deploy_artifact`:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `html` | string | Yes* | Complete, valid, self-contained HTML (single-page publishes) |
-| `files` | object | Yes* | Multi-file bundle: relative path → contents (`entrypoint` names the main HTML) |
+| `files` | array | Yes* | Multi-file bundle: array of `{ path, content, encoding? }` objects (`entrypoint` names the main HTML) |
 | `entrypoint` | string | No | Main HTML path in a bundle; defaults to `index.html` |
 | `title` | string | No | Short name for search and the console (two to four words) |
 | `description` | string | No | One sentence saying what the artifact is for |
@@ -137,7 +137,7 @@ Skip `deploy_artifact` when the output is:
 
 - A plain text answer, list, or code snippet — a code block is more appropriate
 - A file the user intends to download and edit locally (CSV, JSON, PDF) — return the content directly
-- A server-rendered page that requires backend calls to function — artfct is static-only
+- A server-rendered application that requires a custom backend server to run (interactive pages that need shared state can use Artfct's built-in `/__artfct/db/` artifact database instead)
 
 ## Authoring for Quality
 

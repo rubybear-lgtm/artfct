@@ -1222,3 +1222,31 @@ test('board descriptions, starter rows and pages explain consent', function (str
         ->and(json_encode($manifest['db']['seed']))->toContain('only when you ask or approve')
         ->and($page)->toContain('only when you ask or approve');
 })->with(['kanban', 'team-wiki']);
+
+test('get_guidance schema description and server instructions list every ArtifactGuidance topic', function () {
+    $server = app(ArtfctServer::class, ['transport' => new FakeTransporter]);
+    $server->start();
+    $tool = $server->createContext()->tools()->first(fn ($t): bool => $t->name() === 'get_guidance');
+    $schema = $tool->toArray()['inputSchema']['properties']['topic']['description'] ?? '';
+
+    foreach (ArtifactGuidance::TOPICS as $topic) {
+        expect($schema)->toContain($topic)
+            ->and(ArtifactGuidance::INSTRUCTIONS)->toContain($topic);
+    }
+});
+
+test('authoring docs contain no blocked CDN templates, inline scripts, or stale static-only claims', function () {
+    $htmlRef = (string) file_get_contents(base_path('skills/artfct/references/html-authoring.md'));
+    $skill = (string) file_get_contents(base_path('skills/artfct/SKILL.md'));
+
+    expect($htmlRef)
+        ->not->toContain('fonts.googleapis.com')
+        ->not->toContain('cdn.jsdelivr.net')
+        ->not->toContain("<script>\n")
+        ->toContain('app.js')
+        ->toContain('styles.css');
+
+    expect($skill)
+        ->not->toContain('static-only')
+        ->toContain('| `files` | array |');
+});
