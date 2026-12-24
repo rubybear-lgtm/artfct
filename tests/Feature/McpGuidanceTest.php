@@ -1191,3 +1191,17 @@ test('every place that explains private sharing says team admins can open it too
             ->and(preg_match('/only you(?! and team admins)/', $text))->toBe(0, $place);
     }
 });
+
+test('board guidance and template copies require consent', function (string $topic, string $rule) {
+    $text = file_get_contents(resource_path("guidance/{$topic}.md"));
+
+    expect($text)->toContain($rule);
+    foreach (['files', 'skill'] as $directory) {
+        expect(file_get_contents(resource_path("templates/{$topic}/{$directory}/SKILL.md")))->toBe($text);
+    }
+    expect(file_get_contents(base_path("skills/artfct-{$topic}/SKILL.md")))->toContain($rule);
+})->with([
+    ['kanban', 'asked to track that work on this board or approved the update'],
+    ['announcements', 'Only post news the person requests or approves sharing'],
+    ['team-wiki', 'Only write to this wiki when the person requests or approves the change'],
+]);
