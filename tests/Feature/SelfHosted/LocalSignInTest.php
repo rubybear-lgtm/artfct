@@ -7,6 +7,7 @@ use App\Enums\Plan;
 use App\Enums\TeamRole;
 use App\Models\AuditEvent;
 use App\Models\Team;
+use App\Models\TeamInvitation;
 use App\Models\User;
 use App\Services\AuthKit\AuthKitProfile;
 use App\Services\AuthKit\FakeAuthKitClient;
@@ -17,9 +18,11 @@ use App\Services\Readiness\IntegrationReadiness;
 use App\Services\SelfHosted\FirstRunSetup;
 use App\Support\TeamSignIn;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
 
 const LOCAL_SETUP_TOKEN = 'readable-setup-token';
@@ -242,8 +245,82 @@ test('someone the directory has not added gets an answer they can act on', funct
     test()->withSession(['polis_state' => 'good'])
         ->get(route('sso.authenticate', ['team' => 'acme', 'code' => $code, 'state' => 'good']))
         ->assertRedirect(route('login'))
-        ->assertSessionHasErrors(['sso' => 'Your organization has not added you to Artfct yet. Ask an admin of Acme Health to add you, then try again.']);
+        ->assertSessionHasErrors(['sso' => 'Your organization has not added you to Artfct yet. Ask an admin of Acme Health to invite you, then try again.']);
     test()->assertGuest();
+});
+
+function ssoSignIn(string $email, bool $verified = true, array $session = []): TestResponse
+{
+    $code = FakePolisClient::codeFor(new AuthKitProfile(externalId: 'idp-'.$email, provider: 'polis', email: $email, emailVerified: $verified, firstName: 'Nina', lastName: 'Nurse', avatar: null), 'acme', 'artfct');
+
+    return test()->withSession(['polis_state' => 'good', ...$session])->get(route('sso.authenticate', ['team' => 'acme', 'code' => $code, 'state' => 'good']));
+}
+
+function inviteToAcme(array $invitation = []): TeamInvitation
+{
+    finishSetup();
+    $team = Team::factory()->create(['name' => 'Acme Health', 'slug' => 'acme', 'plan' => Plan::Enterprise]);
+
+    return TeamInvitation::factory()->for($team)->create(['email' => 'Nina@acme.test', 'role' => TeamRole::Member, 'expires_at' => now()->addDay(), ...$invitation]);
+}
+
+test('an invited person joins through the identity provider without a directory', function () {
+    $invitation = inviteToAcme();
+    test()->post(route('invitations.join', $invitation))->assertRedirect();
+
+    ssoSignIn('nina@acme.test')->assertRedirect(route('dashboard', ['current_team' => 'acme']));
+
+    $user = User::query()->where('email', 'nina@acme.test')->sole();
+    test()->assertAuthenticatedAs($user);
+    expect($user->name)->toBe('Nina Nurse')
+        ->and($user->teamRole($invitation->team))->toBe(TeamRole::Member)
+        ->and($invitation->fresh()->isAccepted())->toBeTrue()
+        ->and($user->externalIdentities()->count())->toBe(1);
+
+    Auth::logout();
+    ssoSignIn('nina@acme.test')->assertRedirect(route('dashboard', ['current_team' => 'acme']));
+    expect(User::query()->where('email', 'nina@acme.test')->count())->toBe(1);
+});
+
+test('an account that belongs to no organization can be invited back', function () {
+    $invitation = inviteToAcme();
+    $user = User::factory()->create(['email' => 'nina@acme.test']);
+
+    ssoSignIn('nina@acme.test')->assertRedirect(route('dashboard', ['current_team' => 'acme']));
+    expect($user->fresh()->teamRole($invitation->team))->toBe(TeamRole::Member);
+});
+
+test('single sign-on opens no account without a usable invitation', function (Closure $arrange, bool $verified = true) {
+    $arrange();
+    $users = User::query()->count();
+
+    ssoSignIn('nina@acme.test', $verified)->assertRedirect(route('login'))->assertSessionHasErrors('sso');
+
+    test()->assertGuest();
+    expect(User::query()->count())->toBe($users)
+        ->and(Team::query()->where('slug', 'acme')->sole()->memberships()->count())->toBe(0);
+})->with([
+    'expired' => [fn () => inviteToAcme(['expires_at' => now()->subMinute()])],
+    'already used' => [fn () => inviteToAcme(['accepted_at' => now()])],
+    'for someone else' => [fn () => inviteToAcme(['email' => 'other@acme.test'])],
+    'for another organization' => [fn () => inviteToAcme(['team_id' => Team::factory()->create()->id])],
+    'an unverified email' => [fn () => inviteToAcme(), false],
+    'an account in another organization' => [function () {
+        inviteToAcme();
+        memberOfTeam(Team::factory()->create(), TeamRole::Admin)->forceFill(['email' => 'nina@acme.test'])->save();
+    }],
+    'a deactivated account' => [function () {
+        inviteToAcme();
+        User::factory()->create(['email' => 'nina@acme.test', 'deactivated_at' => now()]);
+    }],
+]);
+
+test('hosted Artfct still creates no account from single sign-on', function () {
+    inviteToAcme();
+    config(['artfct.self_hosted' => false]);
+
+    ssoSignIn('nina@acme.test')->assertRedirect(route('teams.edit', ['team' => 'acme']));
+    expect(User::query()->where('email', 'nina@acme.test')->exists())->toBeFalse();
 });
 
 test('a self-hosted team never starts a trial, so search keeps working after 90 days', function () {

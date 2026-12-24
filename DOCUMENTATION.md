@@ -361,9 +361,11 @@ fails.
 3. The admin signs in at `/login` with email and password. Password tries are
    limited to 5 a minute per account.
 
-People who sign in with SSO need an account first, from the directory. SSO
-never creates one. An invited person without an account cannot sign up unless
-an identity provider is connected.
+After that, people get an account in one of two ways. The directory creates it,
+or an admin invites them and they sign in with the organization's SSO using the
+invited email address. Both need a connected identity provider. SSO without an
+invitation or a directory entry creates nothing. It also refuses an invited
+email whose account already belongs to another organization on the deployment.
 
 **Identity provider.** Admin, then Sign-in and security, connects SAML by
 metadata URL or metadata file, or OpenID Connect. "Create directory" returns a
