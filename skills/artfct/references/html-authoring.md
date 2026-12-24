@@ -95,3 +95,16 @@ Include these in every artifact:
 - Keep body text contrast at WCAG AA (at least 4.5:1) in both light and dark modes.
 - Bind interactions with `addEventListener` inside an external `.js` file in the bundle, never inline `<script>` or `onclick=`.
 - Never reference external CDN URLs or base64 `data:` images unless the workspace explicitly configures `external_origins`.
+
+## First-Party Font Library (`/__artfct/fonts/`)
+
+Every isolated artifact origin serves four curated SIL OFL 1.1 font families with immutable caching under `external_origins: []` (zero third-party requests):
+
+| Role | Stylesheet | CSS `font-family` stack |
+|------|------------|-------------------------|
+| Editorial serif | `<link rel="stylesheet" href="/__artfct/fonts/newsreader.css">` | `'Newsreader', Georgia, serif` |
+| Grotesque sans | `<link rel="stylesheet" href="/__artfct/fonts/instrument-sans.css">` | `'Instrument Sans', system-ui, sans-serif` |
+| Geometric sans | `<link rel="stylesheet" href="/__artfct/fonts/manrope.css">` | `'Manrope', system-ui, sans-serif` |
+| Monospace | `<link rel="stylesheet" href="/__artfct/fonts/jetbrains-mono.css">` | `'JetBrains Mono', ui-monospace, monospace` |
+| All four | `<link rel="stylesheet" href="/__artfct/fonts/all.css">` | Any of the above |
+
