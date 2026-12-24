@@ -217,7 +217,7 @@ pub(crate) async fn write_org_limits<E: EngineEnv>(
     if !limits_write_authorized(secret.as_deref(), authorization) {
         return json_error(ErrorCode::Unauthorized, "Invalid limits credential.", 401);
     }
-    let payload = match req.json::<OrgLimitsWriteRequest>() {
+    let payload = match req.json::<OrgLimitsWriteRequest>().await {
         Ok(payload) => payload,
         Err(_) => return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400),
     };
@@ -290,7 +290,7 @@ pub(crate) async fn write_org_settings<E: EngineEnv>(
     if !limits_write_authorized(secret.as_deref(), authorization) {
         return json_error(ErrorCode::Unauthorized, "Invalid limits credential.", 401);
     }
-    let payload = match req.json::<OrgSettingsWriteRequest>() {
+    let payload = match req.json::<OrgSettingsWriteRequest>().await {
         Ok(payload) => payload,
         Err(_) => return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400),
     };
@@ -391,7 +391,7 @@ pub(crate) async fn owner_backfill<E: EngineEnv>(
     if let Err(message) = store::validate_slug(org) {
         return json_error(ErrorCode::ValidationFailed, &message, 422);
     }
-    let payload = match req.json::<OwnerBackfillRequest>() {
+    let payload = match req.json::<OwnerBackfillRequest>().await {
         Ok(payload) if !payload.owner_user_id.trim().is_empty() => payload,
         _ => {
             return json_error(
@@ -539,7 +539,7 @@ pub(crate) async fn write_jwks<E: EngineEnv>(
     if !jwks_write_authorized(secret.as_deref(), authorization) {
         return json_error(ErrorCode::Unauthorized, "Invalid JWKS credential.", 401);
     }
-    let jwks = match req.json::<Jwks>() {
+    let jwks = match req.json::<Jwks>().await {
         Ok(jwks) if validate_jwks(&jwks) => jwks,
         _ => {
             return json_error(

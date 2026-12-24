@@ -11,7 +11,7 @@ use crate::events::{
 };
 use crate::runtime::{
     AuthStore, BlobObject, BlobStore, DbError, EngineEnv, EngineRequest, EngineResponse, EventSink,
-    ExecuteResult, HttpMethod, SqlDb, SqlDialect, SqlStatement,
+    ExecuteResult, HttpMethod, RequestBody, SqlDb, SqlDialect, SqlStatement,
 };
 use crate::store::hmac_sha256;
 use crate::PermanentManifest;
@@ -293,7 +293,7 @@ async fn regulated_mode_disables_external_origins_and_strips_csp() {
             "host".to_string(),
             format!("acme--{TEST_ARTIFACT_ID}.artfct.test"),
         )],
-        body: Vec::new(),
+        body: RequestBody::new(Vec::new()),
         peer_ip: Some("203.0.113.9".to_string()),
     };
 
@@ -318,7 +318,7 @@ async fn regulated_mode_disables_external_origins_and_strips_csp() {
         path: format!("/p/{TEST_ARTIFACT_ID}/"),
         query: None,
         headers: vec![("host".to_string(), "artfct.test".to_string())],
-        body: Vec::new(),
+        body: RequestBody::new(Vec::new()),
         peer_ip: Some("203.0.113.9".to_string()),
     };
     let mut public_reg_env = fixture_env(true, HashSet::new(), false).0;
@@ -399,7 +399,7 @@ async fn user_revocation_and_denylist_errors_fail_closed_on_artifact_view() {
             "host".to_string(),
             format!("acme--{TEST_ARTIFACT_ID}.artfct.test"),
         )],
-        body: Vec::new(),
+        body: RequestBody::new(Vec::new()),
         peer_ip: Some("198.51.100.4".to_string()),
     };
 

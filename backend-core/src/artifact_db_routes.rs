@@ -910,7 +910,11 @@ async fn put_doc<D: SqlDb>(
             400,
         );
     };
-    let body = match parse_document_body(&req.body) {
+    let bytes = match read_db_body(req).await? {
+        Ok(bytes) => bytes,
+        Err(refusal) => return body_refusal_response(refusal),
+    };
+    let body = match parse_document_body(&bytes) {
         Ok(body) => body,
         Err(refusal) => return body_refusal_response(refusal),
     };
@@ -992,7 +996,11 @@ async fn patch_doc<D: SqlDb>(
             400,
         );
     };
-    let patch = match parse_document_body(&req.body) {
+    let bytes = match read_db_body(req).await? {
+        Ok(bytes) => bytes,
+        Err(refusal) => return body_refusal_response(refusal),
+    };
+    let patch = match parse_document_body(&bytes) {
         Ok(body) => body,
         Err(refusal) => return body_refusal_response(refusal),
     };
@@ -1129,6 +1137,14 @@ struct BatchWrite {
     if_version: Option<u64>,
 }
 
+async fn read_db_body(req: &EngineRequest) -> EngineResult<Result<Vec<u8>, BodyRefusal>> {
+    match req.read_body(MAX_BODY_BYTES * 4).await {
+        Ok(bytes) => Ok(Ok(bytes)),
+        Err(BodyError::TooLarge) => Ok(Err(BodyRefusal::TooLarge)),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn batch<D: SqlDb>(
     req: &EngineRequest,
     database: &D,
@@ -1138,10 +1154,11 @@ async fn batch<D: SqlDb>(
     limits: &DbLimits,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
-    if req.body.len() > MAX_BODY_BYTES * 4 {
-        return body_refusal_response(BodyRefusal::TooLarge);
-    }
-    let Ok(request) = serde_json::from_slice::<BatchRequest>(&req.body) else {
+    let bytes = match read_db_body(req).await? {
+        Ok(bytes) => bytes,
+        Err(refusal) => return body_refusal_response(refusal),
+    };
+    let Ok(request) = serde_json::from_slice::<BatchRequest>(&bytes) else {
         return db_error("invalid_json", "The body is not a valid batch.", 400);
     };
     if request.writes.is_empty() || request.writes.len() > MAX_BATCH_WRITES {

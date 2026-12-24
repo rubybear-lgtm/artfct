@@ -377,7 +377,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             429,
         );
     }
-    let Ok(raw) = req.json::<Value>() else {
+    let Ok(raw) = req.json::<Value>().await else {
         return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400);
     };
     let request = match serde_json::from_value::<EditRequest>(raw) {

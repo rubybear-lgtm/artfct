@@ -52,6 +52,7 @@ test('D1 analytics config is exposed when enabled with a public key', function (
 test('D2 Worker public artifact path sources do not reference posthog', function () {
     $paths = [
         base_path('backend/src'),
+        base_path('backend-core/src'),
         base_path('backend/wrangler.jsonc'),
     ];
 

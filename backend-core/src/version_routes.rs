@@ -479,7 +479,7 @@ async fn create_version<E: EngineEnv>(
             429,
         );
     }
-    let raw = match req.json::<Value>() {
+    let raw = match req.json::<Value>().await {
         Ok(payload) => payload,
         Err(_) => {
             return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400);

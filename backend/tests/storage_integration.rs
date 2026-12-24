@@ -6177,3 +6177,113 @@ async fn a_delete_raced_with_an_edit_strands_no_blob() -> Result<(), Box<dyn Err
     }
     Ok(())
 }
+
+/// Sharing an artifact publicly while the team turns public sharing off must
+/// end with the artifact unreadable to anonymous visitors, whichever call wins.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn sharing_raced_with_public_sharing_off_never_stays_public() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let secret = require_limits_secret(&context)?;
+    let client = RetryingClient::new();
+    let id = create_sharing_artifact(
+        &context,
+        &client,
+        &context.token,
+        &unique_html("public-off-race"),
+        "team",
+        "view",
+    )
+    .await?;
+    let settings = |allowed: bool| {
+        internal_post(
+            &context,
+            &client,
+            secret,
+            "/v1/internal/org-settings",
+            json!({"org": context.org.clone(), "public_sharing_allowed": allowed}),
+        )
+    };
+    // D1 runs writes one at a time, so the Worker only needs a sanity pass.
+    let rounds = match context.db {
+        DbTarget::Wrangler { .. } => 15,
+        DbTarget::Postgres { .. } => 400,
+    };
+    let mut stayed_public = 0;
+    let mut server_errors = 0;
+    for _ in 0..rounds {
+        let (status, body) = settings(true).await?;
+        assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+        let (shared, turned_off) = tokio::join!(
+            patch_sharing_as(
+                &context,
+                &client,
+                &context.token,
+                &id,
+                json!({"sharing": "public"})
+            ),
+            settings(false)
+        );
+        for (status, _) in [shared?, turned_off?] {
+            server_errors += i32::from(status.is_server_error());
+        }
+        let anonymous = client
+            .get(format!("{}/v1/public/artifacts/{id}", context.base))
+            .send()
+            .await?;
+        stayed_public += i32::from(anonymous.status().is_success());
+    }
+    let (status, _) = settings(true).await?;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(
+        (stayed_public, server_errors),
+        (0, 0),
+        "(rounds left public, 5xx answers) out of {rounds}"
+    );
+    Ok(())
+}
+
+/// Routing and authentication answer without waiting for the request body.
+/// Only the native server can show this over a socket: `wrangler dev` holds any
+/// early answer until the body arrives, even from a Worker that never reads it.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn an_anonymous_upload_is_refused_before_its_body_arrives() -> Result<(), Box<dyn Error>> {
+    use std::io::{Read as _, Write as _};
+
+    let context = require_context()?;
+    if matches!(context.db, DbTarget::Wrangler { .. }) {
+        return Ok(());
+    }
+    let address = context
+        .base
+        .split_once("://")
+        .map(|(_, rest)| rest.to_string())
+        .ok_or("base URL has no scheme")?;
+    let hash = "a".repeat(64);
+    for (path, expected) in [
+        (format!("/v1/artifacts/abcdefghijklm/files/{hash}"), " 401 "),
+        ("/no-such-route".to_string(), " 404 "),
+    ] {
+        let address = address.clone();
+        let request = format!(
+            "PUT {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/octet-stream\r\nContent-Length: 50000000\r\n\r\n{}",
+            "x".repeat(1024)
+        );
+        let status_line = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+            let mut stream = std::net::TcpStream::connect(&address)?;
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(4)))?;
+            stream.write_all(request.as_bytes())?;
+            let mut buffer = [0u8; 64];
+            let read = stream.read(&mut buffer)?;
+            Ok(String::from_utf8_lossy(&buffer[..read]).into_owned())
+        })
+        .await?
+        .map_err(|error| format!("{path}: no answer before the body arrived: {error}"))?;
+        assert!(
+            status_line.contains(expected),
+            "{path}: expected{expected}in {status_line}"
+        );
+    }
+    Ok(())
+}
