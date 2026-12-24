@@ -439,6 +439,78 @@ async fn get_one_version<D: SqlDb, B: BlobStore>(
     JsonResponseDefinition::json(build_artifact_version(&row, current_version), 200).into_response()
 }
 
+/// Merges a partial patch (`patch_files` + `remove` paths) onto an existing
+/// version's `PermanentManifest`, returning a validated `(PermanentManifest, bundle_hash)`
+/// by reusing `validate_permanent_manifest`. Untouched files retain their exact
+/// SHA-256 hashes and metadata.
+pub(crate) fn merge_patch_manifest(
+    base: &PermanentManifest,
+    patch_files: &[Value],
+    remove: &[String],
+    entrypoint_override: Option<&str>,
+    db_override: Option<Value>,
+) -> std::result::Result<(PermanentManifest, String), ErrorCode> {
+    let mut by_path: std::collections::BTreeMap<String, Value> = base
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                serde_json::json!({
+                    "path": file.path,
+                    "sha256": file.sha256,
+                    "content_type": file.content_type,
+                    "size_bytes": file.size_bytes,
+                }),
+            )
+        })
+        .collect();
+
+    for path in remove {
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.contains('\\')
+            || path
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            || crate::artifact_db::is_reserved_bundle_path(path)
+        {
+            return Err(ErrorCode::ValidationFailed);
+        }
+        by_path.remove(path);
+    }
+
+    for entry in patch_files {
+        let Some(path) = entry.get("path").and_then(Value::as_str) else {
+            return Err(ErrorCode::ValidationFailed);
+        };
+        by_path.insert(path.to_string(), entry.clone());
+    }
+
+    let entrypoint = entrypoint_override
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&base.entrypoint);
+    if !by_path.contains_key(entrypoint) {
+        return Err(ErrorCode::ValidationFailed);
+    }
+
+    let mut manifest_obj = serde_json::json!({
+        "entrypoint": entrypoint,
+        "files": by_path.into_values().collect::<Vec<_>>(),
+        "external_origins": base.external_origins,
+        "unsafe_eval": base.unsafe_eval,
+    });
+    if let Some(db) = db_override {
+        if !db.is_null() {
+            manifest_obj["db"] = db;
+        }
+    } else if let Some(existing_db) = &base.db {
+        manifest_obj["db"] = serde_json::to_value(existing_db).unwrap_or(Value::Null);
+    }
+
+    validate_permanent_manifest(&serde_json::json!({ "manifest": manifest_obj }))
+}
+
 pub(crate) async fn post_version<E: EngineEnv>(
     path: &str,
     req: &EngineRequest,
@@ -505,21 +577,51 @@ async fn create_version<E: EngineEnv>(
             );
         }
     }
-    let (manifest, bundle_hash) = match validate_permanent_manifest(&raw) {
-        Ok(value) => value,
-        Err(code) => return manifest_error_response(code),
+    let mode = match raw.get("mode").and_then(Value::as_str) {
+        None | Some("replace") => "replace",
+        Some("patch") => "patch",
+        Some(_) => {
+            return json_error(
+                ErrorCode::ValidationFailed,
+                "mode must be `replace` or `patch`.",
+                422,
+            );
+        }
     };
-    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
-    let org = credential.org_id.clone();
-    if manifest.db.is_some()
-        && !crate::artifact_db_routes::db_enabled_for_org(storage.database, env, &org).await?
-    {
+    let remove: Vec<String> = match raw.get("remove") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(path) = item.as_str() else {
+                    return json_error(
+                        ErrorCode::ValidationFailed,
+                        "`remove` entries must be path strings.",
+                        422,
+                    );
+                };
+                out.push(path.to_string());
+            }
+            out
+        }
+        Some(_) => {
+            return json_error(
+                ErrorCode::ValidationFailed,
+                "`remove` must be an array of paths.",
+                422,
+            );
+        }
+    };
+    if !remove.is_empty() && mode != "patch" {
         return json_error(
-            ErrorCode::Forbidden,
-            "Artifact databases are not enabled for this team.",
-            403,
+            ErrorCode::ValidationFailed,
+            "`remove` is only valid when mode is `patch`.",
+            422,
         );
     }
+
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
+    let org = credential.org_id.clone();
     let viewer = Viewer::from_credential(&credential);
     let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
@@ -538,6 +640,49 @@ async fn create_version<E: EngineEnv>(
         return json_error(
             ErrorCode::Forbidden,
             "You may not publish a new version of this artifact.",
+            403,
+        );
+    }
+
+    let (manifest, bundle_hash) = if mode == "patch" {
+        let live_version = artifact.current_version.max(1) as u32;
+        let Some(current_row) =
+            load_version(storage.database, &artifact.row_id, live_version).await?
+        else {
+            return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+        };
+        let base_manifest: PermanentManifest = serde_json::from_str(&current_row.manifest)
+            .map_err(|error| EngineError::new(error.to_string()))?;
+        let patch_files = raw
+            .pointer("/manifest/files")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let entrypoint_override = raw.pointer("/manifest/entrypoint").and_then(Value::as_str);
+        let db_override = raw.pointer("/manifest/db").cloned();
+        match merge_patch_manifest(
+            &base_manifest,
+            &patch_files,
+            &remove,
+            entrypoint_override,
+            db_override,
+        ) {
+            Ok(value) => value,
+            Err(code) => return manifest_error_response(code),
+        }
+    } else {
+        match validate_permanent_manifest(&raw) {
+            Ok(value) => value,
+            Err(code) => return manifest_error_response(code),
+        }
+    };
+
+    if manifest.db.is_some()
+        && !crate::artifact_db_routes::db_enabled_for_org(storage.database, env, &org).await?
+    {
+        return json_error(
+            ErrorCode::Forbidden,
+            "Artifact databases are not enabled for this team.",
             403,
         );
     }
@@ -1284,5 +1429,93 @@ mod tests {
             ),
             Some("New description".to_string())
         );
+    }
+
+    #[test]
+    fn merge_patch_manifest_updates_adds_removes_and_fails_closed_on_invalid_inputs() {
+        let base = PermanentManifest {
+            entrypoint: "index.html".to_string(),
+            files: vec![
+                PermanentManifestFile {
+                    path: "index.html".to_string(),
+                    sha256: "a".repeat(64),
+                    content_type: "text/html".to_string(),
+                    size_bytes: 120,
+                },
+                PermanentManifestFile {
+                    path: "app.js".to_string(),
+                    sha256: "b".repeat(64),
+                    content_type: "text/javascript".to_string(),
+                    size_bytes: 80,
+                },
+                PermanentManifestFile {
+                    path: "data.json".to_string(),
+                    sha256: "c".repeat(64),
+                    content_type: "application/json".to_string(),
+                    size_bytes: 40,
+                },
+            ],
+            external_origins: Vec::new(),
+            unsafe_eval: false,
+            db: None,
+        };
+
+        // Patching data.json + adding notes.csv preserves index.html and app.js hashes.
+        let (patched, _) = merge_patch_manifest(
+            &base,
+            &[
+                serde_json::json!({"path": "data.json", "sha256": "d".repeat(64), "content_type": "application/json", "size_bytes": 55}),
+                serde_json::json!({"path": "notes.csv", "sha256": "e".repeat(64), "content_type": "text/csv", "size_bytes": 25}),
+            ],
+            &[],
+            None,
+            None,
+        )
+        .expect("valid patch");
+        assert_eq!(patched.files.len(), 4);
+        assert_eq!(
+            patched
+                .files
+                .iter()
+                .find(|f| f.path == "index.html")
+                .unwrap()
+                .sha256,
+            "a".repeat(64)
+        );
+        assert_eq!(
+            patched
+                .files
+                .iter()
+                .find(|f| f.path == "app.js")
+                .unwrap()
+                .sha256,
+            "b".repeat(64)
+        );
+        assert_eq!(
+            patched
+                .files
+                .iter()
+                .find(|f| f.path == "data.json")
+                .unwrap()
+                .sha256,
+            "d".repeat(64)
+        );
+
+        // Removing notes.csv leaves 3 files.
+        let (removed, _) =
+            merge_patch_manifest(&patched, &[], &["notes.csv".to_string()], None, None)
+                .expect("valid removal");
+        assert_eq!(removed.files.len(), 3);
+
+        // Removing the entrypoint without replacing it fails closed.
+        assert!(merge_patch_manifest(&base, &[], &["index.html".to_string()], None, None).is_err());
+
+        // Traversal, leading slash, and reserved __artfct/* in remove fail closed.
+        for bad in ["../secret", "/index.html", "__artfct/db/cards"] {
+            assert!(
+                merge_patch_manifest(&base, &[], &[bad.to_string()], None, None).is_err(),
+                "{bad}"
+            );
+        }
     }
 }
