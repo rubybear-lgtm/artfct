@@ -3,13 +3,12 @@
 
     var TAGS = ['news', 'decision', 'launch', 'event', 'note'];
     var PAGE_SIZE = 100;
-    var BASE = '/__artfct/db';
 
+    var db = null;
     var activeTag = 'all';
     var pages = []; // each page: { rows, nextCursor, total }
     var pageIndex = 0;
     var session = {
-        token: null,
         canWrite: false,
         isOwner: false,
         sharing: 'team',
@@ -102,13 +101,6 @@
         };
     }
 
-    function headers(extra) {
-        var h = { 'Content-Type': 'application/json', 'X-Artfct-Db': '1' };
-        if (session.token) h['Authorization'] = 'Bearer ' + session.token;
-        if (extra) for (var k in extra) h[k] = extra[k];
-        return h;
-    }
-
     function isExpired(status) {
         return status === 401;
     }
@@ -133,22 +125,22 @@
     }
 
     function dbList(cursor) {
-        var url = BASE + '/posts?limit=' + PAGE_SIZE;
-        if (cursor) url += '&cursor=' + encodeURIComponent(cursor);
-        return fetch(url, { headers: headers() }).then(function (res) {
-            if (isExpired(res.status)) {
-                expire();
-                return null;
-            }
-            if (res.status === 403) {
-                session.canWrite = false;
-                session.isOwner = false;
-                render();
-                return null;
-            }
-            if (!res.ok) throw new Error('list failed: ' + res.status);
-            return res.json();
-        });
+        return db
+            .list('posts', { limit: PAGE_SIZE, cursor: cursor })
+            .then(function (res) {
+                if (isExpired(res.status)) {
+                    expire();
+                    return null;
+                }
+                if (res.status === 403) {
+                    session.canWrite = false;
+                    session.isOwner = false;
+                    render();
+                    return null;
+                }
+                if (!res.ok) throw new Error('list failed: ' + res.status);
+                return res.data;
+            });
     }
 
     // Tag filtering is client-side: the collection index is `published_at`,
@@ -310,14 +302,13 @@
     // DELETE removes. `if_version` rides the query string; the JSON body is
     // always the raw document — never wrapped.
     function dbDoc(method, id, doc, version) {
-        var url = BASE + '/posts/' + encodeURIComponent(id);
-        if (version !== undefined && version !== null)
-            url += '?if_version=' + encodeURIComponent(version);
-        return fetch(url, {
-            method: method,
-            headers: headers(),
-            body: method === 'DELETE' ? undefined : JSON.stringify(doc),
-        }).then(function (res) {
+        var call =
+            method === 'DELETE'
+                ? db.delete('posts', id, version)
+                : method === 'PATCH'
+                  ? db.update('posts', id, doc, version)
+                  : db.set('posts', id, doc, version);
+        return call.then(function (res) {
             if (isExpired(res.status)) {
                 expire();
                 return null;
@@ -331,14 +322,7 @@
                 );
                 return null;
             }
-            return res
-                .json()
-                .then(function (data) {
-                    return { status: res.status, ok: res.ok, data: data };
-                })
-                .catch(function () {
-                    return { status: res.status, ok: res.ok, data: null };
-                });
+            return { status: res.status, ok: res.ok, data: res.data };
         });
     }
 
@@ -515,38 +499,26 @@
         });
 
     function initSession() {
-        return fetch(BASE + '/session', { headers: { 'X-Artfct-Db': '1' } })
-            .then(function (res) {
-                if (isExpired(res.status)) {
-                    expire();
-                    return false;
-                }
-                if (!res.ok) {
+        if (!window.artfct || typeof window.artfct.use !== 'function') {
+            render();
+            return Promise.resolve(false);
+        }
+        return window.artfct
+            .use('db')
+            .then(function (client) {
+                if (!client) {
                     session.canWrite = false;
                     session.isOwner = false;
                     render();
                     return false;
                 }
-                return res
-                    .json()
-                    .then(function (data) {
-                        data = data || {};
-                        if (typeof data.token === 'string')
-                            session.token = data.token;
-                        session.canWrite = data.role === 'writer';
-                        session.isOwner = data.is_owner === true;
-                        if (
-                            data.sharing === 'private' ||
-                            data.sharing === 'team'
-                        )
-                            session.sharing = data.sharing;
-                        render();
-                        return true;
-                    })
-                    .catch(function () {
-                        render();
-                        return false;
-                    });
+                db = client;
+                session.canWrite = client.canWrite;
+                session.isOwner = client.isOwner;
+                if (client.sharing === 'private' || client.sharing === 'team')
+                    session.sharing = client.sharing;
+                render();
+                return true;
             })
             .catch(function () {
                 render();

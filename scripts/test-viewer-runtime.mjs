@@ -130,4 +130,45 @@ function bootRuntime({ fetchImpl, storageMap = new Map() } = {}) {
 	assert.equal(await artfct.use("db"), null);
 }
 
-console.log("PASS viewer_runtime.rs origin isolation, theme sync, hot reload, and null degradation");
+// 4. DB client refreshes session token once on 401 and retries; stops if refresh fails.
+{
+	let sessionCalls = 0;
+	let docCalls = 0;
+	const { artfct } = bootRuntime({
+		fetchImpl: async (url, opts) => {
+			if (url === "/__artfct/db/session") {
+				sessionCalls += 1;
+
+				return {
+					ok: true,
+					status: 200,
+					json: async () => ({
+						token: sessionCalls === 1 ? "tok-1" : "tok-2",
+						role: "writer",
+						sharing: "team",
+					}),
+				};
+			}
+
+			docCalls += 1;
+
+			if (opts?.headers?.Authorization === "Bearer tok-1") {
+				return { ok: false, status: 401, json: async () => ({ error: "expired" }) };
+			}
+
+			return { ok: true, status: 200, json: async () => ({ id: "row-1", version: 2 }) };
+		},
+	});
+
+	const db = await artfct.use("db");
+	assert.ok(db && db.canWrite === true);
+
+	const res = await db.get("items", "row-1");
+	assert.equal(res.ok, true);
+	assert.equal(res.status, 200);
+	assert.equal(res.data.version, 2);
+	assert.equal(sessionCalls, 2, "Expected one initial session fetch and one 401 refresh");
+	assert.equal(docCalls, 2, "Expected one failed attempt and one retried attempt");
+}
+
+console.log("PASS viewer_runtime.rs origin isolation, theme sync, hot reload, null degradation, and 401 refresh");
