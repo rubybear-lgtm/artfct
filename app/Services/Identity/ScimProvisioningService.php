@@ -120,7 +120,9 @@ final class ScimProvisioningService
             $this->deactivate($user);
         });
 
-        return true;
+        // A false answer makes the directory send the event again, and the
+        // steps above are safe to repeat.
+        return $this->hasOtherMembership($user) || $this->tokenRevoker->revokeUserArtifactSessions($user);
     }
 
     /**

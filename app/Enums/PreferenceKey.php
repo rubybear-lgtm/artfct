@@ -30,12 +30,37 @@ enum PreferenceKey: string
         };
     }
 
-    /** @return list<string> */
+    /**
+     * The values a person can choose from today.
+     *
+     * @return list<string>
+     */
     public function values(): array
     {
         return match ($this) {
-            self::SaveToArtfct => ['always', 'ask', 'never'],
+            self::SaveToArtfct => ['ask', 'never'],
         };
+    }
+
+    /**
+     * Values from earlier versions, with what each one means now. They are
+     * still accepted, so an older plugin or a stored row never fails.
+     *
+     * @return array<string, string>
+     */
+    public function retiredValues(): array
+    {
+        return match ($this) {
+            // Published work nobody asked to publish, and a team default could
+            // decide that for a member who never chose it.
+            self::SaveToArtfct => ['always' => 'ask'],
+        };
+    }
+
+    /** The value that applies for one a client sent or the database holds. */
+    public function canonical(string $value): string
+    {
+        return $this->retiredValues()[$value] ?? $value;
     }
 
     /** What applies when neither the person nor their team has chosen. */
@@ -53,12 +78,20 @@ enum PreferenceKey: string
 
     public function accepts(string $value): bool
     {
-        return in_array($value, $this->values(), true);
+        return in_array($this->canonical($value), $this->values(), true);
     }
 
     /** @return list<string> */
     public static function names(): array
     {
         return array_map(static fn (self $key): string => $key->value, self::cases());
+    }
+
+    /** Why a retired value now reads differently, or null when it is still current. */
+    public function retiredNotice(string $value): ?string
+    {
+        $canonical = $this->canonical($value);
+
+        return $canonical === $value ? null : "The saved choice `{$value}` is no longer available and now works as `{$canonical}`.";
     }
 }

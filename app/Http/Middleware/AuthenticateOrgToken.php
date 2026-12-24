@@ -13,6 +13,7 @@ use App\Services\Auth\OrgJwtService;
 use App\Services\Billing\PlanGate;
 use App\Services\Billing\PlanGateException;
 use App\Services\Governance\AuditLogger;
+use App\Support\SelfHosted;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -170,7 +171,7 @@ class AuthenticateOrgToken
                 'org_id' => $claims['org_id'],
                 'protocol_version' => $protocolVersion,
             ],
-            now()->addMinutes((int) config('auth.mcp_session_ttl_minutes', 20160)),
+            now()->addMinutes(SelfHosted::mcpSessionTtlMinutes()),
         );
     }
 

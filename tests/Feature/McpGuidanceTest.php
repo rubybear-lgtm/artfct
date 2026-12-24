@@ -4,8 +4,13 @@ use App\Enums\ArtifactType;
 use App\Enums\PreferenceKey;
 use App\Mcp\Servers\ArtfctServer;
 use App\Mcp\Support\ArtifactGuidance;
+use App\Mcp\Tools\DeployArtifactTool;
+use App\Mcp\Tools\PullTemplateTool;
 use App\Models\Team;
 use App\Support\AiToolSetup;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
+use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 
 /*
@@ -100,12 +105,6 @@ test('every tool that names a guidance version names the current one', function 
 
 test('db_schema still points agents at the data guidance', function () {
     expect(file_get_contents(app_path('Mcp/Tools/DbSchemaTool.php')))->toContain('get_guidance')->toContain('topic data');
-});
-
-test('the grok-build playbook never sends an agent to artfct-init, which has no Grok Build setting', function () {
-    $text = onboardingGuidance('grok-build')['text'];
-
-    expect($text)->toContain('Do not run the `artfct-init` skill')->not->toContain('--host');
 });
 
 test('the Agent Skills files carry exactly the served guidance', function (string $topic) {
@@ -452,10 +451,7 @@ test('connector-only hosts are never told to add anything to the computer', func
         ->and($text)->not->toContain('install')
         // The only step that needs the person's say-so is a question about
         // their own preference. Nothing is changed on their computer.
-        // Both are questions put to the person. The memory note lives in the
-        // app's own memory, not on the person's computer, and is skipped when
-        // the app has none.
-        ->and(collect($result['steps'])->where('requires_consent', true)->pluck('id')->all())->toBe(['ask_save_preference', 'save_memory_note']);
+        ->and(collect($result['steps'])->where('requires_consent', true)->pluck('id')->all())->toBe(['ask_save_preference']);
 })->with(['claude-app', 'chatgpt', 'grok']);
 
 /*
@@ -486,9 +482,11 @@ test('the publish guidance says what each save_to_artfct value means and that it
         ->toContain('`save_to_artfct`')
         ->toContain('`get_connection`')
         ->toContain('preferences.save_to_artfct.value')
-        ->toContain('treat it as `ask`')
-        ->toContain('- `always`:')
+        ->toContain('or it is the earlier value `always`, treat it as `ask`')
+        ->not->toContain('- `always`:')
         ->toContain('- `ask`:')
+        ->toContain('naming the document, the workspace and who will be able to open it')
+        ->toContain('name that page\'s current audience, which may be anyone with the link')
         ->toContain('- `never`:')
         ->toContain('never widens `sharing`')
         ->toContain('Their request comes first')
@@ -524,7 +522,7 @@ test('coding agents ask before changing the project and never ask the person to 
     expect($result['mode'])->toBe('coding_agent')
         ->and($result['text'])->toContain('Never ask the person to run a command')->toContain('Ask first')
         ->and($result['text'])->toContain('get_connection')->toContain('get_guidance')
-        ->and($consent)->toBe(['ask_save_preference', 'add_project_instructions']);
+        ->and($consent)->toBe(['ask_save_preference']);
 })->with(['claude-code', 'cursor', 'grok-build', 'coding-agent']);
 
 /*
@@ -540,10 +538,6 @@ test('no onboarding playbook mentions npx or a plugin command that does not exis
         ->not->toContain('marketplace add')
         ->not->toContain('/add-plugin');
 })->with(array_keys(ArtifactGuidance::HOST_MODES));
-
-test('the instruction line coding agents add is the one the connect pages show', function (string $host) {
-    expect(onboardingGuidance($host)['text'])->toContain((new AiToolSetup('https://example.test'))->agentInstructionLine());
-})->with(['claude-code', 'cursor', 'grok-build', 'coding-agent']);
 
 test('an unknown onboarding host is refused and lists the allowed hosts', function () {
     $response = test()->withToken(remoteMcpToken(Team::factory()->create()))->postJson('/mcp', [
@@ -624,7 +618,7 @@ test('get_guidance names its own guidance version like the guided tools', functi
  * guidance, the skills and the tool text are revisited with it (RUB-444).
  */
 test('the guidance rule matches the isolated origin policy the Worker builds', function () {
-    $source = (string) file_get_contents(base_path('backend/src/artifact_origin.rs'));
+    $source = (string) file_get_contents(base_path('backend-core/src/artifact_origin.rs'));
 
     expect($source)->toContain('script-src {script_src};')
         ->toContain('let mut script_src = default_src.clone();')
@@ -932,6 +926,48 @@ test('the catalog is the frozen tools, each starting with a Use when trigger in 
     }
 });
 
+test('no tool description or server instruction bars other tools or imposes outside rules', function () {
+    // The Claude connector directory rejects both (policy 2.D, 2.E and 2.F).
+    $texts = [...array_column(mcpToolCatalog(), 'description', 'name'), 'instructions' => ArtifactGuidance::INSTRUCTIONS];
+
+    foreach ($texts as $name => $text) {
+        expect($text)->not->toMatch('/built-in|even if you|even before you|rules in get_guidance|do not use (an)?other/i', (string) $name);
+    }
+});
+
+test('a tool that can overwrite or remove existing data is marked destructive', function () {
+    // Read the source: some of these tools are registered only for some hosts or features.
+    foreach (['DbBatch', 'DbDelete', 'DbSet', 'DbUpdate', 'DeleteArtifact', 'DeleteCollection', 'DeployArtifact', 'EditArtifact', 'RecordOnboardingStep', 'RemoveCollectionArtifact', 'ResolveArtifactComment', 'SetAvatar', 'SetPreference', 'UpdatePluginSettings'] as $tool) {
+        $attribute = (new ReflectionClass("App\\Mcp\\Tools\\{$tool}Tool"))->getAttributes(IsDestructive::class)[0] ?? null;
+
+        expect($attribute?->newInstance()->value)->toBeTrue($tool);
+    }
+});
+
+test('updating a page with the same title respects who can open it', function (string $topic) {
+    expect(file_get_contents(resource_path("guidance/{$topic}.md")))
+        ->toContain('the people who can open it fit the request; ask if either is unclear');
+})->with(['publish', 'handoff', 'team-doc']);
+
+test('pulling a template is closed-world: the catalog is fixed and a copy is never public', function () {
+    $attribute = (new ReflectionClass(PullTemplateTool::class))->getAttributes(IsOpenWorld::class)[0] ?? null;
+
+    expect($attribute?->newInstance()->value)->toBeFalse();
+});
+
+test('a tool whose repeated call can add or change something is not marked idempotent', function (string $tool) {
+    $attribute = (new ReflectionClass("App\\Mcp\\Tools\\{$tool}Tool"))->getAttributes(IsIdempotent::class)[0] ?? null;
+
+    expect($attribute?->newInstance()->value)->toBeFalse();
+})->with([
+    'a database-backed create makes a new artifact' => 'DeployArtifact',
+    'request_id is optional' => 'PullTemplate',
+    'each upload gets a new URL' => 'SetAvatar',
+    'a write without if_version adds a version' => 'DbSet',
+    'db_update' => 'DbUpdate',
+    'db_batch' => 'DbBatch',
+]);
+
 test('each tool names its partner in the chain or boundary it shares', function (string $tool, string $partner) {
     expect(mcpToolCatalog()[$tool]['description'])->toContain($partner);
 })->with([
@@ -1136,3 +1172,53 @@ test('the team doc flier and email sections follow the Brand and voice post', fu
     expect(teamDocSection('Flier'))->toContain('"Brand and voice"')
         ->and(teamDocSection('Customer email'))->toContain('"Brand and voice"');
 });
+
+/*
+ * Team admins can open a private artifact (Worker `Viewer`), so no text an agent
+ * or person reads may promise that private means the owner alone.
+ */
+test('every place that explains private sharing says team admins can open it too', function () {
+    $schema = json_encode(app(PullTemplateTool::class)->toArray()['inputSchema'], JSON_UNESCAPED_SLASHES)
+        .json_encode(app(DeployArtifactTool::class)->toArray()['inputSchema'], JSON_UNESCAPED_SLASHES);
+
+    foreach ([
+        'kanban banner' => (string) file_get_contents(resource_path('templates/kanban/files/app.js')),
+        'team-wiki banner' => (string) file_get_contents(resource_path('templates/team-wiki/files/app.js')),
+        'announcements banner' => (string) file_get_contents(resource_path('templates/announcements/files/app.js')),
+        'tool inputs' => $schema,
+        'templates guidance' => ArtifactGuidance::topic('templates')['text'],
+        'templates skill' => (string) file_get_contents(base_path('skills/artfct-templates/SKILL.md')),
+        'docs tool list' => (string) json_encode((new AiToolSetup('https://example.test'))->tools()),
+    ] as $place => $text) {
+        expect($text)->toContain('only you and team admins')
+            ->and(preg_match('/only you(?! and team admins)/', $text))->toBe(0, $place);
+    }
+});
+
+test('board guidance and template copies require consent', function (string $topic, string $rule) {
+    $text = file_get_contents(resource_path("guidance/{$topic}.md"));
+
+    expect($text)->toContain($rule)
+        ->toContain('Before every write or retry, use `get_artifact`')
+        ->toContain('current `sharing`')
+        ->toContain('stop and ask again');
+    foreach (['files', 'skill'] as $directory) {
+        expect(file_get_contents(resource_path("templates/{$topic}/{$directory}/SKILL.md")))->toBe($text);
+    }
+    expect(file_get_contents(base_path("skills/artfct-{$topic}/SKILL.md")))->toContain($rule);
+})->with([
+    ['kanban', 'asked to track that work on this board or approved the update'],
+    ['announcements', 'Only post news the person requests or approves sharing'],
+    ['team-wiki', 'Only write to this wiki when the person requests or approves the change'],
+]);
+
+test('board descriptions, starter rows and pages explain consent', function (string $topic) {
+    $root = resource_path("templates/{$topic}");
+    $manifest = json_decode(file_get_contents("{$root}/template.json"), true, flags: JSON_THROW_ON_ERROR);
+    $page = preg_replace('/\s+/', ' ', file_get_contents("{$root}/files/index.html"));
+
+    expect($manifest['description'])->toContain('only when you ask or approve')
+        ->and(file_get_contents(base_path("skills/artfct-{$topic}/SKILL.md")))->toContain($manifest['description'])
+        ->and(json_encode($manifest['db']['seed']))->toContain('only when you ask or approve')
+        ->and($page)->toContain('only when you ask or approve');
+})->with(['kanban', 'team-wiki']);

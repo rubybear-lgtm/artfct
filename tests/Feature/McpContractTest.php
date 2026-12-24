@@ -18,7 +18,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'toolVersion' => '1.2.1',
             'annotations' => [
                 'readOnlyHint' => false,
-                'idempotentHint' => true,
+                'idempotentHint' => false,
                 'destructiveHint' => true,
                 'openWorldHint' => true,
             ],
@@ -122,7 +122,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
-                'destructiveHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => false,
             ],
         ],
@@ -158,7 +158,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
-                'destructiveHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => false,
             ],
         ],
@@ -184,8 +184,8 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'scopes' => [],
             'annotations' => [
                 'readOnlyHint' => false,
-                'idempotentHint' => true,
-                'destructiveHint' => false,
+                'idempotentHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => false,
             ],
         ],
@@ -196,7 +196,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
-                'destructiveHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => false,
             ],
         ],
@@ -206,7 +206,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
-                'destructiveHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => false,
             ],
         ],
@@ -233,7 +233,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => true,
-                'destructiveHint' => false,
+                'destructiveHint' => true,
                 'openWorldHint' => false,
             ],
         ],

@@ -1,10 +1,9 @@
 use super::*;
 
-pub(crate) async fn create_artifact(
-    req: &mut Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
+pub(crate) async fn create_artifact<E: EngineEnv>(
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
     let raw = match req.json::<Value>().await {
         Ok(payload) => payload,
         Err(_) => {
@@ -13,8 +12,8 @@ pub(crate) async fn create_artifact(
     };
 
     if raw.get("mode").and_then(Value::as_str) == Some("permanent") {
-        let authorization = req.headers().get("Authorization")?;
-        return create_permanent_artifact(&raw, authorization.as_deref(), env, ctx).await;
+        let authorization = req.header("Authorization");
+        return create_permanent_artifact(&raw, authorization, env).await;
     }
 
     json_error(
@@ -27,14 +26,13 @@ pub(crate) async fn create_artifact(
 /// Queues `artifact.created` after the response is built. Best effort: the
 /// send runs in `waitUntil` and can never change the response. `org` is the
 /// verified credential's org.
-pub(crate) fn emit_artifact_created(
-    ctx: &worker::Context,
-    env: &Env,
+pub(crate) fn emit_artifact_created<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
     tier: ArtifactTier,
 ) {
-    let (Ok(secret), Ok(url)) = (
+    let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
     ) else {
@@ -47,15 +45,14 @@ pub(crate) fn emit_artifact_created(
     };
     let now = Utc::now();
     let event = events::build_event(
-        &secret.to_string(),
+        &secret,
         "artifact.created",
         org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
         now.timestamp(),
         serde_json::json!({"artifact_id": artifact_id, "tier": tier}),
     );
-    let url = url.to_string();
-    ctx.wait_until(async move { events::send(&url, event).await });
+    env.events().emit(url, secret, event);
 }
 
 /// Queues `artifact.version_created` after a version has been promoted to
@@ -68,9 +65,8 @@ pub(crate) fn emit_artifact_created(
     clippy::too_many_arguments,
     reason = "one named event builder; every field is part of the audit payload"
 )]
-pub(crate) fn emit_artifact_version_created(
-    ctx: &worker::Context,
-    env: &Env,
+pub(crate) fn emit_artifact_version_created<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
     version: u32,
@@ -78,7 +74,7 @@ pub(crate) fn emit_artifact_version_created(
     editor_org: &str,
     created_by: &str,
 ) {
-    let (Ok(secret), Ok(url)) = (
+    let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
     ) else {
@@ -91,7 +87,7 @@ pub(crate) fn emit_artifact_version_created(
     };
     let now = Utc::now();
     let event = events::build_event(
-        &secret.to_string(),
+        &secret,
         "artifact.version_created",
         org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
@@ -104,8 +100,7 @@ pub(crate) fn emit_artifact_version_created(
             "created_by": created_by,
         }),
     );
-    let url = url.to_string();
-    ctx.wait_until(async move { events::send(&url, event).await });
+    env.events().emit(url, secret, event);
 }
 
 /// Queues `artifact.sharing_changed` after the sharing update is committed.
@@ -116,9 +111,8 @@ pub(crate) fn emit_artifact_version_created(
     clippy::too_many_arguments,
     reason = "one named event builder; every field is part of the audit payload"
 )]
-pub(crate) fn emit_artifact_sharing_changed(
-    ctx: &worker::Context,
-    env: &Env,
+pub(crate) fn emit_artifact_sharing_changed<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
     from: &str,
@@ -127,7 +121,7 @@ pub(crate) fn emit_artifact_sharing_changed(
     to_edit_access: &str,
     actor_user_id: &str,
 ) {
-    let (Ok(secret), Ok(url)) = (
+    let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
     ) else {
@@ -135,7 +129,7 @@ pub(crate) fn emit_artifact_sharing_changed(
     };
     let now = Utc::now();
     let event = events::build_event(
-        &secret.to_string(),
+        &secret,
         "artifact.sharing_changed",
         org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
@@ -149,19 +143,13 @@ pub(crate) fn emit_artifact_sharing_changed(
             "actor_user_id": actor_user_id,
         }),
     );
-    let url = url.to_string();
-    ctx.wait_until(async move { events::send(&url, event).await });
+    env.events().emit(url, secret, event);
 }
 
 /// Notifies Laravel after a permanent artifact has been hard-deleted so its
 /// derived search index can be removed without delaying the delete response.
-pub(crate) fn emit_artifact_deleted(
-    ctx: &worker::Context,
-    env: &Env,
-    org: &str,
-    artifact_id: &str,
-) {
-    let (Ok(secret), Ok(url)) = (
+pub(crate) fn emit_artifact_deleted<E: EngineEnv>(env: &E, org: &str, artifact_id: &str) {
+    let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
     ) else {
@@ -169,14 +157,25 @@ pub(crate) fn emit_artifact_deleted(
     };
     let now = Utc::now();
     let event = events::build_artifact_deleted_event(
-        &secret.to_string(),
+        &secret,
         org,
         artifact_id,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
         now.timestamp(),
     );
-    let url = url.to_string();
-    ctx.wait_until(async move { events::send(&url, event).await });
+    env.events().emit(url, secret, event);
+}
+
+pub(crate) struct ArtifactView<'a> {
+    pub org: &'a str,
+    pub artifact_id: &'a str,
+    pub viewer_user_id: Option<&'a str>,
+    pub viewer_key: Option<&'a str>,
+    pub ip: &'a str,
+    pub version: Option<u32>,
+    /// Sent only because auditing is on. It must not count toward usage, which
+    /// search ranking reads, or turning auditing on would change the ranking.
+    pub audit_only: bool,
 }
 
 /// Queues `artifact.viewed` after a permanent artifact is served. The event
@@ -196,44 +195,86 @@ pub(crate) fn emit_artifact_deleted(
 /// in-memory or KV state) it is naturally idempotent against redelivery of
 /// this same event, which the Worker->Laravel channel already has to
 /// tolerate elsewhere (see `worker_events_received`'s replay handling).
-pub(crate) fn emit_artifact_viewed(
-    ctx: &worker::Context,
-    env: &Env,
-    org: &str,
-    artifact_id: &str,
-    viewer_user_id: Option<&str>,
-    viewer_key: Option<&str>,
-) {
-    let (Ok(secret), Ok(url)) = (
+pub(crate) fn emit_artifact_viewed<E: EngineEnv>(env: &E, view: &ArtifactView<'_>) {
+    let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
     ) else {
         return;
     };
     let now = Utc::now();
+    let mut data = serde_json::json!({
+        "artifact_id": view.artifact_id,
+        "viewer_user_id": view.viewer_user_id,
+        "viewer_key": view.viewer_key,
+        "source": "worker_preview",
+    });
+    if view.audit_only {
+        data["audit_only"] = true.into();
+    }
+    if events::audit_jsonl_enabled(env) {
+        data["ip"] = view.ip.into();
+        data["version"] = view.version.into();
+    }
     let event = events::build_event(
-        &secret.to_string(),
+        &secret,
         "artifact.viewed",
-        org,
+        view.org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
         now.timestamp(),
-        serde_json::json!({
-            "artifact_id": artifact_id,
-            "viewer_user_id": viewer_user_id,
-            "viewer_key": viewer_key,
-            "source": "worker_preview",
-        }),
+        data,
     );
-    let url = url.to_string();
-    ctx.wait_until(async move { events::send(&url, event).await });
+    env.events().emit(url, secret, event);
 }
 
-pub(crate) async fn resolve_artifact(
+/// Records that a credential, rather than a browser, was given an artifact's
+/// content. The app reads as `system` on behalf of the indexer or of a person,
+/// and records the person itself, so a `system` read stays out of the export.
+pub(crate) fn record_content_read<E: EngineEnv>(
+    env: &E,
+    req: &EngineRequest,
+    credential: &OrgCredential,
+    artifact_id: &str,
+    action: &str,
+    version: Option<u32>,
+) {
+    let ip = req.peer_ip.as_deref().unwrap_or("unknown");
+    events::emit_hipaa_audit(
+        env,
+        &events::HipaaAuditRecord {
+            event: "artifact.viewed",
+            actor: &credential.user_id,
+            org_id: &credential.org_id,
+            artifact_id,
+            ip,
+            timestamp: &Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            action: Some(action),
+            collection: None,
+            doc_id: None,
+            version,
+        },
+    );
+    if events::audit_jsonl_enabled(env) && credential.user_id != "system" {
+        emit_artifact_viewed(
+            env,
+            &ArtifactView {
+                org: &credential.org_id,
+                artifact_id,
+                viewer_user_id: Some(&credential.user_id),
+                viewer_key: None,
+                ip,
+                version,
+                audit_only: true,
+            },
+        );
+    }
+}
+
+pub(crate) async fn resolve_artifact<E: EngineEnv>(
     path: &str,
-    req: &Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
     let suffix = path.trim_start_matches("/p/");
     let (artifact_id, requested_path) =
         suffix.split_once('/').map_or((suffix, None), |(id, file)| {
@@ -251,7 +292,7 @@ pub(crate) async fn resolve_artifact(
         if requested_path.is_some() && version.is_none() && version_path.is_none() {
             return expired_response();
         }
-        return resolve_permanent_artifact(artifact_id, version_path, version, req, env, ctx).await;
+        return resolve_permanent_artifact(artifact_id, version_path, version, req, env).await;
     }
     expired_response()
 }

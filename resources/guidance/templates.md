@@ -11,7 +11,7 @@ Some work should not start from a blank page. An Artfct-authored template is a r
 
 - Call `pull_template` with the template key. The new artifact is a publish: quota and the daily publish limit apply exactly as for `deploy_artifact`, and the provenance records `tool: pull_template` with `source_path` set to `template:<key>@<version>` so a later "update available" prompt can read it.
 - Give each dialog its own `request_id`. Pulling twice with the same id returns the same artifact; with different ids you get two independent copies, each with its own seed rows.
-- You may set `title`, and `sharing` of `private` (only you) or `team` (the template default). Public pulls are not supported.
+- You may set `title`, and `sharing` of `private` (only you and team admins) or `team` (the template default). Public pulls are not supported.
 - Optional `collection` (name or id) files the new artifact into that workspace collection in the same call and requires `collections:write`; on a version publish with `artifact_id`, collection is ignored.
 
 ## Data-backed templates

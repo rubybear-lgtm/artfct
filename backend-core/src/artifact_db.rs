@@ -162,7 +162,7 @@ pub(crate) const DB_TOKEN_TTL_SECS: i64 = 300;
 const SERVER_FIELDS: [&str; 3] = ["version", "updated_at", "updated_by"];
 
 /// What a db request path names.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DbRoute {
     Session,
     /// The collections the artifact declares (agents ask this first).
@@ -505,6 +505,12 @@ pub(crate) fn verify_db_token(
         viewer: (*viewer).to_string(),
         role,
     })
+}
+
+/// When a database token was issued. They all live [`DB_TOKEN_TTL_SECS`].
+pub(crate) fn db_token_issued_at(token: &str) -> Option<i64> {
+    let expires_at = token.split('.').next()?.parse::<i64>().ok()?;
+    Some(expires_at - DB_TOKEN_TTL_SECS)
 }
 
 /// Why a document body was refused.

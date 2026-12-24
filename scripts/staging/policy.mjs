@@ -26,7 +26,7 @@ export const STAGING_RISK_PATTERNS = [
     {
         id: 'worker',
         label: 'Cloudflare Worker / artifact data plane',
-        pattern: /(^|\/)(backend\/|scripts\/deploy-worker)/,
+        pattern: /(^|\/)(backend(-core|-server)?\/|scripts\/deploy-worker)/,
     },
     {
         id: 'migrations',

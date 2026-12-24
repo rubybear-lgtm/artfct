@@ -19,7 +19,7 @@ Call `deploy_artifact` when the output is:
 
 When the user asks you to publish to Artfct or to get a link to Artfct — deploy with `deploy_artifact` and give them the link. Do not use this skill when they ask for the host app's own artifact or sharing feature.
 
-When the user did not ask you to publish it, follow their `save_to_artfct` preference instead (`always`, `ask` or `never`, from `get_connection`; treat an unreadable value as `ask`). The `artfct-publish` skill has the exact rules.
+When the user did not ask you to publish it, follow their `save_to_artfct` preference instead (`ask` or `never`, from `get_connection`; treat an unreadable value, or the earlier value `always`, as `ask`). The `artfct-publish` skill has the exact rules.
 
 ## Deploying
 

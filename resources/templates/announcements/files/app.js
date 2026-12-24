@@ -291,7 +291,7 @@
         }
         if (session.sharing === 'private') {
             modeBadge.innerHTML =
-                '<strong>Personal log</strong> · only you can see this';
+                '<strong>Personal log</strong> · only you and team admins can open it';
         } else {
             modeBadge.innerHTML =
                 '<strong>Shared with the team</strong> · anyone with edit access can post';

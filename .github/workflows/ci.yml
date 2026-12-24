@@ -59,7 +59,7 @@ jobs:
 
       - name: contract_drift
         run: |
-          cargo test -p artfct-backend --locked
+          cargo test -p artfct-backend -p artfct-backend-core --locked
 
   # PHP static analysis, the frontend checks, and the RUB-446 skill script
   # suite. Same steps the old monolithic `application` job ran before its Pest

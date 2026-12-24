@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description('Use when the person changes their own save preference in the Artfct plugin settings.')]
 #[IsReadOnly(false)]
 #[IsIdempotent]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class UpdatePluginSettingsTool extends OpenAiUiTool
 {
@@ -34,7 +34,7 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
         $key = PreferenceKey::SaveToArtfct;
         $validated = $request->validate([
             'set' => ['required', 'array:'.$key->value],
-            'set.'.$key->value => ['required', 'string', Rule::in([ReadPluginSettingsTool::WORKSPACE_DEFAULT, ...$key->values()])],
+            'set.'.$key->value => ['required', 'string', Rule::in([ReadPluginSettingsTool::WORKSPACE_DEFAULT, ...array_keys($key->retiredValues()), ...$key->values()])],
         ]);
         $value = $validated['set'][$key->value];
         $update = $setPreference->handle(new Request([
@@ -47,7 +47,10 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
             return $update;
         }
 
-        return Response::structured(['values' => [$key->value => $value]]);
+        return Response::structured([
+            'values' => [$key->value => $key->canonical($value)],
+            ...array_filter(['notice' => $key->retiredNotice($value)]),
+        ]);
     }
 
     /** @return array<string, mixed> */
@@ -57,7 +60,7 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
 
         return [
             'set' => $schema->object([
-                $key->value => $schema->string()->enum([ReadPluginSettingsTool::WORKSPACE_DEFAULT, ...$key->values()])->required(),
+                $key->value => $schema->string()->enum([ReadPluginSettingsTool::WORKSPACE_DEFAULT, ...array_keys($key->retiredValues()), ...$key->values()])->description('The earlier value `always` is accepted from older plugins and works as `ask`.')->required(),
             ])->required(),
         ];
     }
@@ -65,6 +68,9 @@ final class UpdatePluginSettingsTool extends OpenAiUiTool
     /** @return array<string, mixed> */
     public function outputSchema(JsonSchema $schema): array
     {
-        return ['values' => $schema->object()->required()];
+        return [
+            'values' => $schema->object()->required(),
+            'notice' => $schema->string()->description('Set when the chosen value was replaced by another one, with the reason.'),
+        ];
     }
 }

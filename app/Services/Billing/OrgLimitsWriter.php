@@ -47,7 +47,7 @@ final class OrgLimitsWriter
                     'storage_bytes' => $limits->storageBytes,
                     'artifacts_per_month' => $limits->artifactsPerMonth,
                     'bundle_ceiling_bytes' => $limits->bundleSizeCeilingBytes,
-                    'read_only' => $team->payment_status === PaymentStatus::PastDue,
+                    'read_only' => $team->payment_status === PaymentStatus::PastDue || ! PlanGate::canPublish($team),
                 ]);
         } catch (Throwable $exception) {
             Log::warning('Org limits push failed.', ['org' => $team->slug, 'error' => $exception->getMessage()]);

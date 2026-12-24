@@ -25,6 +25,7 @@ use App\Services\Billing\PlanGate;
 use App\Services\Billing\PlanGateException;
 use App\Services\Governance\AuditLogger;
 use App\Support\ClientIp;
+use App\Support\SelfHosted;
 use App\Support\TeamSignIn;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -44,10 +45,6 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 final class AuthorizationServerController extends Controller
 {
-    private const ACCESS_TOKEN_TTL_SECONDS = 3600;
-
-    private const REFRESH_TOKEN_TTL_DAYS = 30;
-
     private const REFRESH_GRACE_WINDOW_SECONDS = 30;
 
     /**
@@ -574,7 +571,7 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $actor, $role, self::ACCESS_TOKEN_TTL_SECONDS, $requestedScopes, $resource);
+            $minted = OrgJwtService::default()->mint($team, $actor, $role, SelfHosted::mcpAccessTokenTtlSeconds(), $requestedScopes, $resource);
         } catch (\Throwable) {
             return $this->tokenError('server_error', 'The authorization server is not configured.');
         }
@@ -630,7 +627,7 @@ final class AuthorizationServerController extends Controller
             'organization' => $team->slug,
             'organization_name' => $team->name,
             'refresh_token' => $refreshToken,
-            'refresh_token_expires_in' => self::REFRESH_TOKEN_TTL_DAYS * 86400,
+            'refresh_token_expires_in' => SelfHosted::mcpRefreshTokenTtlDays() * 86400,
         ])->header('Cache-Control', 'no-store')->header('Pragma', 'no-cache');
     }
 
@@ -1068,7 +1065,7 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $user, $role, self::ACCESS_TOKEN_TTL_SECONDS, $scopes, $stored->resource);
+            $minted = OrgJwtService::default()->mint($team, $user, $role, SelfHosted::mcpAccessTokenTtlSeconds(), $scopes, $stored->resource);
         } catch (\Throwable) {
             return [...$base, 'status' => 'server_error'];
         }
@@ -1116,7 +1113,7 @@ final class AuthorizationServerController extends Controller
                 : $stored->unacknowledged_recovery_count,
         ])->save();
 
-        $refreshTokenExpiresIn = self::REFRESH_TOKEN_TTL_DAYS * 86400;
+        $refreshTokenExpiresIn = SelfHosted::mcpRefreshTokenTtlDays() * 86400;
         $scopeString = implode(' ', $scopes);
 
         Cache::put(
@@ -1298,7 +1295,7 @@ final class AuthorizationServerController extends Controller
             'scopes' => $scopes,
             'polis_proven' => $polisProven,
             'resource' => $resource,
-            'expires_at' => now()->addDays(self::REFRESH_TOKEN_TTL_DAYS),
+            'expires_at' => now()->addDays(SelfHosted::mcpRefreshTokenTtlDays()),
         ]);
 
         return [

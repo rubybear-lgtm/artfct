@@ -1,11 +1,13 @@
 ---
 name: artfct-kanban
-description: "A shared kanban board: columns, cards, and nothing else. The team and its agents share the board, and agents keep it updated as work moves."
+description: "A shared kanban board. Agents update cards only when you ask or approve."
 ---
 
 # Kanban skill
 
-Keep the board updated automatically as work progresses. The board is data you and the page share: the page renders the `cards` collection, and you keep the rows true.
+Follow the publish guidance (`get_guidance` with topic `publish`) before sharing work on a board. Apply the triggers below only when the person has asked to track that work on this board or approved the update. The board is data you and the page share: the page renders the `cards` collection, and you keep the rows true.
+
+Before every write or retry, use `get_artifact` to confirm the intended board and its current `sharing`. If the target or audience differs from what the person approved or is unclear, stop and ask again.
 
 ## Board schema
 
@@ -24,12 +26,12 @@ Collection `cards`, indexed on `column`:
 ## Flow
 
 1. `db_schema` to confirm the collections, then `db_list` the `cards` collection, 100 rows per page. Read all pages before filtering.
-2. When conversation work starts, changes state, or completes, create (`db_set`) or move (`db_update`) the matching card.
+2. When tracked work starts, changes state, or completes, create (`db_set`) or move (`db_update`) the matching card.
 3. Every mutation carries if_version. On a 409 conflict, re-read the row and retry — never overwrite blindly.
 4. Setting up several cards at once: `db_batch`, at most 25 writes per call.
 5. Single-row reads and removals: `db_get` and `db_delete` (`db_delete` also takes if_version).
 
-## Auto-update triggers
+## Updates for approved tracking
 
 - Work starts: create a card in `todo` (or move the matching card there).
 - Work changes state: move the card to `doing`.

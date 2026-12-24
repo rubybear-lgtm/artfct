@@ -50,8 +50,17 @@ function goldenQueriesFixture(Team $team, array $queries): string
     return $fixture;
 }
 
+// SyntheticTest deletes the whole storage/app/synthetic folder, so in a parallel
+// run it could remove this file's key map mid-test. Use a storage folder of its own.
+beforeEach(function () {
+    $this->originalStorage = storage_path();
+    $this->goldenStorage = sys_get_temp_dir().'/golden-storage-'.bin2hex(random_bytes(6));
+    app()->useStoragePath($this->goldenStorage);
+});
+
 afterEach(function () {
-    File::delete(SyntheticSeeder::mapPath('zz-golden'));
+    app()->useStoragePath($this->originalStorage);
+    File::deleteDirectory($this->goldenStorage);
 });
 
 test('golden_queries_pass_when_every_expected_artifact_is_in_the_top_results', function () {

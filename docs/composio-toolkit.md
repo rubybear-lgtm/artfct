@@ -11,7 +11,7 @@ repeat the schemas. Change the JSON and the parity test together —
 
 | Composio tool                   | MCP tool                 | Scope              | Kind  | Idempotent                            |
 | ------------------------------- | ------------------------ | ------------------ | ----- | ------------------------------------- |
-| `artfct_deploy_artifact`        | `deploy_artifact`        | `artifacts:deploy` | write | yes for a new publish (see below)     |
+| `artfct_deploy_artifact`        | `deploy_artifact`        | `artifacts:deploy` | write | no; see Idempotency and retries       |
 | `artfct_search_artifacts`       | `search_artifacts`       | `artifacts:read`   | read  | yes                                   |
 | `artfct_get_artifact`           | `get_artifact`           | `artifacts:read`   | read  | yes                                   |
 | `artfct_read_artifact`          | `read_artifact`          | `artifacts:read`   | read  | yes                                   |
@@ -122,6 +122,10 @@ than Laravel's, its 413 `bundle_too_large` reaches the executor as `deployment_r
 `retryable: false` because `ArtifactPublisher` maps other non-success responses generically.
 
 ## Idempotency and retries
+
+The toolkit marks `artfct_deploy_artifact` as not idempotent, matching the hosted tool: a new
+artifact with a database is a fresh copy on each create. The toolkit does not expose `db`, so
+the finer rules below still apply to its calls.
 
 The Worker de-duplicates by content hash on both write paths.
 

@@ -8,20 +8,19 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-base64 = "0.22"
-brotli = "8"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "wasmbind"] }
+artfct-backend-core = { path = "../backend-core" }
+async-trait = "0.1"
 console_error_panic_hook = "0.1"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v4", "js"] }
 worker = { version = "0.8", features = ["d1"] }
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
-getrandom = { version = "0.2", features = ["js"] }
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [dev-dependencies]
+base64 = "0.22"
+object_store = { version = "0.12", features = ["aws"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+uuid = { version = "1", features = ["v4"] }

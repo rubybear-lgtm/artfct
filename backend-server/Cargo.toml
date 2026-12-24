@@ -1,0 +1,32 @@
+[package]
+name = "artfct-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "artfct-server"
+path = "src/main.rs"
+
+[lib]
+name = "artfct_server"
+path = "src/lib.rs"
+
+[dependencies]
+artfct-backend-core = { path = "../backend-core" }
+async-trait = "0.1"
+axum = "0.8"
+bytes = "1"
+chrono = { version = "0.4", features = ["clock", "serde"] }
+http = "1"
+object_store = { version = "0.12", features = ["aws", "azure", "gcp"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "macros", "chrono"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

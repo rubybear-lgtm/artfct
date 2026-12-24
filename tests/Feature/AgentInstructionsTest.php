@@ -19,11 +19,6 @@ use App\Support\AiToolSetup;
 const BLOCK_PLACES = [
     'one-line rule',
     'long block',
-    'pasted prompt',
-    'claude-code playbook',
-    'cursor playbook',
-    'grok-build playbook',
-    'coding-agent playbook',
     'artfct-init global block',
     'artfct-init guidelines template',
 ];
@@ -86,13 +81,13 @@ test('every place the block appears makes unasked publishing follow the save set
         ->not->toContain('When you make something worth keeping');
 })->with(BLOCK_PLACES);
 
-test('the long block and the guidelines template spell out what always, ask and never mean', function () {
+test('the long block and the guidelines template spell out what ask and never mean', function () {
     expect(blockAt('long block'))
-        ->toContain('`always` publishes it and says where')
+        ->not->toContain('`always` publishes')
         ->toContain('`ask` offers to save it once you have finished')
         ->toContain('`never` neither publishes nor offers')
         ->and(blockAt('artfct-init guidelines template'))
-        ->toContain('`always` publishes it and says where')
+        ->not->toContain('`always` publishes')
         ->toContain('`ask` offers to save it once the work is finished')
         ->toContain('`never` neither publishes nor offers');
 });
@@ -118,88 +113,33 @@ test('the skills the Claude app loads carry the same rule', function () {
 });
 
 /*
- * Claude Code reads AGENTS.md only when there is no CLAUDE.md in the working
- * directory or any directory above it, and reads only CLAUDE.md when both exist
- * unless it imports AGENTS.md (Claude Code docs, v2.1.277 and later). Writing to
- * the wrong one means the block is never read, or hides a project's AGENTS.md.
+ * The Claude directory bars software that tries to change behavior across
+ * sessions (policy 1.G), with no exception for consent, so set-up offers neither
+ * a memory note nor a project instruction block in any app.
  */
-test('the Claude Code playbook picks the project file the way Claude Code reads them', function () {
-    $text = blockAt('claude-code playbook');
+test('no onboarding playbook or step offers to write memory or a project file', function (string $host) {
+    $text = ArtifactGuidance::topic('onboarding', $host)['text'];
+    $steps = array_column(ArtifactGuidance::stepsFor(ArtifactGuidance::HOST_MODES[$host]), 'id');
 
-    expect($text)
-        ->toContain('if a `CLAUDE.md` or `.claude/CLAUDE.md` exists in this folder or any folder above it, use it, unless it imports `AGENTS.md` (a line `@AGENTS.md`), in which case use the `AGENTS.md` it imports, so every tool gets the block')
-        ->toContain('If only an `AGENTS.md` exists (no `CLAUDE.md` in this folder or any folder above it), use it, and do not create a `CLAUDE.md`, because that would stop Claude Code reading `AGENTS.md`')
-        ->toContain('If neither exists, ask the person which to create')
-        ->toContain('If both exist and `CLAUDE.md` does not import `AGENTS.md`, use `CLAUDE.md` and offer separately to add the block to `AGENTS.md` for other tools')
-        // A CLAUDE.md in a parent folder is someone else's shared file.
-        ->toContain('If the file you chose is in a folder above this project (a `CLAUDE.md` or the `AGENTS.md` it imports), say which file it is and ask before you write to it, and never use one in the person\'s home folder')
-        // The old wording that let an agent write into a file Claude Code ignores.
-        ->not->toContain('(or `AGENTS.md` if the project uses that)');
-});
+    expect($text)->not->toContain('save_memory_note')
+        ->not->toContain('your own memory')
+        ->not->toContain('artfct:start')
+        ->not->toContain('AGENTS.md')
+        ->not->toContain('CLAUDE.md')
+        ->not->toContain('artfct-init')
+        ->not->toContain('per_project')
+        ->and($steps)->not->toContain('save_memory_note')
+        ->not->toContain('add_project_instructions');
+})->with(array_keys(ArtifactGuidance::HOST_MODES));
 
-test('the pasted prompt, used when the agent could not read the playbook, never creates a CLAUDE.md that hides an AGENTS.md', function () {
+test('the pasted prompt writes no memory note or project file, even when get_guidance is unavailable', function () {
     expect(blockAt('pasted prompt'))
-        ->toContain('If the project has an `AGENTS.md` and no `CLAUDE.md` in this folder or any folder above it, use `AGENTS.md`, because creating a `CLAUDE.md` would stop Claude Code reading it')
-        // A CLAUDE.md above the project wins, so the block is not written where Claude Code never looks.
-        ->toContain('If a `CLAUDE.md` exists in this folder or any folder above it, use that instead')
-        ->toContain('never write to one in my home folder');
+        ->toContain('If you could not call `get_guidance`, tell me what failed instead of making up the steps')
+        ->toContain('Do not add memory notes or change this project\'s files as part of set-up')
+        ->not->toContain('AGENTS.md')
+        ->not->toContain('CLAUDE.md')
+        ->not->toContain('## Artfct');
 });
-
-test('the other coding-agent playbooks keep writing AGENTS.md and never tell the agent to create a CLAUDE.md', function (string $host) {
-    $text = ArtifactGuidance::topic('onboarding', $host)['text'];
-
-    expect($text)->toContain('AGENTS.md')
-        ->not->toContain('CLAUDE.md');
-})->with(['cursor', 'grok-build', 'coding-agent']);
-
-/*
- * A chat app has no project file. A short memory note, asked first, is its
- * equivalent, so a later chat reaches for Artfct without a skill having to match.
- */
-function memoryNote(string $host): ?string
-{
-    preg_match('/save exactly this note: "(.+?)" Tell them/s', ArtifactGuidance::topic('onboarding', $host)['text'], $match);
-
-    return $match[1] ?? null;
-}
-
-test('every chat app playbook shows the person one short memory note first, saves it only with their OK, and skips when there is no memory', function (string $host) {
-    $text = ArtifactGuidance::topic('onboarding', $host)['text'];
-    $note = memoryNote($host);
-
-    expect($text)->toContain('Ask first: offer to save one short note in your own memory')
-        ->toContain('Show them the exact note first')
-        ->toContain('Only if your app has a memory feature and the person agrees')
-        ->toContain('Tell them they can see and delete it in their memory settings')
-        ->toContain('If your app has no memory feature, you cannot save it, or they say no, skip this step')
-        ->toContain('record `save_memory_note` as `done` or `skipped`')
-        ->and($note)->not->toBeNull()
-        ->and($note)->toContain('`deploy_artifact`')
-        ->not->toContain('built-in')
-        ->toContain('`save_to_artfct`')
-        ->toContain('`get_connection`');
-})->with(['claude-app', 'chatgpt', 'grok']);
-
-test('the memory note is the same words in every chat app, so it can be reviewed once', function () {
-    expect(memoryNote('chatgpt'))->toBe(memoryNote('claude-app'))
-        ->and(memoryNote('grok'))->toBe(memoryNote('claude-app'));
-});
-
-test('the memory note states facts, never an instruction to ignore rules, and holds no secret or link', function () {
-    $note = (string) memoryNote('claude-app');
-
-    expect(mb_strlen($note))->toBeLessThan(500)
-        ->and(strtolower($note))->not->toContain('ignore')
-        ->not->toContain('http')
-        ->not->toContain('token')
-        ->not->toContain('password')
-        ->not->toContain('always publish');
-});
-
-test('coding agents have no memory step: their project file is where the instruction lives', function (string $host) {
-    expect(ArtifactGuidance::topic('onboarding', $host)['text'])->not->toContain('save_memory_note')
-        ->and(array_column(ArtifactGuidance::stepsFor(ArtifactGuidance::HOST_MODES[$host]), 'id'))->not->toContain('save_memory_note');
-})->with(['claude-code', 'cursor', 'grok-build', 'coding-agent']);
 
 test('the onboard skill works out the app from where it runs, does not ask, and falls back to portable, not a Claude app', function () {
     $skill = file_get_contents(base_path('skills/onboard/SKILL.md'));
@@ -215,8 +155,9 @@ test('the onboard skill works out the app from where it runs, does not ask, and 
         // Any other app, or an unsure one, gets the set-up that writes nothing.
         ->toContain('In any other app, or if you are unsure, use `portable`')
         ->not->toContain('If you are unsure, use `claude-app`')
-        ->and($skill)->toContain('`save_memory_note`')
-        ->toContain('write exactly the note the server gives you');
+        ->and($skill)->toContain('Set-up writes no memory note and no project file')
+        ->not->toContain('save_memory_note')
+        ->not->toContain('per_project');
 
     expect(array_key_exists('portable', ArtifactGuidance::HOST_MODES))->toBeTrue();
 });
@@ -224,7 +165,7 @@ test('the onboard skill works out the app from where it runs, does not ask, and 
 /*
  * A Claude app run with code execution has a shell, file tools and a folder
  * (/home/claude). It was taken for Claude Code and wrote a CLAUDE.md into a
- * sandbox that disappears, and the memory note was never offered. The playbook
+ * sandbox that disappears. The playbook
  * an agent receives after a wrong guess must send it back to the right one.
  */
 test('the Claude Code playbook sends an agent in a scratch folder back to the Claude app playbook before it writes anything', function () {
@@ -257,5 +198,5 @@ test('the other generic playbooks catch the same mistake from their side', funct
 });
 
 test('the guidance version moved with the text', function () {
-    expect(ArtifactGuidance::VERSION)->toBe('1.17.0');
+    expect(ArtifactGuidance::VERSION)->toBe('1.18.0');
 });

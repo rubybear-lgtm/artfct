@@ -7,6 +7,7 @@ use App\Enums\AuthMode;
 use App\Enums\PaymentStatus;
 use App\Enums\Plan;
 use App\Enums\TeamRole;
+use App\Support\SelfHosted;
 use Carbon\CarbonInterface;
 use Database\Factories\TeamFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -35,6 +36,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $region
  * @property int|null $owner_user_id
  * @property bool $public_sharing_allowed
+ * @property bool $external_origins_allowed
  * @property string|null $billing_email
  * @property int|null $retention_days
  * @property Plan $plan
@@ -57,7 +59,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, User> $members
  * @property-read Collection<int, TeamDomain> $domains
  */
-#[Fillable(['name', 'slug', 'is_personal', 'auth_mode', 'retention_days', 'custom_hostname', 'public_sharing_allowed'])]
+#[Fillable(['name', 'slug', 'is_personal', 'auth_mode', 'retention_days', 'custom_hostname', 'public_sharing_allowed', 'external_origins_allowed'])]
 class Team extends Model
 {
     /** @use HasFactory<TeamFactory> */
@@ -218,7 +220,18 @@ class Team extends Model
             'trial_ends_at' => 'datetime',
             'trial_reminder_sent_at' => 'datetime',
             'public_sharing_allowed' => 'boolean',
+            'external_origins_allowed' => 'boolean',
         ];
+    }
+
+    public function allowsPublicSharing(): bool
+    {
+        return ! SelfHosted::isRegulatedMode() && (bool) ($this->public_sharing_allowed ?? true);
+    }
+
+    public function allowsExternalOrigins(): bool
+    {
+        return ! SelfHosted::isRegulatedMode() && (bool) ($this->external_origins_allowed ?? true);
     }
 
     /**

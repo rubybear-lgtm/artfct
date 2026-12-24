@@ -39,7 +39,7 @@ class AuthenticationController extends Controller
 
         return Inertia::render('teams/authentication', [
             'team' => ['slug' => $team->slug, 'name' => $team->name],
-            'isEnterprise' => PlanGate::isEnterprise($team),
+            'isEnterprise' => PlanGate::hasFeature($team, 'sso_scim'),
             'authMode' => $team->auth_mode->value,
             'domains' => $team->domains()->get()->map(fn ($domain): array => [
                 'id' => $domain->id,
@@ -59,7 +59,7 @@ class AuthenticationController extends Controller
     {
         abort_unless($request->user()->belongsToTeam($team), 404);
         Gate::authorize('changeAuthMode', $team);
-        abort_unless(PlanGate::isEnterprise($team), 403, __('Enterprise SSO is an Enterprise feature.'));
+        abort_unless(PlanGate::hasFeature($team, 'sso_scim'), 403, __('Enterprise SSO is an Enterprise feature.'));
 
         $validated = $request->validate([
             'metadata_url' => ['required', 'url:https', 'max:2048', new PublicHttpsUrl],

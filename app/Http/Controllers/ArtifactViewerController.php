@@ -282,7 +282,7 @@ final class ArtifactViewerController extends Controller
             'team' => [
                 'slug' => $team->slug,
                 'name' => $team->name,
-                'publicSharingAllowed' => (bool) ($team->public_sharing_allowed ?? true),
+                'publicSharingAllowed' => $team->allowsPublicSharing(),
             ],
             'artifact' => [
                 'id' => $artifactId,

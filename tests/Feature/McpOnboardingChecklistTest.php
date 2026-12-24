@@ -14,7 +14,6 @@ use App\Services\Analytics\FakeAnalytics;
 use App\Services\Analytics\ProductAnalytics;
 use App\Services\Auth\OrgJwtService;
 use App\Services\Onboarding\OnboardingChecklist;
-use App\Support\AiToolSetup;
 use Illuminate\Testing\TestResponse;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 
@@ -73,7 +72,6 @@ test('a person who has done nothing sees every step pending, the first as next, 
         'verify_connection' => ['status' => 'pending', 'source' => null],
         'read_usage_rules' => ['status' => 'pending', 'source' => null],
         'ask_save_preference' => ['status' => 'pending', 'source' => null],
-        'save_memory_note' => ['status' => 'pending', 'source' => null],
     ])
         ->and($onboarding['next_step'])->toBe('verify_connection')
         ->and($onboarding['complete'])->toBeFalse()
@@ -82,7 +80,6 @@ test('a person who has done nothing sees every step pending, the first as next, 
             'verify_connection' => false,
             'read_usage_rules' => false,
             'ask_save_preference' => true,
-            'save_memory_note' => true,
         ]);
 });
 
@@ -104,6 +101,7 @@ test('an agent reports a step it did and the next step moves on', function () {
     checklistCall($token, 'record_onboarding_step', ['step' => 'read_usage_rules', 'outcome' => 'done', 'host' => 'claude-app'])
         ->assertJsonPath('result.isError', false)
         ->assertJsonPath('result.structuredContent.next_step', 'ask_save_preference')
+        ->assertJsonPath('result.structuredContent.recorded', true)
         ->assertJsonPath('result.structuredContent.complete', false);
 
     expect(statuses(onboardingFor($token))['read_usage_rules'])->toBe(['status' => 'done', 'source' => 'agent'])
@@ -146,9 +144,6 @@ test('the set-up is complete once every step is done or skipped, and a second ru
     checklistCall($token, 'get_connection');
     checklistCall($token, 'record_onboarding_step', ['step' => 'read_usage_rules', 'outcome' => 'done']);
     checklistCall($token, 'record_onboarding_step', ['step' => 'ask_save_preference', 'outcome' => 'skipped', 'host' => 'claude-app'])
-        ->assertJsonPath('result.structuredContent.complete', false)
-        ->assertJsonPath('result.structuredContent.next_step', 'save_memory_note');
-    checklistCall($token, 'record_onboarding_step', ['step' => 'save_memory_note', 'outcome' => 'skipped', 'host' => 'claude-app'])
         ->assertJsonPath('result.structuredContent.complete', true)
         ->assertJsonPath('result.structuredContent.next_step', null);
 
@@ -263,7 +258,6 @@ test('a refused report emits nothing, whichever rule refused it', function (arra
     expect($analytics->eventsNamed(ProductAnalytics::ONBOARDING_STEP_RECORDED))->toBeEmpty();
 })->with([
     'a step the server watches' => [['step' => 'verify_connection', 'outcome' => 'done']],
-    'a step done once per project' => [['step' => 'add_project_instructions', 'outcome' => 'done']],
     'an outcome that is not allowed' => [['step' => 'read_usage_rules', 'outcome' => 'maybe']],
     'an unknown host' => [['step' => 'read_usage_rules', 'outcome' => 'done', 'host' => 'nowhere']],
 ]);
@@ -289,55 +283,13 @@ test('every playbook with steps tells the agent to resume and to record what the
         ->toContain('so do not record those');
 })->with(array_keys(array_filter(ArtifactGuidance::HOST_MODES, fn (string $mode): bool => $mode !== 'hybrid')));
 
-test('coding-agent playbooks give the project block between markers and say to replace it, never add a second copy', function (string $host) {
-    $text = ArtifactGuidance::topic('onboarding', $host)['text'];
-    $start = strpos($text, "    <!-- artfct:start -->\n");
-    $end = strpos($text, "    <!-- artfct:end -->\n");
-
-    expect($start)->not->toBeFalse()
-        ->and($end)->toBeGreaterThan($start)
-        ->and(substr($text, $start, $end - $start))->toContain('search_artifacts')
-        ->and($text)->toContain('exactly one `<!-- artfct:start -->` line followed by exactly one `<!-- artfct:end -->` line, outside any code fence')
-        ->toContain('replace everything from the start line through the end line')
-        ->toContain('never adds a second copy')
-        ->toContain('leave every other line as it is');
-})->with(['claude-code', 'cursor', 'grok-build', 'coding-agent']);
-
-/*
- * An agent follows the replace rule literally, so the text must say what to do
- * when the file is not in the one shape the rule handles: a block from another
- * way of setting up, unpaired or repeated markers, markers inside a code fence.
- * Without these, one reading replaces from the start marker to the end of file.
- */
-test('coding-agent playbooks refuse to guess when the markers are not one clean pair', function (string $host) {
-    $text = ArtifactGuidance::topic('onboarding', $host)['text'];
-
-    expect($text)->toContain('If the markers are unpaired, repeated or inside a code fence, do not edit the file')
-        ->toContain('show the person the problem and the block, and let them place it')
-        ->toContain('`## Artfct` section or an `<artfct-guidelines>` block from another way of setting up, tell the person and leave the file alone')
-        ->toContain('If it has none of these, add the block at the end of the file');
-})->with(['claude-code', 'cursor', 'grok-build', 'coding-agent']);
-
-test('the project block and the pasted prompt recognize the same three existing forms, so no path adds a second one', function () {
-    $prompt = (new AiToolSetup('https://example.test'))->agentSetupPrompt();
-    $forms = ['`## Artfct` section', '`<artfct-guidelines>` block', '`<!-- artfct:start -->`'];
-
-    foreach ($forms as $form) {
-        expect($prompt)->toContain($form);
-
-        foreach (['claude-code', 'cursor', 'grok-build', 'coding-agent'] as $host) {
-            expect(ArtifactGuidance::topic('onboarding', $host)['text'])->toContain($form);
-        }
-    }
-});
-
 /*
  * Round 2 of the independent review: reverting the playbook sentence that names
  * the steps to record brings back "a coding agent can never reach complete",
  * and no test failed. These pin every step the server waits for to the text an
  * agent actually follows, for every host.
  */
-test('every playbook names each step the server waits for the agent to report, and the per-project step where there is one', function (string $host, string $mode) {
+test('every playbook names each step the server waits for the agent to report', function (string $host, string $mode) {
     $text = ArtifactGuidance::topic('onboarding', $host)['text'];
     $stepIds = array_column(ArtifactGuidance::stepsFor($mode), 'id');
 
@@ -345,40 +297,9 @@ test('every playbook names each step the server waits for the agent to report, a
         expect($text)->toContain("`{$id}`");
     }
 
-    foreach (array_intersect($stepIds, OnboardingChecklist::PER_PROJECT) as $id) {
-        expect($text)->toContain('`per_project`')->toContain('never blocks `complete`');
-        // The project step is explained in the text, not recorded.
-        expect($text)->not->toContain("record `{$id}`");
-    }
-
-    // The playbook must never tell the agent to record a step the server
-    // refuses: the one it watches itself, or the one done once per project.
-    expect($text)->not->toMatch('/(record|recording|passing)\s+`(verify_connection|add_project_instructions)`/');
+    // The playbook must never tell the agent to record the step the server watches itself.
+    expect($text)->not->toMatch('/(record|recording|passing)\s+`verify_connection`/');
 })->with(collect(ArtifactGuidance::HOST_MODES)->reject(fn (string $mode): bool => $mode === 'hybrid')->map(fn (string $mode, string $host): array => [$host, $mode])->values()->all());
-
-test('the response names the per-project steps so a complete set-up is never read as done for this project', function () {
-    [, , $token] = newcomer();
-
-    checklistCall($token, 'get_connection');
-    checklistCall($token, 'record_onboarding_step', ['step' => 'read_usage_rules', 'outcome' => 'done']);
-    checklistCall($token, 'set_preference', ['key' => 'save_to_artfct', 'value' => 'ask']);
-    checklistCall($token, 'record_onboarding_step', ['step' => 'save_memory_note', 'outcome' => 'done', 'host' => 'claude-app']);
-
-    $connector = onboardingFor($token, 'claude-app');
-    $coding = onboardingFor($token, 'claude-code');
-
-    expect($connector['complete'])->toBeTrue()
-        ->and($connector['per_project_steps'])->toBe([])
-        ->and($coding['per_project_steps'])->toBe(['add_project_instructions'])
-        ->and($coding['complete'])->toBeFalse();
-
-    checklistCall($token, 'record_onboarding_step', ['step' => 'explain_tool_approvals', 'outcome' => 'done']);
-
-    // Complete for the person, and still pointing at the project step.
-    expect(onboardingFor($token, 'claude-code'))
-        ->complete->toBeTrue()
-        ->per_project_steps->toBe(['add_project_instructions']);
-});
 
 test('connector-only playbooks never mention a project file or marker block', function (string $host) {
     $text = ArtifactGuidance::topic('onboarding', $host)['text'];
@@ -405,71 +326,60 @@ test('a coding agent that follows its playbook reaches complete', function (stri
     expect($last->json('result.structuredContent.complete'))->toBeTrue()
         ->and($onboarding['complete'])->toBeTrue()
         ->and($onboarding['next_step'])->toBeNull()
-        ->and(statuses($onboarding)['add_project_instructions'])->toBe(['status' => 'per_project', 'source' => null]);
+        ->and($onboarding['per_project_steps'])->toBe([]);
 })->with(['claude-code', 'cursor', 'grok-build', 'coding-agent']);
 
-test('the project instructions are never stored, never block complete, and are the same in every project', function () {
-    [, $user, $token] = newcomer();
-
-    $first = statuses(onboardingFor($token, 'claude-code'))['add_project_instructions'];
-    checklistCall($token, 'record_onboarding_step', ['step' => 'add_project_instructions', 'outcome' => 'done', 'host' => 'claude-code'])
-        ->assertJsonPath('result.isError', true);
-    $second = statuses(onboardingFor($token, 'claude-code'))['add_project_instructions'];
-
-    expect($first)->toBe(['status' => 'per_project', 'source' => null])
-        ->and($second)->toBe($first)
-        ->and(OnboardingProgress::query()->where('user_id', $user->id)->count())->toBe(0);
-});
-
-test('the refusal for the project step explains that it is checked in the project\'s own file', function () {
-    [, , $token] = newcomer();
-
-    $text = checklistCall($token, 'record_onboarding_step', ['step' => 'add_project_instructions', 'outcome' => 'done'])
-        ->assertJsonPath('result.isError', true)
-        ->json('result.content.0.text');
-
-    expect($text)->toContain('once per project')->toContain('own file');
-});
-
-test('the memory note step is reported by the agent, done or skipped, and only chat apps have it', function () {
-    [, $user, $token] = newcomer();
-
-    checklistCall($token, 'record_onboarding_step', ['step' => 'save_memory_note', 'outcome' => 'done', 'host' => 'claude-app'])
-        ->assertJsonPath('result.isError', false);
-
-    expect(statuses(onboardingFor($token, 'claude-app'))['save_memory_note'])->toBe(['status' => 'done', 'source' => 'agent'])
-        ->and(array_keys(statuses(onboardingFor($token, 'claude-code'))))->not->toContain('save_memory_note')
-        ->and(OnboardingProgress::query()->where('user_id', $user->id)->where('step', 'save_memory_note')->value('outcome'))->toBe('done');
-
-    // A person who changes their mind, or whose app has no memory, is recorded as skipped.
-    checklistCall($token, 'record_onboarding_step', ['step' => 'save_memory_note', 'outcome' => 'skipped', 'host' => 'chatgpt'])
-        ->assertJsonPath('result.isError', false);
-
-    expect(statuses(onboardingFor($token, 'claude-app'))['save_memory_note'])->toBe(['status' => 'skipped', 'source' => 'agent']);
-});
-
 /*
- * Independent review of RUB-550: the record is person-wide, so a coding agent
- * (or any report with no host) that wrote the chat-only memory step would hide
- * the step in the Claude app for good. The step can only be reported from a chat
- * host, and no host may report a step that is not part of its own set-up.
+ * An installed plugin from before 1.18.0 still knows the memory note and the
+ * project instructions. Its report must not fail, and must change nothing.
  */
-test('the chat-only memory step is refused from a coding agent and from a report with no host, and nothing is stored', function (array $arguments) {
+test('an older plugin that reports a retired step is told so, and nothing is stored, counted or moved on', function (string $step, string $host) {
+    config(['analytics.enabled' => true, 'analytics.api_key' => 'phc_test', 'analytics.environment' => 'local']);
+    /** @var FakeAnalytics $analytics */
+    $analytics = app(AnalyticsContract::class);
+    $analytics->reset();
     [, $user, $token] = newcomer();
+    $before = onboardingFor($token, $host);
 
-    $text = checklistCall($token, 'record_onboarding_step', $arguments + ['step' => 'save_memory_note', 'outcome' => 'skipped'])
-        ->assertJsonPath('result.isError', true)
-        ->json('result.content.0.text');
+    checklistCall($token, 'record_onboarding_step', ['step' => $step, 'outcome' => 'done', 'host' => $host])
+        ->assertJsonPath('result.isError', false)
+        ->assertJsonPath('result.structuredContent.next_step', 'verify_connection')
+        ->assertJsonPath('result.structuredContent.complete', false)
+        ->assertJsonPath('result.structuredContent.recorded', false)
+        ->assertJsonPath('result.structuredContent.reason', 'retired');
 
-    expect($text)->toContain('only part of set-up in a chat app')
-        ->and(OnboardingProgress::query()->where('user_id', $user->id)->count())->toBe(0)
-        ->and(statuses(onboardingFor($token, 'claude-app'))['save_memory_note']['status'])->toBe('pending');
-})->with([
-    'a coding agent' => [['host' => 'claude-code']],
-    'another coding agent' => [['host' => 'cursor']],
-    'an unknown host' => [['host' => 'unknown']],
-    'no host' => [[]],
-]);
+    expect(OnboardingProgress::query()->where('user_id', $user->id)->count())->toBe(0)
+        ->and($analytics->eventsNamed(ProductAnalytics::ONBOARDING_STEP_RECORDED))->toBeEmpty()
+        ->and(onboardingFor($token, $host)['steps'])->toBe($before['steps']);
+})->with(['save_memory_note', 'add_project_instructions'])->with(['claude-app', 'claude-code']);
+
+test('a person whose only pending step was the retired memory note is now complete, and an old answer is kept but not shown', function (?string $oldOutcome) {
+    [, $user, $token] = newcomer();
+    checklistCall($token, 'get_connection');
+    checklistCall($token, 'record_onboarding_step', ['step' => 'read_usage_rules', 'outcome' => 'done', 'host' => 'claude-app']);
+    checklistCall($token, 'set_preference', ['key' => 'save_to_artfct', 'value' => 'ask']);
+
+    if ($oldOutcome !== null) {
+        OnboardingProgress::query()->create(['user_id' => $user->id, 'step' => 'save_memory_note', 'outcome' => $oldOutcome, 'host' => 'claude-app', 'guidance_version' => '1.17.0']);
+    }
+
+    $onboarding = onboardingFor($token, 'claude-app');
+
+    expect($onboarding['complete'])->toBeTrue()
+        ->and($onboarding['next_step'])->toBeNull()
+        ->and($onboarding['per_project_steps'])->toBe([])
+        ->and(array_keys(statuses($onboarding)))->not->toContain('save_memory_note')
+        ->and(OnboardingProgress::query()->where('user_id', $user->id)->where('step', 'save_memory_note')->value('outcome'))->toBe($oldOutcome);
+})->with(['never answered' => [null], 'saved it' => ['done'], 'declined' => ['skipped']]);
+
+test('the retired steps are not offered in the tool schema', function () {
+    [, , $token] = newcomer();
+    $tools = test()->withToken($token)->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list', 'params' => []])->json('result.tools');
+
+    expect(collect($tools)->firstWhere('name', 'record_onboarding_step')['inputSchema']['properties']['step']['enum'])
+        ->toBe(OnboardingChecklist::SELF_REPORTED)
+        ->not->toContain(...OnboardingChecklist::RETIRED);
+});
 
 test('a host cannot report a step that is not part of its own set-up', function () {
     [, $user, $token] = newcomer();
@@ -484,12 +394,6 @@ test('a host cannot report a step that is not part of its own set-up', function 
 
     checklistCall($token, 'record_onboarding_step', ['step' => 'explain_tool_approvals', 'outcome' => 'done', 'host' => 'claude-code'])
         ->assertJsonPath('result.isError', false);
-});
-
-test('a connector-only host has no per-project step', function () {
-    [, , $token] = newcomer();
-
-    expect(array_keys(statuses(onboardingFor($token, 'claude-app'))))->not->toContain('add_project_instructions');
 });
 
 test('a step the agent reported as skipped is overtaken by a real answer the server can see', function () {
@@ -576,7 +480,7 @@ test('the onboard skill only names tools the server really has and response fiel
     [, , $token] = newcomer();
     $onboarding = onboardingFor($token);
 
-    foreach (['steps', 'next_step', 'complete', 'per_project_steps'] as $field) {
+    foreach (['steps', 'next_step', 'complete'] as $field) {
         expect($onboarding)->toHaveKey($field)->and($skill)->toContain("`{$field}`");
     }
 
@@ -584,7 +488,7 @@ test('the onboard skill only names tools the server really has and response fiel
         expect($onboarding['steps'][0])->toHaveKey($field)->and($skill)->toContain("`{$field}`");
     }
 
-    foreach (['done', 'skipped', 'pending', 'per_project'] as $status) {
+    foreach (['done', 'skipped', 'pending'] as $status) {
         expect($skill)->toContain("`{$status}`");
     }
 
@@ -600,11 +504,7 @@ test('the onboard skill says a finished set-up stops and a re-run changes nothin
     expect($skill)->toContain('If `complete` is true')
         ->toContain('Running this again must change nothing')
         ->toContain('do not record those')
-        // A finished set-up must not end the run before this project's own file
-        // is checked, or every project after the first never gets the block.
-        ->toContain('if `per_project_steps` is empty, say set-up is already finished')
-        ->toContain('If it lists a step, check this project\'s own file for it before you stop')
-        ->toContain('because `complete` never covers a step done once per project');
+        ->toContain('say set-up is already finished');
 });
 
 test('portable onboarding resumes the shared steps without offering project or memory changes', function () {
@@ -624,13 +524,13 @@ test('portable onboarding resumes the shared steps without offering project or m
 
     // Moving to a fuller host later keeps what was done and asks only for the rest.
     expect(onboardingFor($token, 'portable')['complete'])->toBeTrue()
-        ->and(onboardingFor($token, 'claude-app')['next_step'])->toBe('save_memory_note')
-        ->and(onboardingFor($token, 'coding-agent')['per_project_steps'])->toBe(['add_project_instructions']);
+        ->and(onboardingFor($token, 'claude-app')['complete'])->toBeTrue()
+        ->and(onboardingFor($token, 'coding-agent')['next_step'])->toBe('explain_tool_approvals');
 });
 
-test('portable set-up has no memory note or tool-approvals step to record', function (string $step) {
+test('portable set-up has no tool-approvals step to record', function () {
     [, , $token] = newcomer();
 
-    checklistCall($token, 'record_onboarding_step', ['step' => $step, 'outcome' => 'done', 'host' => 'portable'])
+    checklistCall($token, 'record_onboarding_step', ['step' => 'explain_tool_approvals', 'outcome' => 'done', 'host' => 'portable'])
         ->assertJsonPath('result.isError', true);
-})->with(['save_memory_note', 'explain_tool_approvals']);
+});

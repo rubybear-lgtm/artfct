@@ -27,6 +27,8 @@ test('MCP, auth, billing, worker, and migration changes warrant staging acceptan
         ['app/Http/Controllers/Auth/WorkOsController.php'],
         ['app/Services/Billing/StripeBilling.php'],
         ['backend/src/lib.rs'],
+        ['backend-core/src/auth.rs'],
+        ['backend-server/src/pg.rs'],
         ['database/migrations/2026_11_07_000001_add_thing.php'],
         ['.railway/staging.ts'],
         ['scripts/mcp-live-smoke.mjs'],

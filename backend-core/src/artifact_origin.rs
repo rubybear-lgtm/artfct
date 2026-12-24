@@ -383,10 +383,9 @@ pub(crate) fn frame_ancestor_source(value: &str) -> Option<String> {
 
 /// This environment's app origin as a frame-ancestors source, if configured
 /// and valid. A misconfigured value fails closed to "not framable".
-pub(crate) fn app_frame_ancestor(env: &Env) -> Option<String> {
+pub(crate) fn app_frame_ancestor<E: EngineEnv>(env: &E) -> Option<String> {
     env.var(APP_ORIGIN_ENV)
-        .ok()
-        .and_then(|value| frame_ancestor_source(&value.to_string()))
+        .and_then(|value| frame_ancestor_source(&value))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -442,18 +441,14 @@ pub(crate) fn isolated_access_check(
     }
 }
 
-pub(crate) fn artifact_token_secret(env: &Env) -> Option<String> {
+pub(crate) fn artifact_token_secret<E: EngineEnv>(env: &E) -> Option<String> {
     env.var(ARTIFACT_TOKEN_SECRET_ENV)
-        .ok()
-        .map(|value| value.to_string())
 }
 
 /// Resolves this environment's isolated-origin suffix: `ARTIFACT_ORIGIN_SUFFIX_ENV`
 /// if set (staging), otherwise the production default.
-pub(crate) fn artifact_origin_suffix(env: &Env) -> String {
+pub(crate) fn artifact_origin_suffix<E: EngineEnv>(env: &E) -> String {
     env.var(ARTIFACT_ORIGIN_SUFFIX_ENV)
-        .ok()
-        .map(|value| value.to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| ARTIFACT_ORIGIN_SUFFIX.to_string())
 }
@@ -462,7 +457,7 @@ pub(crate) fn artifact_origin_suffix(env: &Env) -> String {
 /// error path rather than `json_error`/`json_response`, which sets
 /// `Access-Control-Allow-Origin: *` on every response — the console and
 /// artifact origins must share no CORS allowance (spec 05).
-pub(crate) fn isolated_forbidden_response() -> Result<Response> {
+pub(crate) fn isolated_forbidden_response() -> EngineResult<EngineResponse> {
     html_error(
         "This access token is invalid, expired, or not valid for this artifact.",
         403,

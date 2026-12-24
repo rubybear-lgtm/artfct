@@ -24,8 +24,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('set_avatar')]
 #[Title('Set avatar')]
 #[IsReadOnly(false)]
-#[IsIdempotent(true)]
-#[IsDestructive(false)]
+#[IsIdempotent(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class SetAvatarTool extends Tool
 {

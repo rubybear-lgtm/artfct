@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\SelfHosted;
 use Database\Factories\OperatorSuppressionCaseFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
@@ -45,6 +46,20 @@ class OperatorSuppressionCase extends Model
     /** The longest a case may run from creation or renewal. */
     public const MAX_DURATION_DAYS = 90;
 
+    protected static function booted(): void
+    {
+        static::creating(function (): void {
+            if (SelfHosted::isSelfHosted()) {
+                throw new \LogicException('Operator suppression cases are disabled in self-hosted mode.');
+            }
+        });
+        static::updating(function (): void {
+            if (SelfHosted::isSelfHosted()) {
+                throw new \LogicException('Operator suppression cases are disabled in self-hosted mode.');
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [
@@ -61,6 +76,10 @@ class OperatorSuppressionCase extends Model
      */
     public function scopeActive(Builder $query): Builder
     {
+        if (SelfHosted::isSelfHosted()) {
+            return $query->whereRaw('1 = 0');
+        }
+
         return $query->whereNull('released_at')->where('expires_at', '>', now());
     }
 
@@ -73,11 +92,19 @@ class OperatorSuppressionCase extends Model
      */
     public function scopePendingRelease(Builder $query): Builder
     {
+        if (SelfHosted::isSelfHosted()) {
+            return $query->whereRaw('1 = 0');
+        }
+
         return $query->whereNull('released_at')->where('expires_at', '<=', now());
     }
 
     public function isActive(): bool
     {
+        if (SelfHosted::isSelfHosted()) {
+            return false;
+        }
+
         return $this->released_at === null && $this->expires_at->isFuture();
     }
 }

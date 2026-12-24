@@ -7,6 +7,7 @@ use App\Models\OAuthRefreshToken;
 use App\Models\OrgToken;
 use App\Models\Team;
 use App\Models\User;
+use App\Support\SelfHosted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -141,6 +142,47 @@ class OrgTokenRevoker
         }
 
         if ($revocationFailed) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * End every artifact link and session a deactivated user holds
+     * (`user:{id}`). Call it after the deactivation is committed: it ends only
+     * what was issued so far, and an active user could still be issued more.
+     * Returns false when the engine did not confirm it.
+     */
+    public function revokeUserArtifactSessions(User $user): bool
+    {
+        $writer = RevocationWriter::default();
+
+        if (! $writer->isConfigured()) {
+            if (SelfHosted::isSelfHosted()) {
+                Log::warning('Worker revocation writer is not configured in self-hosted mode; failing closed for user session revocation.', [
+                    'user_id' => $user->id,
+                ]);
+
+                return false;
+            }
+
+            return true;
+        }
+
+        try {
+            if (! $writer->revokeUserSessions($user->id, SelfHosted::artifactTokenTtlMinutes() * 60)) {
+                Log::warning('Worker user artifact session revocation was not confirmed.', [
+                    'user_id' => $user->id,
+                ]);
+
+                return false;
+            }
+        } catch (Throwable) {
+            Log::warning('Worker user artifact session revocation request failed.', [
+                'user_id' => $user->id,
+            ]);
+
             return false;
         }
 

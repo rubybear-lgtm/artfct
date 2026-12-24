@@ -36,15 +36,15 @@ pub(crate) fn error_html_page(title: &str, message: &str) -> String {
     )
 }
 
-pub(crate) fn html_error(message: &str, status: u16) -> crate::Result<worker::Response> {
+pub(crate) fn html_error(message: &str, status: u16) -> crate::EngineResult<crate::EngineResponse> {
     let html = error_html_page("Artifact unavailable — artfct", message);
     crate::html_response(&html, status)
 }
 
-pub(crate) fn expired_response() -> crate::Result<worker::Response> {
+pub(crate) fn expired_response() -> crate::EngineResult<crate::EngineResponse> {
     html_error("This artifact has expired or does not exist.", 404)
 }
 
-pub(crate) fn not_found_response() -> crate::Result<worker::Response> {
+pub(crate) fn not_found_response() -> crate::EngineResult<crate::EngineResponse> {
     html_error("Not found.", 404)
 }

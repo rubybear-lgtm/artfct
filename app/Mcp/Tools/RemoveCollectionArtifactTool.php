@@ -26,7 +26,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('Remove artifact from collection')]
 #[IsReadOnly(false)]
 #[IsIdempotent]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class RemoveCollectionArtifactTool extends Tool
 {

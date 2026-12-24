@@ -1,18 +1,10 @@
 //! Artifact versioning endpoints (RUB-437): publish, list, read and restore
 //! versions of a permanent artifact.
-//!
-//! Data-model invariants live in `migrations/0006_artifact_versions.sql`.
-//! `artifacts` (and its `files`/`provenance` rows) is a copy of the *current*
-//! version; `artifact_versions` holds every version's own manifest and
-//! provenance; `version_files` holds every version's uploaded files. Promotion
-//! replaces the current copy from a completed version in one D1 batch, guarded
-//! so a slower, older pending version finishing late cannot overwrite a newer
-//! current one.
 
 use super::*;
-use crate::sharing::{self, can_view, EditAccess, Sharing, Viewer};
+use crate::events::regulated_mode_enabled;
+use crate::sharing::{self, can_view, honoured_tier, EditAccess, Sharing, Viewer};
 
-/// The 201/200 body for publishing or restoring a version.
 #[derive(Debug, Serialize)]
 pub(crate) struct ArtifactVersionResponse {
     pub(crate) id: String,
@@ -22,12 +14,9 @@ pub(crate) struct ArtifactVersionResponse {
     pub(crate) missing_files: Vec<String>,
     pub(crate) tier: ArtifactTier,
     pub(crate) sharing: Sharing,
-    /// The artifact's title after this request, so a caller that omitted one
-    /// can report the title that was kept.
     pub(crate) title: Option<String>,
 }
 
-/// One version in a history listing / read.
 #[derive(Debug, Serialize)]
 pub(crate) struct ArtifactVersion {
     pub(crate) version: u32,
@@ -48,7 +37,6 @@ pub(crate) struct ArtifactVersionList {
     pub(crate) versions: Vec<ArtifactVersion>,
 }
 
-/// One `artifact_versions` row, in the shape every read path selects.
 #[derive(Debug, Deserialize)]
 pub(crate) struct VersionRow {
     pub(crate) id: String,
@@ -67,13 +55,6 @@ pub(crate) struct VersionRow {
     pub(crate) restored_from: Option<i64>,
 }
 
-/// The live `artifacts` row a version operation targets.
-///
-/// Legal hold and revocation are columns on this single row
-/// (`artifacts.legal_hold`, `artifacts.revoked_at`), so by construction they
-/// cover every version of the artifact. `revoked_at IS NULL` is also why a
-/// revoked artifact's versions can be neither published nor restored: the row
-/// is not found, and both paths map that to 404 (never 403).
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct LiveArtifactRow {
     pub(crate) row_id: String,
@@ -81,7 +62,10 @@ pub(crate) struct LiveArtifactRow {
     pub(crate) content_hash: String,
     pub(crate) current_version: i64,
     pub(crate) user_id: Option<String>,
+    /// The tier this deployment honours ([`honoured_tier`]).
     pub(crate) tier: String,
+    /// The tier in the row, for a write guard that compares against the row.
+    pub(crate) stored_tier: String,
     pub(crate) edit_access: String,
     pub(crate) title: Option<String>,
     pub(crate) description: Option<String>,
@@ -92,16 +76,6 @@ pub(crate) struct HighestVersionRow {
     pub(crate) highest: i64,
 }
 
-/// Parses the three version paths:
-///
-/// - `/v1/artifacts/{id}/versions` -> `(id, None, false)`
-/// - `/v1/artifacts/{id}/versions/{n}` -> `(id, Some(n), false)`
-/// - `/v1/artifacts/{id}/versions/{n}/restore` -> `(id, Some(n), true)`
-///
-/// Pure and strict: an unknown trailing segment, a non-numeric or zero
-/// version, or an empty id all return `None`, so the dispatch guard can use
-/// it directly and an unimplemented shape falls through to 404 rather than
-/// being routed somewhere else.
 pub(crate) fn parse_version_path(path: &str) -> Option<(&str, Option<u32>, bool)> {
     let rest = path.strip_prefix("/v1/artifacts/")?;
     let (id, tail) = rest.split_once('/')?;
@@ -127,11 +101,6 @@ fn parse_version_number(value: &str) -> Option<u32> {
     (parsed >= 1).then_some(parsed)
 }
 
-/// Whether this credential may publish or restore a version of an artifact.
-/// Delegates to the one rule set in `sharing`: the owner always may, any
-/// member of the org may version a legacy ownerless artifact, team + edit
-/// allows the org, and public + edit allows a signed-in account. Callers must
-/// have already resolved the artifact within the credential's org.
 pub(crate) fn decide_version_publish(
     sharing: Sharing,
     edit_access: EditAccess,
@@ -142,23 +111,19 @@ pub(crate) fn decide_version_publish(
     sharing::can_publish_version(sharing, edit_access, owner_user_id, viewer, same_org)
 }
 
-/// Promotion guard: a completing version only replaces the current copy when
-/// it is strictly newer than what is already current. A slower, older pending
-/// version finishing late just completes in history.
 pub(crate) fn should_promote(version: u32, current_version: u32) -> bool {
     version > current_version
 }
 
-/// The next version number given the highest existing one (`None` when the
-/// artifact somehow has no versions yet).
 pub(crate) fn next_version(highest: Option<u32>) -> u32 {
     highest.unwrap_or(0) + 1
 }
 
-/// A D1 error message that names the `(artifact_row_id, version)` unique
-/// constraint belongs to a concurrent publish of the same next version.
 pub(crate) fn is_version_conflict(message: &str) -> bool {
-    message.contains("UNIQUE constraint failed") && message.contains("artifact_versions")
+    (message.contains("UNIQUE constraint failed")
+        || message.contains("duplicate key value violates unique constraint")
+        || message.contains("23505"))
+        && message.contains("artifact_versions")
 }
 
 pub(crate) fn tier_from_database(value: &str) -> ArtifactTier {
@@ -219,163 +184,116 @@ pub(crate) fn build_version_list(
     }
 }
 
-/// The statements that make a completed version the current one. Run as a
-/// single D1 batch by publish, upload completion and restore.
-///
-/// Every statement that touches the current copy is gated on
-/// `current_version < version`. Because a batch is one transaction and they
-/// all run before the `artifacts` update, they all see the same pre-promotion
-/// `current_version`: either all of them run, or (a slower, older version) none
-/// of them do and only the version's own `expires_at` is cleared.
-///
-/// `require_public_edit` is set for a cross-org upload completion: the
-/// promotion then only touches an artifact that is still public + edit at the
-/// moment the batch runs, so a downgrade between resolving the target and
-/// completing the upload cannot promote a cross-org author's version.
 pub(crate) fn promotion_statements(
-    database: &worker::D1Database,
     row_id: &str,
     version_id: &str,
     version: u32,
     current_version: u32,
     updated_at: &str,
     require_public_edit: bool,
-) -> Result<Vec<worker::d1::D1PreparedStatement>> {
-    // The version still completes in history even when it is not promoted, so
-    // clear its upload deadline either way.
-    let clear_expiry = database
-        .prepare("UPDATE artifact_versions SET expires_at = NULL WHERE id = ?")
-        .bind(&[JsValue::from_str(version_id)])?;
+) -> Vec<SqlStatement> {
+    let clear_expiry =
+        SqlStatement::new("UPDATE artifact_versions SET expires_at = NULL WHERE id = ?")
+            .bind_str(version_id);
     if !should_promote(version, current_version) {
-        return Ok(vec![clear_expiry]);
+        return vec![clear_expiry];
     }
     let guard = if require_public_edit {
         " AND tier = 'public' AND edit_access = 'edit'"
     } else {
         ""
     };
-    let version_number = JsValue::from_f64(version as f64);
-    Ok(vec![
-        database
-            .prepare(format!("DELETE FROM files WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"))
-            .bind(&[
-                JsValue::from_str(row_id),
-                JsValue::from_str(row_id),
-                version_number.clone(),
-            ])?,
-        database
-            .prepare(format!("INSERT INTO files (artifact_row_id, path, content_hash, content_type, size_bytes) SELECT ?, vf.path, vf.content_hash, vf.content_type, vf.size_bytes FROM version_files vf WHERE vf.version_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"))
-            .bind(&[
-                JsValue::from_str(row_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(row_id),
-                version_number.clone(),
-            ])?,
-        database
-            .prepare(format!("DELETE FROM provenance WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"))
-            .bind(&[
-                JsValue::from_str(row_id),
-                JsValue::from_str(row_id),
-                version_number.clone(),
-            ])?,
-        database
-            .prepare(format!("INSERT INTO provenance (artifact_row_id, agent, repo_url, commit_sha, payload) SELECT ?, v.agent, v.repo_url, v.commit_sha, v.provenance FROM artifact_versions v WHERE v.id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"))
-            .bind(&[
-                JsValue::from_str(row_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(row_id),
-                version_number.clone(),
-            ])?,
-        database
-            .prepare(format!("UPDATE artifacts SET content_hash = (SELECT content_hash FROM artifact_versions WHERE id = ?), entrypoint = (SELECT entrypoint FROM artifact_versions WHERE id = ?), manifest = (SELECT manifest FROM artifact_versions WHERE id = ?), title = (SELECT title FROM artifact_versions WHERE id = ?), description = (SELECT description FROM artifact_versions WHERE id = ?), current_version = (SELECT version FROM artifact_versions WHERE id = ?), updated_at = ? WHERE row_id = ? AND current_version < ?{guard}"))
-            .bind(&[
-                JsValue::from_str(version_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(version_id),
-                JsValue::from_str(updated_at),
-                JsValue::from_str(row_id),
-                version_number,
-            ])?,
+    let version_i64 = version as i64;
+    vec![
+        SqlStatement::new(format!(
+            "DELETE FROM files WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
+        ))
+        .bind_str(row_id)
+        .bind_str(row_id)
+        .bind_i64(version_i64),
+        SqlStatement::new(format!(
+            "INSERT INTO files (artifact_row_id, path, content_hash, content_type, size_bytes) SELECT ?, vf.path, vf.content_hash, vf.content_type, vf.size_bytes FROM version_files vf WHERE vf.version_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
+        ))
+        .bind_str(row_id)
+        .bind_str(version_id)
+        .bind_str(row_id)
+        .bind_i64(version_i64),
+        SqlStatement::new(format!(
+            "DELETE FROM provenance WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
+        ))
+        .bind_str(row_id)
+        .bind_str(row_id)
+        .bind_i64(version_i64),
+        SqlStatement::new(format!(
+            "INSERT INTO provenance (artifact_row_id, agent, repo_url, commit_sha, payload) SELECT ?, v.agent, v.repo_url, v.commit_sha, v.provenance FROM artifact_versions v WHERE v.id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
+        ))
+        .bind_str(row_id)
+        .bind_str(version_id)
+        .bind_str(row_id)
+        .bind_i64(version_i64),
+        SqlStatement::new(format!(
+            "UPDATE artifacts SET content_hash = (SELECT content_hash FROM artifact_versions WHERE id = ?), entrypoint = (SELECT entrypoint FROM artifact_versions WHERE id = ?), manifest = (SELECT manifest FROM artifact_versions WHERE id = ?), title = (SELECT title FROM artifact_versions WHERE id = ?), description = (SELECT description FROM artifact_versions WHERE id = ?), current_version = (SELECT version FROM artifact_versions WHERE id = ?), updated_at = ? WHERE row_id = ? AND current_version < ?{guard}"
+        ))
+        .bind_str(version_id)
+        .bind_str(version_id)
+        .bind_str(version_id)
+        .bind_str(version_id)
+        .bind_str(version_id)
+        .bind_str(version_id)
+        .bind_str(updated_at)
+        .bind_str(row_id)
+        .bind_i64(version_i64),
         clear_expiry,
-    ])
+    ]
 }
 
-pub(crate) async fn live_artifact(
-    database: &worker::D1Database,
+pub(crate) async fn live_artifact<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
-) -> Result<Option<LiveArtifactRow>> {
-    database
-        .prepare("SELECT row_id, org_id, content_hash, current_version, user_id, tier, edit_access, title, description FROM artifacts WHERE id = ? AND org_id = ? AND revoked_at IS NULL ORDER BY row_id LIMIT 1")
-        .bind(&[JsValue::from_str(artifact_id), JsValue::from_str(org)])?
-        .first::<LiveArtifactRow>(None)
-        .await
+) -> EngineResult<Option<LiveArtifactRow>> {
+    let row = env
+        .db()
+        .query_first::<LiveArtifactRow>(
+            SqlStatement::new(
+                "SELECT row_id, org_id, content_hash, current_version, user_id, tier, tier AS stored_tier, edit_access, title, description FROM artifacts WHERE id = ? AND org_id = ? AND revoked_at IS NULL ORDER BY row_id LIMIT 1",
+            )
+            .bind_str(artifact_id)
+            .bind_str(org),
+        )
+        .await?;
+    Ok(row.map(|row| LiveArtifactRow {
+        tier: honoured_tier(env, row.tier),
+        ..row
+    }))
 }
 
-/// Whether a version write from another org may target this artifact. Only
-/// Public + edit; every other combination is invisible cross-org, so its row
-/// is never even returned to a caller from a different org.
 pub(crate) fn cross_org_edit_allowed(sharing: Sharing, edit_access: EditAccess) -> bool {
     sharing == Sharing::Public && edit_access == EditAccess::Edit
 }
 
-/// The write-time guard for a cross-org version write (F3): the target must
-/// still be a live, public + edit artifact. Between resolving the target and
-/// writing, the owner may have downgraded or revoked it, so the version batch
-/// re-checks the row rather than trusting the earlier read. `None` for a
-/// same-org write, which keeps its own permission rule.
-///
-/// Returned as a SQL `EXISTS` predicate so the batch can encode it as a
-/// conditional insert that aborts the whole batch when the artifact no longer
-/// qualifies. This is the only rule for a cross-org write; the pure part is
-/// [`cross_org_edit_allowed`].
 pub(crate) fn cross_org_write_guard(same_org: bool) -> Option<&'static str> {
     (!same_org).then_some(
         "EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND tier = 'public' AND edit_access = 'edit' AND revoked_at IS NULL)",
     )
 }
 
-/// The D1 error the [`cross_org_write_guard`] statement raises when it aborts a
-/// batch: a conditional insert of a NULL `version`, which only ever runs when
-/// the guard predicate is false. The real version insert always binds a number,
-/// so this message is unambiguous.
 pub(crate) fn is_cross_org_guard_violation(message: &str) -> bool {
-    message.contains("NOT NULL constraint failed") && message.contains("artifact_versions.version")
+    (message.contains("NOT NULL constraint failed")
+        && message.contains("artifact_versions.version"))
+        || (message.contains("null value in column \"version\"")
+            && message.contains("artifact_versions"))
 }
 
-/// The batch statement that enforces [`cross_org_write_guard`]. When the guard
-/// holds it inserts nothing; when it fails it attempts to insert a NULL
-/// `version`, which violates `artifact_versions.version NOT NULL` and aborts the
-/// enclosing batch (D1 batches are atomic), so no part of the write lands.
-pub(crate) fn cross_org_guard_statement(
-    database: &worker::D1Database,
-    row_id: &str,
-    now: &str,
-    condition: &str,
-) -> Result<worker::d1::D1PreparedStatement> {
-    database
-        .prepare(format!(
-            "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at) SELECT 'cross-org-guard', ?, NULL, ? WHERE NOT ({condition})"
-        ))
-        .bind(&[
-            JsValue::from_str(row_id),
-            JsValue::from_str(now),
-            JsValue::from_str(row_id),
-        ])
+pub(crate) fn cross_org_guard_statement(row_id: &str, now: &str, condition: &str) -> SqlStatement {
+    SqlStatement::new(format!(
+        "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at) SELECT 'cross-org-guard', ?, NULL, ? WHERE NOT ({condition})"
+    ))
+    .bind_str(row_id)
+    .bind_str(now)
+    .bind_str(row_id)
 }
 
-/// Picks the live artifact a version write targets, and whether it is in the
-/// credential's own org. Pure: the caller fetches the two candidate rows and
-/// this decides between them. The credential's own row wins only when the
-/// caller can see it; a private artifact they cannot see is treated as missing
-/// (`None`) rather than as a refusal, so a version write is not an existence
-/// oracle and answers the same 404 as every read path. Another org's row is
-/// usable only when it is public + edit, so a team/public-view artifact of
-/// another org is `None` (404) exactly like a missing one and its existence is
-/// never revealed.
 pub(crate) fn select_version_target(
     same_org_row: Option<LiveArtifactRow>,
     other_org_row: Option<LiveArtifactRow>,
@@ -398,19 +316,13 @@ pub(crate) fn select_version_target(
     .then_some((other, false))
 }
 
-/// The live artifact a version write targets, resolved org-first.
-///
-/// The artifact's own org is tried first. If it is not there, the id is looked
-/// up alone but restricted to a live Public + edit artifact, so a version write
-/// from another org can only ever reach an artifact that deliberately allows
-/// it. The cross-org lookup never matches a non-public row.
-pub(crate) async fn version_target(
-    database: &worker::D1Database,
+pub(crate) async fn version_target<E: EngineEnv>(
+    env: &E,
     org: &str,
     artifact_id: &str,
     viewer: &Viewer<'_>,
-) -> Result<Option<(LiveArtifactRow, bool)>> {
-    let same_org = live_artifact(database, org, artifact_id).await?;
+) -> EngineResult<Option<(LiveArtifactRow, bool)>> {
+    let same_org = live_artifact(env, org, artifact_id).await?;
     let same_org_visible = same_org.as_ref().is_some_and(|row| {
         can_view(
             Sharing::from_tier(&row.tier),
@@ -421,38 +333,43 @@ pub(crate) async fn version_target(
     if same_org_visible {
         return Ok(select_version_target(same_org, None, viewer));
     }
-    let other_org = database
-        .prepare("SELECT row_id, org_id, content_hash, current_version, user_id, tier, edit_access, title, description FROM artifacts WHERE id = ? AND tier = 'public' AND edit_access = 'edit' AND revoked_at IS NULL ORDER BY row_id LIMIT 1")
-        .bind(&[JsValue::from_str(artifact_id)])?
-        .first::<LiveArtifactRow>(None)
+    if regulated_mode_enabled(env) {
+        return Ok(None);
+    }
+    let other_org = env
+        .db()
+        .query_first::<LiveArtifactRow>(
+            SqlStatement::new(
+                "SELECT row_id, org_id, content_hash, current_version, user_id, tier, tier AS stored_tier, edit_access, title, description FROM artifacts WHERE id = ? AND tier = 'public' AND edit_access = 'edit' AND revoked_at IS NULL ORDER BY row_id LIMIT 1",
+            )
+            .bind_str(artifact_id),
+        )
         .await?;
     Ok(select_version_target(None, other_org, viewer))
 }
 
 const VERSION_COLUMNS: &str = "id, version, created_at, created_by, agent, repo_url, commit_sha, title, description, content_hash, manifest, entrypoint, provenance, restored_from";
 
-pub(crate) async fn get_version(path: &str, req: &Request, env: &Env) -> Result<Response> {
+pub(crate) async fn get_version<E: EngineEnv>(
+    path: &str,
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
     let Some((artifact_id, version, restore)) = parse_version_path(path) else {
         return not_found_response();
     };
     if restore {
         return not_found_response();
     }
-    let authorization = req.headers().get("Authorization")?;
-    let credential =
-        match require_org_scope(authorization.as_deref(), env, "artifacts:read").await? {
-            Ok(credential) => credential,
-            Err(refusal) => return Ok(refusal),
-        };
-    let storage =
-        store::D1R2ArtifactStore::new(env.d1("ARTIFACTS_DB")?, env.bucket("ARTIFACTS_BUCKET")?);
-    let Some(artifact) = live_artifact(&storage.database, &credential.org_id, artifact_id).await?
-    else {
+    let authorization = req.header("Authorization");
+    let credential = match require_org_scope(authorization, env, "artifacts:read").await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
+    let Some(artifact) = live_artifact(env, &credential.org_id, artifact_id).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
-    // Org first (the lookup is scoped to the credential's org), then
-    // visibility. A private artifact this member cannot view is the same 404,
-    // never 403.
     let viewer = Viewer::from_credential(&credential);
     if !can_view(
         Sharing::from_tier(&artifact.tier),
@@ -467,20 +384,20 @@ pub(crate) async fn get_version(path: &str, req: &Request, env: &Env) -> Result<
     }
 }
 
-async fn list_versions(
-    storage: &store::D1R2ArtifactStore,
+async fn list_versions<D: SqlDb, B: BlobStore>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
     artifact_id: &str,
     artifact: &LiveArtifactRow,
-) -> Result<Response> {
+) -> EngineResult<EngineResponse> {
     let rows = storage
         .database
-        .prepare(format!(
-            "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND expires_at IS NULL ORDER BY version DESC"
-        ))
-        .bind(&[JsValue::from_str(&artifact.row_id)])?
-        .all()
-        .await?
-        .results::<VersionRow>()?;
+        .query_all::<VersionRow>(
+            SqlStatement::new(format!(
+                "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND expires_at IS NULL ORDER BY version DESC"
+            ))
+            .bind_str(&artifact.row_id),
+        )
+        .await?;
     let current_version = artifact.current_version.max(1) as u32;
     let versions = rows
         .iter()
@@ -490,64 +407,56 @@ async fn list_versions(
         build_version_list(artifact_id, current_version, versions),
         200,
     )
-    .into_worker_response()
+    .into_response()
 }
 
-/// One completed version. A pending version is not yet part of history, so it
-/// reads as missing.
-pub(crate) async fn load_version(
-    database: &worker::D1Database,
+pub(crate) async fn load_version<D: SqlDb>(
+    database: &D,
     row_id: &str,
     version: u32,
-) -> Result<Option<VersionRow>> {
+) -> EngineResult<Option<VersionRow>> {
     database
-        .prepare(format!(
-            "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND version = ? AND expires_at IS NULL LIMIT 1"
-        ))
-        .bind(&[
-            JsValue::from_str(row_id),
-            JsValue::from_f64(version as f64),
-        ])?
-        .first::<VersionRow>(None)
+        .query_first::<VersionRow>(
+            SqlStatement::new(format!(
+                "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND version = ? AND expires_at IS NULL LIMIT 1"
+            ))
+            .bind_str(row_id)
+            .bind_i64(version as i64),
+        )
         .await
+        .map_err(Into::into)
 }
 
-async fn get_one_version(
-    storage: &store::D1R2ArtifactStore,
+async fn get_one_version<D: SqlDb, B: BlobStore>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
     version: u32,
     artifact: &LiveArtifactRow,
-) -> Result<Response> {
-    let Some(row) = load_version(&storage.database, &artifact.row_id, version).await? else {
+) -> EngineResult<EngineResponse> {
+    let Some(row) = load_version(storage.database, &artifact.row_id, version).await? else {
         return json_error(ErrorCode::VersionNotFound, "Version not found.", 404);
     };
     let current_version = artifact.current_version.max(1) as u32;
-    JsonResponseDefinition::json(build_artifact_version(&row, current_version), 200)
-        .into_worker_response()
+    JsonResponseDefinition::json(build_artifact_version(&row, current_version), 200).into_response()
 }
 
-pub(crate) async fn post_version(
+pub(crate) async fn post_version<E: EngineEnv>(
     path: &str,
-    req: &mut Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
     let Some((artifact_id, version, restore)) = parse_version_path(path) else {
         return not_found_response();
     };
     match (version, restore) {
-        (None, false) => create_version(artifact_id, req, env, ctx).await,
-        (Some(number), true) => restore_version(artifact_id, number, req, env, ctx).await,
+        (None, false) => create_version(artifact_id, req, env).await,
+        (Some(number), true) => restore_version(artifact_id, number, req, env).await,
         _ => not_found_response(),
     }
 }
 
-/// Required version metadata fields, matching the create body apart from the
-/// tier/mode (a version never changes the artifact's sharing tier). Title and
-/// description are optional: when omitted, the live artifact's values are kept
-/// (RUB-515).
 const VERSION_METADATA_FIELDS: [&str; 3] = ["thumbnail", "preview_blurred", "provenance"];
 
-fn manifest_error_response(code: ErrorCode) -> Result<Response> {
+fn manifest_error_response(code: ErrorCode) -> EngineResult<EngineResponse> {
     let message = match code {
         ErrorCode::EntrypointMissing => "The manifest entrypoint is missing.",
         ErrorCode::InvalidPath => "The manifest contains an invalid path.",
@@ -564,18 +473,16 @@ fn manifest_error_response(code: ErrorCode) -> Result<Response> {
     json_error(code, message, status)
 }
 
-async fn create_version(
+async fn create_version<E: EngineEnv>(
     artifact_id: &str,
-    req: &mut Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
-    let authorization = req.headers().get("Authorization")?;
-    let credential =
-        match require_org_scope(authorization.as_deref(), env, "artifacts:deploy").await? {
-            Ok(credential) => credential,
-            Err(refusal) => return Ok(refusal),
-        };
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
+    let authorization = req.header("Authorization");
+    let credential = match require_org_scope(authorization, env, "artifacts:deploy").await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
     if !check_and_increment_rate_limit(env, &credential.token_id).await? {
         return json_error(
             ErrorCode::RateLimited,
@@ -602,12 +509,10 @@ async fn create_version(
         Ok(value) => value,
         Err(code) => return manifest_error_response(code),
     };
-    let storage =
-        store::D1R2ArtifactStore::new(env.d1("ARTIFACTS_DB")?, env.bucket("ARTIFACTS_BUCKET")?);
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
     let org = credential.org_id.clone();
-    // Spec 20: a version may declare a database only where it is released.
     if manifest.db.is_some()
-        && !crate::artifact_db_routes::db_enabled_for_org(&storage.database, env, &org).await?
+        && !crate::artifact_db_routes::db_enabled_for_org(storage.database, env, &org).await?
     {
         return json_error(
             ErrorCode::Forbidden,
@@ -616,12 +521,7 @@ async fn create_version(
         );
     }
     let viewer = Viewer::from_credential(&credential);
-    // Org first: the artifact's own org wins, then a live Public + edit
-    // artifact of another org (same_org = false). A non-public artifact of
-    // another org is indistinguishable from a missing one (404).
-    let Some((artifact, same_org)) =
-        version_target(&storage.database, &org, artifact_id, &viewer).await?
-    else {
+    let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
     let artifact_org = artifact.org_id.clone();
@@ -641,17 +541,22 @@ async fn create_version(
             403,
         );
     }
-    // Spec 20: a version that leaves `db` out keeps the artifact's declaration,
-    // so an agent editing the page cannot take the database offline by
-    // forgetting it. `"db": null` turns it off. The hash is recomputed over
-    // the manifest that is actually stored, so an unchanged republish still
-    // matches the current content and stays a no-op.
+    if !manifest.external_origins.is_empty()
+        && !crate::artifact_routes::external_origins_allowed(storage.database, env, &artifact_org)
+            .await?
+    {
+        return json_error(
+            ErrorCode::ExternalOriginsDisabled,
+            "External origins are disabled for this workspace.",
+            403,
+        );
+    }
     let db_key_in_request = raw.pointer("/manifest/db").is_some();
     let (manifest, bundle_hash) = if db_key_in_request {
         (manifest, bundle_hash)
     } else {
         let previous =
-            crate::artifact_db_routes::current_db_manifest(&storage.database, &artifact.row_id)
+            crate::artifact_db_routes::current_db_manifest(storage.database, &artifact.row_id)
                 .await?;
         match crate::artifact_db::db_for_version(false, manifest.db.clone(), previous) {
             Some(db) => {
@@ -665,12 +570,6 @@ async fn create_version(
     };
     let content_hash = bundle_hash.as_str();
     let declared = quota::declared_bytes(manifest.files.iter().map(|file| file.size_bytes));
-    // The bundle lock serialises same-content creates; the per-artifact lock
-    // serialises version-numbering and promotion for this artifact; the org
-    // lock serialises the quota check with the insert (RUB-465). Manifest
-    // content hashes join them so a concurrent hard-delete cannot observe
-    // ref_count 0 and remove R2 bytes this version is about to claim
-    // (RUB-464). All keys go through one acquire_content_locks call.
     let mut lock_keys: Vec<String> = manifest
         .files
         .iter()
@@ -682,12 +581,10 @@ async fn create_version(
     let locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return retryable_contention_response(),
-        Err(error) => return Err(worker::Error::RustError(error.to_string())),
+        Err(error) => return Err(EngineError::new(error.to_string())),
     };
-    // The quota gate is the artifact's org, not the editor's: the bytes land in
-    // the owning org's storage. Checked under the org lock.
     if let Some(refusal) = quota_refusal(
-        &storage.database,
+        storage.database,
         env,
         &artifact_org,
         declared,
@@ -701,7 +598,23 @@ async fn create_version(
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     let upload_expires_at =
         (Utc::now() + chrono::Duration::hours(1)).to_rfc3339_opts(SecondsFormat::Secs, true);
-    let operation: Result<Response> = async {
+    let dialect = storage.dialect();
+    let insert_user = pick_sql(
+        dialect,
+        "INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)",
+        "INSERT INTO users (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+    );
+    let insert_blob = pick_sql(
+        dialect,
+        "INSERT OR IGNORE INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?)",
+        "INSERT INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT DO NOTHING",
+    );
+    let upsert_version_file = pick_sql(
+        dialect,
+        "INSERT OR REPLACE INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id, path) DO UPDATE SET content_hash = EXCLUDED.content_hash, content_type = EXCLUDED.content_type, size_bytes = EXCLUDED.size_bytes",
+    );
+    let operation: EngineResult<EngineResponse> = async {
         let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
         if content_hash == artifact.content_hash {
             return JsonResponseDefinition::json(
@@ -717,13 +630,16 @@ async fn create_version(
                 ),
                 200,
             )
-            .into_worker_response();
+            .into_response();
         }
         let highest = storage
             .database
-            .prepare("SELECT COALESCE(MAX(version), 0) AS highest FROM artifact_versions WHERE artifact_row_id = ?")
-            .bind(&[JsValue::from_str(&artifact.row_id)])?
-            .first::<HighestVersionRow>(None)
+            .query_first::<HighestVersionRow>(
+                SqlStatement::new(
+                    "SELECT COALESCE(MAX(version), 0) AS highest FROM artifact_versions WHERE artifact_row_id = ?",
+                )
+                .bind_str(&artifact.row_id),
+            )
             .await?
             .map(|row| row.highest)
             .unwrap_or(0);
@@ -734,14 +650,14 @@ async fn create_version(
                 storage
                     .blob_reusable_in_org(&artifact_org, &file.sha256, file.size_bytes)
                     .await
-                    .map_err(|error| worker::Error::RustError(error.to_string()))?,
+                    .map_err(|error| EngineError::new(error.to_string()))?,
             );
         }
         let missing_files = missing_manifest_files(&manifest, &present);
-        let expires_value = if missing_files.is_empty() {
-            JsValue::null()
+        let expires_opt = if missing_files.is_empty() {
+            None
         } else {
-            JsValue::from_str(&upload_expires_at)
+            Some(upload_expires_at.as_str())
         };
         let version_id = Uuid::new_v4().simple().to_string();
         let manifest_json = serde_json::to_string(&manifest)?;
@@ -753,8 +669,6 @@ async fn create_version(
         let agent = provenance.get("agent").and_then(Value::as_str);
         let repo_url = provenance.get("repo_url").and_then(Value::as_str);
         let commit_sha = provenance.get("commit_sha").and_then(Value::as_str);
-        // Omitted title/description keep the live artifact's values so a
-        // version publish that only changes content does not wipe metadata.
         let title = coalesce_clipped_text(
             raw.get("title"),
             crate::validation::MAX_TITLE_CHARS,
@@ -766,86 +680,65 @@ async fn create_version(
             artifact.description.as_deref(),
         );
         let mut statements = vec![
-            storage
-                .database
-                .prepare("INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)")
-                .bind(&[
-                    JsValue::from_str(&credential.user_id),
-                    JsValue::from_str(&now),
-                ])?,
-            storage
-                .database
-                .prepare("INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)")
-                .bind(&[
-                    JsValue::from_str(&version_id),
-                    JsValue::from_str(&artifact.row_id),
-                    JsValue::from_f64(version as f64),
-                    JsValue::from_str(&now),
-                    JsValue::from_str(content_hash),
-                    JsValue::from_str(&manifest.entrypoint),
-                    JsValue::from_str(&manifest_json),
-                    title.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    description.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    JsValue::from_str(&credential.user_id),
-                    agent.map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    repo_url.map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    commit_sha.map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    JsValue::from_str(&provenance_json),
-                    expires_value.clone(),
-                ])?,
+            SqlStatement::new(insert_user)
+                .bind_str(&credential.user_id)
+                .bind_str(&now),
+            SqlStatement::new(
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+            )
+            .bind_str(&version_id)
+            .bind_str(&artifact.row_id)
+            .bind_i64(version as i64)
+            .bind_str(&now)
+            .bind_str(content_hash)
+            .bind_str(&manifest.entrypoint)
+            .bind_str(&manifest_json)
+            .bind_opt_str(title.as_deref())
+            .bind_opt_str(description.as_deref())
+            .bind_str(&credential.user_id)
+            .bind_opt_str(agent)
+            .bind_opt_str(repo_url)
+            .bind_opt_str(commit_sha)
+            .bind_str(&provenance_json)
+            .bind_opt_str(expires_opt),
         ];
-        // F3: a cross-org write re-checks at write time that the target is
-        // still public + edit. The conditional insert aborts the whole batch
-        // when it is not, before any part of the write lands.
         if let Some(condition) = cross_org_write_guard(same_org) {
-            statements.insert(
-                0,
-                cross_org_guard_statement(&storage.database, &artifact.row_id, &now, condition)?,
-            );
+            statements.insert(0, cross_org_guard_statement(&artifact.row_id, &now, condition));
         }
         for (file, is_present) in manifest.files.iter().zip(present.iter().copied()) {
             statements.push(
-                storage
-                    .database
-                    .prepare("INSERT OR IGNORE INTO blobs (content_hash, size_bytes, content_type, ref_count, created_at) VALUES (?, ?, ?, 0, ?)")
-                    .bind(&[
-                        JsValue::from_str(&file.sha256),
-                        JsValue::from_f64(file.size_bytes as f64),
-                        JsValue::from_str(&file.content_type),
-                        JsValue::from_str(&now),
-                    ])?,
+                SqlStatement::new(insert_blob)
+                    .bind_str(&file.sha256)
+                    .bind_i64(file.size_bytes as i64)
+                    .bind_str(&file.content_type)
+                    .bind_str(&now),
             );
             statements.push(
-                storage
-                    .database
-                    .prepare("UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?")
-                    .bind(&[JsValue::from_str(&file.sha256)])?,
+                SqlStatement::new(
+                    "UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?",
+                )
+                .bind_str(&file.sha256),
             );
             if is_present {
                 statements.push(
-                    storage
-                        .database
-                        .prepare("INSERT OR REPLACE INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)")
-                        .bind(&[
-                            JsValue::from_str(&version_id),
-                            JsValue::from_str(&file.path),
-                            JsValue::from_str(&file.sha256),
-                            JsValue::from_str(&file.content_type),
-                            JsValue::from_f64(file.size_bytes as f64),
-                        ])?,
+                    SqlStatement::new(upsert_version_file)
+                        .bind_str(&version_id)
+                        .bind_str(&file.path)
+                        .bind_str(&file.sha256)
+                        .bind_str(&file.content_type)
+                        .bind_i64(file.size_bytes as i64),
                 );
             }
         }
         if missing_files.is_empty() {
             statements.extend(promotion_statements(
-                &storage.database,
                 &artifact.row_id,
                 &version_id,
                 version,
                 artifact.current_version.max(1) as u32,
                 &now,
                 !same_org,
-            )?);
+            ));
         }
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
@@ -859,11 +752,10 @@ async fn create_version(
                     409,
                 );
             }
-            return Err(worker::Error::RustError(message));
+            return Err(EngineError::new(message));
         }
         if missing_files.is_empty() {
             emit_artifact_version_created(
-                ctx,
                 env,
                 &artifact_org,
                 artifact_id,
@@ -873,35 +765,39 @@ async fn create_version(
                 &credential.user_id,
             );
         }
-        // `created` means "brand-new artifact", not "this request inserted a
-        // version row". Version publishes always report false (RUB-516); HTTP
-        // 201 still tells callers a new version was written vs a 200 no-op.
         JsonResponseDefinition::json(
-            build_version_response(artifact_id, &base_url, version, false, missing_files, tier, sharing, title.as_deref()),
+            build_version_response(
+                artifact_id,
+                &base_url,
+                version,
+                false,
+                missing_files,
+                tier,
+                sharing,
+                title.as_deref(),
+            ),
             201,
         )
-        .into_worker_response()
+        .into_response()
     }
     .await;
     let release_result = storage.release_content_locks(&locks).await;
     let response = operation?;
-    release_result.map_err(|error| worker::Error::RustError(error.to_string()))?;
+    release_result.map_err(|error| EngineError::new(error.to_string()))?;
     Ok(response)
 }
 
-async fn restore_version(
+async fn restore_version<E: EngineEnv>(
     artifact_id: &str,
     source_version: u32,
-    req: &mut Request,
-    env: &Env,
-    ctx: &worker::Context,
-) -> Result<Response> {
-    let authorization = req.headers().get("Authorization")?;
-    let credential =
-        match require_org_scope(authorization.as_deref(), env, "artifacts:deploy").await? {
-            Ok(credential) => credential,
-            Err(refusal) => return Ok(refusal),
-        };
+    req: &EngineRequest,
+    env: &E,
+) -> EngineResult<EngineResponse> {
+    let authorization = req.header("Authorization");
+    let credential = match require_org_scope(authorization, env, "artifacts:deploy").await? {
+        Ok(credential) => credential,
+        Err(refusal) => return Ok(refusal),
+    };
     if !check_and_increment_rate_limit(env, &credential.token_id).await? {
         return json_error(
             ErrorCode::RateLimited,
@@ -909,13 +805,10 @@ async fn restore_version(
             429,
         );
     }
-    let storage =
-        store::D1R2ArtifactStore::new(env.d1("ARTIFACTS_DB")?, env.bucket("ARTIFACTS_BUCKET")?);
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
     let org = credential.org_id.clone();
     let viewer = Viewer::from_credential(&credential);
-    let Some((artifact, same_org)) =
-        version_target(&storage.database, &org, artifact_id, &viewer).await?
-    else {
+    let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
     let artifact_org = artifact.org_id.clone();
@@ -935,26 +828,16 @@ async fn restore_version(
             403,
         );
     }
-    // Source must be read under the artifact lock before we know which content
-    // hashes to hold for the refcount bumps (RUB-464).
     let artifact_only = match storage
         .acquire_content_locks(&[artifact_lock_key(&artifact.row_id)])
         .await
     {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return retryable_contention_response(),
-        Err(error) => return Err(worker::Error::RustError(error.to_string())),
+        Err(error) => return Err(EngineError::new(error.to_string())),
     };
-    let source = match storage
-        .database
-        .prepare(format!(
-            "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND version = ? AND expires_at IS NULL LIMIT 1"
-        ))
-        .bind(&[
-            JsValue::from_str(&artifact.row_id),
-            JsValue::from_f64(source_version as f64),
-        ]) {
-        Ok(statement) => statement.first::<VersionRow>(None).await?,
+    let source = match load_version(storage.database, &artifact.row_id, source_version).await {
+        Ok(value) => value,
         Err(error) => {
             let _ = storage.release_content_locks(&artifact_only).await;
             return Err(error);
@@ -968,12 +851,10 @@ async fn restore_version(
         Ok(manifest) => manifest,
         Err(error) => {
             let _ = storage.release_content_locks(&artifact_only).await;
-            return Err(worker::Error::RustError(error.to_string()));
+            return Err(EngineError::new(error.to_string()));
         }
     };
     let _ = storage.release_content_locks(&artifact_only).await;
-    // Re-acquire artifact + every source hash in one sorted set before any
-    // refcount change so a concurrent hard-delete cannot drop the blob.
     let mut lock_keys: Vec<String> = source_manifest
         .files
         .iter()
@@ -983,24 +864,19 @@ async fn restore_version(
     let locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return retryable_contention_response(),
-        Err(error) => return Err(worker::Error::RustError(error.to_string())),
+        Err(error) => return Err(EngineError::new(error.to_string())),
     };
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-    let operation: Result<Response> = async {
+    let insert_user = pick_sql(
+        storage.dialect(),
+        "INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)",
+        "INSERT INTO users (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+    );
+    let operation: EngineResult<EngineResponse> = async {
         let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
-        // Re-validate the source is still live under the full lock set.
-        let source_alive = storage
-            .database
-            .prepare(format!(
-                "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_row_id = ? AND version = ? AND expires_at IS NULL LIMIT 1"
-            ))
-            .bind(&[
-                JsValue::from_str(&artifact.row_id),
-                JsValue::from_f64(source_version as f64),
-            ])?
-            .first::<VersionRow>(None)
-            .await?;
-        let Some(source) = source_alive else {
+        let Some(source) =
+            load_version(storage.database, &artifact.row_id, source_version).await?
+        else {
             return json_error(ErrorCode::VersionNotFound, "Version not found.", 404);
         };
         if source.content_hash == artifact.content_hash {
@@ -1017,77 +893,68 @@ async fn restore_version(
                 ),
                 200,
             )
-            .into_worker_response();
+            .into_response();
         }
         let highest = storage
             .database
-            .prepare("SELECT COALESCE(MAX(version), 0) AS highest FROM artifact_versions WHERE artifact_row_id = ?")
-            .bind(&[JsValue::from_str(&artifact.row_id)])?
-            .first::<HighestVersionRow>(None)
+            .query_first::<HighestVersionRow>(
+                SqlStatement::new(
+                    "SELECT COALESCE(MAX(version), 0) AS highest FROM artifact_versions WHERE artifact_row_id = ?",
+                )
+                .bind_str(&artifact.row_id),
+            )
             .await?
             .map(|row| row.highest)
             .unwrap_or(0);
         let version = next_version(u32::try_from(highest).ok());
         let version_id = Uuid::new_v4().simple().to_string();
         let mut statements = vec![
-            storage
-                .database
-                .prepare("INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)")
-                .bind(&[
-                    JsValue::from_str(&credential.user_id),
-                    JsValue::from_str(&now),
-                ])?,
-            storage
-                .database
-                .prepare("INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)")
-                .bind(&[
-                    JsValue::from_str(&version_id),
-                    JsValue::from_str(&artifact.row_id),
-                    JsValue::from_f64(version as f64),
-                    JsValue::from_str(&now),
-                    JsValue::from_str(&source.content_hash),
-                    source.entrypoint.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    JsValue::from_str(&source.manifest),
-                    source.title.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    source.description.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    JsValue::from_str(&credential.user_id),
-                    source.agent.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    source.repo_url.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    source.commit_sha.as_deref().map(JsValue::from_str).unwrap_or_else(JsValue::null),
-                    JsValue::from_str(&source.provenance),
-                    JsValue::from_f64(source.version as f64),
-                ])?,
-            storage
-                .database
-                .prepare("INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) SELECT ?, path, content_hash, content_type, size_bytes FROM version_files WHERE version_id = ?")
-                .bind(&[
-                    JsValue::from_str(&version_id),
-                    JsValue::from_str(&source.id),
-                ])?,
+            SqlStatement::new(insert_user)
+                .bind_str(&credential.user_id)
+                .bind_str(&now),
+            SqlStatement::new(
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            )
+            .bind_str(&version_id)
+            .bind_str(&artifact.row_id)
+            .bind_i64(version as i64)
+            .bind_str(&now)
+            .bind_str(&source.content_hash)
+            .bind_opt_str(source.entrypoint.as_deref())
+            .bind_str(&source.manifest)
+            .bind_opt_str(source.title.as_deref())
+            .bind_opt_str(source.description.as_deref())
+            .bind_str(&credential.user_id)
+            .bind_opt_str(source.agent.as_deref())
+            .bind_opt_str(source.repo_url.as_deref())
+            .bind_opt_str(source.commit_sha.as_deref())
+            .bind_str(&source.provenance)
+            .bind_i64(source.version),
+            SqlStatement::new(
+                "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) SELECT ?, path, content_hash, content_type, size_bytes FROM version_files WHERE version_id = ?",
+            )
+            .bind_str(&version_id)
+            .bind_str(&source.id),
         ];
         if let Some(condition) = cross_org_write_guard(same_org) {
-            statements.insert(
-                0,
-                cross_org_guard_statement(&storage.database, &artifact.row_id, &now, condition)?,
-            );
+            statements.insert(0, cross_org_guard_statement(&artifact.row_id, &now, condition));
         }
         for file in &source_manifest.files {
             statements.push(
-                storage
-                    .database
-                    .prepare("UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?")
-                    .bind(&[JsValue::from_str(&file.sha256)])?,
+                SqlStatement::new(
+                    "UPDATE blobs SET ref_count = ref_count + 1 WHERE content_hash = ?",
+                )
+                .bind_str(&file.sha256),
             );
         }
         statements.extend(promotion_statements(
-            &storage.database,
             &artifact.row_id,
             &version_id,
             version,
             artifact.current_version.max(1) as u32,
             &now,
             !same_org,
-        )?);
+        ));
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
@@ -1100,10 +967,9 @@ async fn restore_version(
                     409,
                 );
             }
-            return Err(worker::Error::RustError(message));
+            return Err(EngineError::new(message));
         }
         emit_artifact_version_created(
-            ctx,
             env,
             &artifact_org,
             artifact_id,
@@ -1113,15 +979,24 @@ async fn restore_version(
             &credential.user_id,
         );
         JsonResponseDefinition::json(
-            build_version_response(artifact_id, &base_url, version, false, Vec::new(), tier, sharing, source.title.as_deref()),
+            build_version_response(
+                artifact_id,
+                &base_url,
+                version,
+                false,
+                Vec::new(),
+                tier,
+                sharing,
+                source.title.as_deref(),
+            ),
             201,
         )
-        .into_worker_response()
+        .into_response()
     }
     .await;
     let release_result = storage.release_content_locks(&locks).await;
     let response = operation?;
-    release_result.map_err(|error| worker::Error::RustError(error.to_string()))?;
+    release_result.map_err(|error| EngineError::new(error.to_string()))?;
     Ok(response)
 }
 
@@ -1176,7 +1051,6 @@ mod tests {
             role: "member",
             scope: None,
         };
-        // A pre-owner (NULL) legacy artifact: anyone in the org may publish.
         assert!(decide_version_publish(
             Sharing::Private,
             EditAccess::View,
@@ -1184,8 +1058,6 @@ mod tests {
             &member_b,
             true
         ));
-        // Owned: only the owner, even on a team + edit artifact for a different
-        // member until edit access is granted.
         assert!(decide_version_publish(
             Sharing::Private,
             EditAccess::Edit,
@@ -1200,7 +1072,6 @@ mod tests {
             &member_b,
             true
         ));
-        // Team + edit: another member may publish; view alone does not.
         assert!(decide_version_publish(
             Sharing::Team,
             EditAccess::Edit,
@@ -1241,6 +1112,7 @@ mod tests {
                 current_version: 1,
                 user_id: Some("owner".to_string()),
                 tier: tier.to_string(),
+                stored_tier: tier.to_string(),
                 edit_access: edit_access.to_string(),
                 title: Some("Kept title".to_string()),
                 description: Some("Kept description".to_string()),
@@ -1257,7 +1129,6 @@ mod tests {
         let stranger = viewer("stranger", "member");
         let admin = viewer("stranger", "admin");
 
-        // The credential's own row wins over another org's public + edit row.
         let (chosen, same_org) = select_version_target(
             Some(row("acme", "secure", "edit")),
             Some(row("other", "public", "edit")),
@@ -1267,21 +1138,15 @@ mod tests {
         assert!(same_org);
         assert_eq!(chosen.org_id, "acme");
 
-        // A same-org private artifact the caller cannot view is dropped, so
-        // the write answers the same 404 as a missing artifact (F1).
         assert!(
-            select_version_target(Some(row("acme", "private", "edit")), None, &stranger,).is_none()
-        );
-        // The owner and an org admin can still see it and reach the 403 that
-        // only applies to a viewable artifact.
-        assert!(
-            select_version_target(Some(row("acme", "private", "edit")), None, &owner,).is_some()
+            select_version_target(Some(row("acme", "private", "edit")), None, &stranger).is_none()
         );
         assert!(
-            select_version_target(Some(row("acme", "private", "edit")), None, &admin,).is_some()
+            select_version_target(Some(row("acme", "private", "edit")), None, &owner).is_some()
         );
-        // Dropping the unviewable same-org row still allows the deliberate
-        // cross-org public + edit fall-through.
+        assert!(
+            select_version_target(Some(row("acme", "private", "edit")), None, &admin).is_some()
+        );
         let (chosen, same_org) = select_version_target(
             Some(row("acme", "private", "edit")),
             Some(row("other", "public", "edit")),
@@ -1291,14 +1156,12 @@ mod tests {
         assert!(!same_org);
         assert_eq!(chosen.org_id, "other");
 
-        // Another org's public + edit row is usable.
         let (chosen, same_org) =
             select_version_target(None, Some(row("other", "public", "edit")), &stranger)
                 .expect("public + edit is cross-org writable");
         assert!(!same_org);
         assert_eq!(chosen.org_id, "other");
 
-        // Any other combination is invisible, never a distinguishable refusal.
         for (tier, edit_access) in [
             ("secure", "edit"),
             ("public", "view"),
@@ -1316,14 +1179,11 @@ mod tests {
 
     #[test]
     fn cross_org_write_guard_requires_public_edit_at_write_time() {
-        // A same-org write keeps its own permission rule.
         assert!(cross_org_write_guard(true).is_none());
-        // A cross-org write re-checks the row in the write itself.
         let guard = cross_org_write_guard(false).expect("cross-org writes carry a guard");
         assert!(guard.contains("tier = 'public'"), "{guard}");
         assert!(guard.contains("edit_access = 'edit'"), "{guard}");
         assert!(guard.contains("revoked_at IS NULL"), "{guard}");
-        // The pure rule the guard encodes: only Public + edit is cross-org.
         assert!(cross_org_edit_allowed(Sharing::Public, EditAccess::Edit));
         for (sharing, edit_access) in [
             (Sharing::Private, EditAccess::Edit),
@@ -1339,6 +1199,9 @@ mod tests {
     fn cross_org_guard_violations_are_recognised() {
         assert!(is_cross_org_guard_violation(
             "NOT NULL constraint failed: artifact_versions.version"
+        ));
+        assert!(is_cross_org_guard_violation(
+            "null value in column \"version\" of relation \"artifact_versions\" violates not-null constraint"
         ));
         assert!(!is_cross_org_guard_violation(
             "UNIQUE constraint failed: artifact_versions.artifact_row_id, artifact_versions.version"
@@ -1367,6 +1230,10 @@ mod tests {
         assert!(is_version_conflict(
             "UNIQUE constraint failed: artifact_versions.artifact_row_id, artifact_versions.version"
         ));
+        assert!(is_version_conflict(
+            "duplicate key value violates unique constraint \"artifact_versions_artifact_row_id_version_key\""
+        ));
+        assert!(is_version_conflict("23505 on artifact_versions"));
         assert!(!is_version_conflict(
             "UNIQUE constraint failed: artifacts.id"
         ));
@@ -1375,8 +1242,6 @@ mod tests {
 
     #[test]
     fn omitted_title_and_description_coalesce_from_live_artifact() {
-        // The create_version bind path uses coalesce_clipped_text against the
-        // live row. A body without those keys must keep prior D1 values.
         let live = LiveArtifactRow {
             row_id: "row-1".to_string(),
             org_id: "acme".to_string(),
@@ -1384,6 +1249,7 @@ mod tests {
             current_version: 1,
             user_id: Some("owner".to_string()),
             tier: "secure".to_string(),
+            stored_tier: "secure".to_string(),
             edit_access: "edit".to_string(),
             title: Some("Kept title".to_string()),
             description: Some("Kept description".to_string()),
@@ -1394,8 +1260,6 @@ mod tests {
             "provenance": {},
             "manifest": {"entrypoint": "index.html", "files": []}
         });
-        assert!(!body.as_object().unwrap().contains_key("title"));
-        assert!(!body.as_object().unwrap().contains_key("description"));
         assert_eq!(
             coalesce_clipped_text(body.get("title"), 200, live.title.as_deref()),
             Some("Kept title".to_string())
