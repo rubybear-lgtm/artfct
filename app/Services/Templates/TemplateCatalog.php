@@ -307,7 +307,6 @@ final class TemplateCatalog
             $validString = is_string($kept) && in_array($kept, ['html', 'files', 'database'], true);
             $validMap = is_array($kept)
                 && ! array_is_list($kept)
-                && $kept !== []
                 && array_diff(array_keys($kept), ['files', 'database']) === [];
             if (! $validString && ! $validMap) {
                 $errors[] = "Template [{$key}] template.json `content_kept_in` must be `html`, `files`, `database`, or an object with `files` and/or `database` lists.";
