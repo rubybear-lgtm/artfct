@@ -1,8 +1,8 @@
 name: IndexNow
 
 # Submits the canonical sitemap URLs to IndexNow after a production release.
-# Failures never block the release: continue-on-error and the artisan command
-# exit 0 by default unless --strict is passed.
+# Failures never block the release (continue-on-error). Real submits pass
+# --strict so IndexNow HTTP/network rejections fail the step visibly.
 #
 # One source of truth for overrides: optional GitHub repository variables
 # INDEXNOW_KEY / INDEXNOW_ENABLED (public; the key is not a secret). When set,
@@ -189,6 +189,9 @@ jobs:
           else
             # Defense in depth after the curl poll: refuse to submit unless
             # keyLocation still returns the exact key (brief wait for races).
-            args+=(--require-live-key --live-key-wait=60)
+            # --strict makes HTTP/network rejections fail this step so the
+            # Actions UI shows them; continue-on-error on the job keeps the
+            # release green.
+            args+=(--require-live-key --live-key-wait=60 --strict)
           fi
           php artisan indexnow:ping "${args[@]}"
