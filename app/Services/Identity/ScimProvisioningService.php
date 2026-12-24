@@ -99,9 +99,7 @@ final class ScimProvisioningService
 
         $user = $identity->user;
 
-        $revokeUserSessions = ! $this->hasOtherMembership($user, except: $team);
-
-        if (! $this->tokenRevoker->revokeForMember($team, $user, revokeUserSessions: $revokeUserSessions)) {
+        if (! $this->tokenRevoker->revokeForMember($team, $user)) {
             return false;
         }
 
@@ -122,7 +120,9 @@ final class ScimProvisioningService
             $this->deactivate($user);
         });
 
-        return true;
+        // A false answer makes the directory send the event again, and the
+        // steps above are safe to repeat.
+        return $this->hasOtherMembership($user) || $this->tokenRevoker->revokeUserArtifactSessions($user);
     }
 
     /**
@@ -192,11 +192,10 @@ final class ScimProvisioningService
             && $team->domains()->whereNotNull('verified_at')->whereRaw('lower(domain) = ?', [$domain])->exists();
     }
 
-    private function hasOtherMembership(User $user, ?Team $except = null): bool
+    private function hasOtherMembership(User $user): bool
     {
         return Membership::query()
             ->where('user_id', $user->id)
-            ->when($except !== null, fn ($query) => $query->where('team_id', '!=', $except->id))
             ->whereHas('team', fn ($query) => $query->where('is_personal', false))
             ->exists();
     }

@@ -18,6 +18,7 @@ use App\Services\Operator\OperatorAuditLogger;
 use App\Services\Operator\SuppressionCaseService;
 use App\Support\SelfHosted;
 use App\Support\StaffAccess;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -248,10 +249,14 @@ test('scim deprovision revokes both org tokens and user artifact sessions', func
     $this->freezeSecond();
     $revokedJtis = [];
     $userEntry = null;
+    $activeAtCutoff = null;
     Http::fake([
-        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis, &$userEntry) {
+        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis, &$userEntry, &$activeAtCutoff, $user) {
             $revokedJtis[] = $request['jti'];
-            $userEntry = str_starts_with($request['jti'], 'user:') ? $request->data() : $userEntry;
+            if (str_starts_with($request['jti'], 'user:')) {
+                $userEntry = $request->data();
+                $activeAtCutoff = $user->fresh()->deactivated_at === null;
+            }
 
             return Http::response(['revoked' => true], 200);
         },
@@ -260,6 +265,9 @@ test('scim deprovision revokes both org tokens and user artifact sessions', func
     $ok = app(ScimProvisioningService::class)->deprovision($team, 'ext-user-1');
     expect($ok)->toBeTrue();
     expect($revokedJtis)->toContain($token->jti, "user:{$user->id}");
+    // A user who is still active when the cutoff is written could be issued a
+    // link after it.
+    expect($activeAtCutoff)->toBeFalse();
     // What the engine needs to tell what the user held from what they get if they
     // are added back.
     expect($userEntry)->toMatchArray([
@@ -288,6 +296,13 @@ test('scim deprovision fails closed when engine refuses user artifact session re
     ]);
 
     expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-2'))->toBeFalse();
+    expect($user2->fresh()->deactivated_at)->not->toBeNull();
+
+    // The directory sends the event again once the engine is back.
+    Http::swap(new Factory);
+    Http::fake(['https://worker.test/v1/internal/revocations' => Http::response(['revoked' => true])]);
+    expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-2'))->toBeTrue();
+    Http::assertSent(fn (Request $request): bool => $request['jti'] === "user:{$user2->id}");
 });
 
 test('org credentials say when they were issued, which is what outlives a removal', function () {
