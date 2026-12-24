@@ -20,7 +20,7 @@ final class ArtifactGuidance
     /**
      * Topics mirrored word for word in `skills/artfct-{topic}/SKILL.md`.
      * `onboarding` is served by the server only: it branches by host, and the
-     * local `artfct-init` skill is a different thing it points agents to.
+     * local `artfct-init` skill has its own setup flow.
      *
      * @var list<string>
      */

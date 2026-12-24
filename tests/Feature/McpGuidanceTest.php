@@ -1195,7 +1195,10 @@ test('every place that explains private sharing says team admins can open it too
 test('board guidance and template copies require consent', function (string $topic, string $rule) {
     $text = file_get_contents(resource_path("guidance/{$topic}.md"));
 
-    expect($text)->toContain($rule);
+    expect($text)->toContain($rule)
+        ->toContain('Before every write or retry, use `get_artifact`')
+        ->toContain('current `sharing`')
+        ->toContain('stop and ask again');
     foreach (['files', 'skill'] as $directory) {
         expect(file_get_contents(resource_path("templates/{$topic}/{$directory}/SKILL.md")))->toBe($text);
     }
