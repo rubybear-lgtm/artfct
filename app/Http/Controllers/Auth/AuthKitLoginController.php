@@ -43,7 +43,12 @@ class AuthKitLoginController extends Controller
             return $setup->isPending() ? redirect()->route('setup.show') : $this->localSignIn();
         }
 
-        $client = app(AuthKitClientContract::class);
+        // Resolved only here, because without WorkOS settings it throws.
+        return $this->workosSignIn($request, app(AuthKitClientContract::class));
+    }
+
+    private function workosSignIn(Request $request, AuthKitClientContract $client): Response|SymfonyResponse
+    {
         $screenHint = in_array($request->query('screen_hint'), ['sign-up', 'sign-in'], true) ? $request->query('screen_hint') : null;
         $loginHint = filter_var($request->query('login_hint'), FILTER_VALIDATE_EMAIL) ?: null;
         $staffOrganizationId = $request->boolean('staff') ? config('services.workos.staff_organization_id') : null;

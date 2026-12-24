@@ -30,7 +30,12 @@ class AuthKitCallbackController extends Controller
     ): RedirectResponse {
         abort_if(SelfHosted::usesLocalSignIn(), 404);
 
-        $client = app(AuthKitClientContract::class);
+        // Resolved only here, because without WorkOS settings it throws.
+        return $this->completeSignIn($request, $resolver, app(AuthKitClientContract::class));
+    }
+
+    private function completeSignIn(Request $request, IdentityResolver $resolver, AuthKitClientContract $client): RedirectResponse
+    {
         $code = $request->query('code');
 
         abort_if(! is_string($code) || $code === '', 400);
