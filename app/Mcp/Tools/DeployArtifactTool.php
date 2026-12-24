@@ -81,16 +81,6 @@ final class DeployArtifactTool extends Tool
 
     private const DEFAULT_ENTRYPOINT = 'index.html';
 
-    private const CONTENT_TYPES = [
-        'html' => 'text/html; charset=utf-8', 'htm' => 'text/html; charset=utf-8',
-        'md' => 'text/markdown; charset=utf-8', 'markdown' => 'text/markdown; charset=utf-8',
-        'css' => 'text/css', 'js' => 'text/javascript', 'mjs' => 'text/javascript',
-        'json' => 'application/json', 'wasm' => 'application/wasm', 'svg' => 'image/svg+xml',
-        'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif',
-        'webp' => 'image/webp', 'woff' => 'font/woff', 'woff2' => 'font/woff2',
-        'ttf' => 'font/ttf', 'otf' => 'font/otf',
-    ];
-
     private const CONTENT_TYPE = 'text/html; charset=utf-8';
 
     /**
@@ -213,7 +203,9 @@ final class DeployArtifactTool extends Tool
             $totalBytes += strlen($file['bytes']);
         }
         $entryBytes = $files[$entrypoint]['bytes'];
-        $warnings = ArtifactContentWarnings::for($files);
+        $dbGiven = array_key_exists('db', $validated);
+        $dbFragment = $dbGiven && $validated['db'] !== null ? $this->databaseManifest($validated['db']) : null;
+        $warnings = ArtifactContentWarnings::for($files, $dbFragment !== null);
 
         if ($totalBytes < 1 || $totalBytes > ($hasFiles ? self::MAX_BUNDLE_BYTES : self::MAX_HTML_BYTES)) {
             return McpErrorResponse::error($hasFiles ? 'The bundle must be between 1 byte and 8 MB in total.' : 'The HTML payload must be between 1 byte and 1 MB.', 'payload_too_large');
@@ -227,12 +219,12 @@ final class DeployArtifactTool extends Tool
         $title = $titleProvided
             ? ($validated['title'] ?? $this->extractTitle($entryBytes))
             : $this->extractTitle($entryBytes);
+        $fallbackDescription = ExtractionHeuristics::metaContent($entryBytes, 'description')
+            ?? ExtractionHeuristics::metaContent($entryBytes, 'artfct:search')
+            ?? $title;
         $description = $descriptionProvided
-            ? ($validated['description'] ?? $title)
-            : $title;
-
-        $dbGiven = array_key_exists('db', $validated);
-        $dbFragment = $dbGiven && $validated['db'] !== null ? $this->databaseManifest($validated['db']) : null;
+            ? ($validated['description'] ?? $fallbackDescription)
+            : $fallbackDescription;
 
         try {
             $published = app(ArtifactPublisher::class)->publish(new ArtifactPublish(
@@ -446,7 +438,7 @@ final class DeployArtifactTool extends Tool
 
     private function contentTypeFor(string $path): string
     {
-        return self::CONTENT_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream';
+        return ArtifactPublisher::contentTypeFor($path);
     }
 
     /** The sharing a deprecated `tier` alias names, or null when it names none. */
