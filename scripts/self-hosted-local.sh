@@ -68,10 +68,11 @@ up() {
     settings "$(free_port)" "$(free_port)"
 
     # A license is checked against a key built into the app, so this stack runs
-    # a copy of the image that trusts a throwaway key.
+    # a copy of the image that trusts a throwaway key. Each stack has its own key,
+    # so each has its own copy.
     docker build -q -f scripts/self-hosted/test/runner.Dockerfile --target web-test \
-        --build-arg TEST_LICENSE_PUBLIC_KEY="$(setting license TEST_LICENSE_PUBLIC_KEY)" -t artfct-web-test:local scripts/self-hosted/test >/dev/null
-    echo "ARTFCT_WEB_IMAGE=artfct-web-test:local" >>"$STATE/compose.env"
+        --build-arg TEST_LICENSE_PUBLIC_KEY="$(setting license TEST_LICENSE_PUBLIC_KEY)" -t "artfct-web-test:$ARTFCT_PROJECT" scripts/self-hosted/test >/dev/null
+    echo "ARTFCT_WEB_IMAGE=artfct-web-test:$ARTFCT_PROJECT" >>"$STATE/compose.env"
 
     echo "==> Starting"
     compose up -d --wait --quiet-pull
@@ -87,7 +88,7 @@ down() {
 }
 
 build_runners() {
-    docker build -q -f scripts/self-hosted/test/runner.Dockerfile --target suites --build-arg WEB_IMAGE=artfct-web-test:local -t artfct-runner-suites:local scripts/self-hosted/test >/dev/null
+    docker build -q -f scripts/self-hosted/test/runner.Dockerfile --target suites --build-arg "WEB_IMAGE=artfct-web-test:$ARTFCT_PROJECT" -t artfct-runner-suites:local scripts/self-hosted/test >/dev/null
     docker build -q -f scripts/self-hosted/test/runner.Dockerfile --target browser -t artfct-runner-browser:local scripts/self-hosted/test >/dev/null
 }
 
