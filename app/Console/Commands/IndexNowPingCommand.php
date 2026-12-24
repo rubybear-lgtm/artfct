@@ -17,7 +17,7 @@ use Throwable;
  * Submits the canonical public sitemap URLs to IndexNow so Bing and other
  * participating engines learn about adds and updates without waiting on crawl.
  */
-#[Signature('indexnow:ping {--dry-run : Print the payload without submitting} {--force : Allow running outside production or when disabled} {--strict : Exit non-zero on HTTP or network failure} {--url=* : Submit these URLs instead of the full sitemap}')]
+#[Signature('indexnow:ping {--dry-run : Print the payload without submitting} {--force : Allow running outside production or when disabled} {--strict : Exit non-zero on HTTP or network failure} {--require-live-key : Skip submit unless keyLocation already returns this exact key} {--url=* : Submit these URLs instead of the full sitemap}')]
 #[Description('Submit sitemap (or explicit) URLs to IndexNow')]
 class IndexNowPingCommand extends Command
 {
@@ -30,6 +30,7 @@ class IndexNowPingCommand extends Command
         $force = (bool) $this->option('force');
         $dryRun = (bool) $this->option('dry-run');
         $strict = (bool) $this->option('strict');
+        $requireLiveKey = (bool) $this->option('require-live-key');
 
         if (! $force) {
             if (! app()->isProduction()) {
@@ -76,6 +77,14 @@ class IndexNowPingCommand extends Command
         $endpoint = (string) config('services.indexnow.endpoint');
         $chunks = array_chunk($urlList, self::CHUNK_SIZE);
         $failed = false;
+
+        // Post-release CI can finish before Railway serves the new revision.
+        // Never advertise a keyLocation that is not already exact on the live host.
+        if ($requireLiveKey && ! $dryRun && ! $this->liveKeyMatches($keyLocation, $key)) {
+            $this->components->info('Skipping IndexNow: key file not live at '.$keyLocation);
+
+            return self::SUCCESS;
+        }
 
         $this->components->info(sprintf(
             'IndexNow: %d URL(s) in %d chunk(s) for host %s%s',
@@ -137,6 +146,22 @@ class IndexNowPingCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * True when the live host already returns HTTP 200 with the exact key body.
+     * Used so CI never submits a keyLocation that IndexNow would 404.
+     */
+    private function liveKeyMatches(string $keyLocation, string $key): bool
+    {
+        try {
+            $response = Http::timeout(10)->get($keyLocation);
+        } catch (Throwable) {
+            return false;
+        }
+
+        return $response->status() === 200
+            && hash_equals($key, $response->body());
     }
 
     /**

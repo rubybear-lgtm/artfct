@@ -104,6 +104,69 @@ test('indexnow ping --dry-run sends zero HTTP requests', function () {
     Http::assertNothingSent();
 });
 
+test('indexnow ping --require-live-key skips when the key file is not live', function () {
+    $key = '50d96f4c059cd7c2cc3a3478915e491e';
+
+    Http::fake([
+        'artfct.dev/'.$key.'.txt' => Http::response('not-found', 404),
+        'api.indexnow.org/indexnow' => Http::response('', 200),
+    ]);
+
+    $this->artisan('indexnow:ping', [
+        '--force' => true,
+        '--require-live-key' => true,
+        '--url' => ['https://artfct.dev/'],
+    ])
+        ->expectsOutputToContain('Skipping IndexNow: key file not live')
+        ->assertSuccessful();
+
+    Http::assertSent(fn ($request): bool => $request->url() === 'https://artfct.dev/'.$key.'.txt');
+    Http::assertNotSent(fn ($request): bool => $request->url() === 'https://api.indexnow.org/indexnow');
+});
+
+test('indexnow ping --require-live-key skips when the live body does not match', function () {
+    $key = '50d96f4c059cd7c2cc3a3478915e491e';
+
+    Http::fake([
+        'artfct.dev/'.$key.'.txt' => Http::response('different-key-value-here', 200),
+        'api.indexnow.org/indexnow' => Http::response('', 200),
+    ]);
+
+    $this->artisan('indexnow:ping', [
+        '--force' => true,
+        '--require-live-key' => true,
+        '--url' => ['https://artfct.dev/'],
+    ])
+        ->expectsOutputToContain('Skipping IndexNow: key file not live')
+        ->assertSuccessful();
+
+    Http::assertNotSent(fn ($request): bool => $request->url() === 'https://api.indexnow.org/indexnow');
+});
+
+test('indexnow ping --require-live-key submits only after an exact live key match', function () {
+    $key = '50d96f4c059cd7c2cc3a3478915e491e';
+
+    Http::fake([
+        'artfct.dev/'.$key.'.txt' => Http::response($key, 200),
+        'api.indexnow.org/indexnow' => Http::response('', 200),
+    ]);
+
+    $this->artisan('indexnow:ping', [
+        '--force' => true,
+        '--require-live-key' => true,
+        '--url' => ['https://artfct.dev/'],
+    ])->assertSuccessful();
+
+    Http::assertSent(fn ($request): bool => $request->url() === 'https://artfct.dev/'.$key.'.txt');
+    Http::assertSent(function ($request) use ($key): bool {
+        $payload = $request->data();
+
+        return $request->url() === 'https://api.indexnow.org/indexnow'
+            && $payload['key'] === $key
+            && $payload['keyLocation'] === 'https://artfct.dev/'.$key.'.txt';
+    });
+});
+
 test('indexnow ping skips outside production by default', function () {
     Http::fake();
 

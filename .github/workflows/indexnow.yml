@@ -4,6 +4,15 @@ name: IndexNow
 # live (key file already reachable at https://artfct.dev/<key>.txt). Failures
 # never block the release: continue-on-error and the artisan command exit 0 by
 # default unless --strict is passed.
+#
+# The live host is the single source of truth for the ownership key. This job
+# reads the key from the released revision's config (the same value the app
+# serves when Railway has no divergent INDEXNOW_KEY) and only submits when
+# GET https://artfct.dev/<key>.txt already returns that exact key. A completed
+# "Release to production" workflow does not mean Railway has switched traffic
+# yet — without this check the ping would advertise an unreachable keyLocation.
+# There is no separate GitHub Actions INDEXNOW_KEY secret that can drift from
+# the deployed app.
 on:
   workflow_run:
     workflows: ['Release to production']
@@ -51,7 +60,8 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --optimize-autoloader
 
-      - name: Submit sitemap URLs to IndexNow
+      - name: Verify live key file before submit
+        id: live
         env:
           APP_ENV: production
           APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -59,19 +69,61 @@ jobs:
           INDEXNOW_ENABLED: 'true'
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
-          # Optional rotation override. Leave the secret unset to use the
-          # public default in config/services.php (empty secrets would blank it).
-          INDEXNOW_KEY_OVERRIDE: ${{ secrets.INDEXNOW_KEY }}
         run: |
           set -euo pipefail
-          if [ -n "${INDEXNOW_KEY_OVERRIDE:-}" ]; then
-            export INDEXNOW_KEY="$INDEXNOW_KEY_OVERRIDE"
+
+          # Dry-run dispatches only print the payload — no live gate needed.
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.dry_run }}" = 'true' ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Dry-run: skipping live key-file check."
+            exit 0
           fi
+
+          key="$(php artisan tinker --execute 'echo \App\Support\IndexNowKey::configured();')"
+          key="$(printf '%s' "$key" | tr -d '\r\n')"
+          if [ -z "$key" ]; then
+            echo "Configured IndexNow key is empty or invalid; skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          url="https://artfct.dev/${key}.txt"
+          # curl -f fails closed on non-200 so we never treat a 404 as ready.
+          if ! body="$(curl -fsS --max-time 15 "$url")"; then
+            echo "Key file not reachable yet at $url; skipping IndexNow ping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$body" != "$key" ]; then
+            echo "Key file at $url did not match the released config key; skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Live key file matches released config at $url."
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Submit sitemap URLs to IndexNow
+        if: steps.live.outputs.ready == 'true'
+        env:
+          APP_ENV: production
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          APP_URL: https://artfct.dev
+          INDEXNOW_ENABLED: 'true'
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: |
+          set -euo pipefail
           args=()
           if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.dry_run }}" = 'true' ]; then
             args+=(--dry-run)
+          else
+            # Defense in depth after the curl gate: refuse to submit unless
+            # keyLocation still returns the exact key.
+            args+=(--require-live-key)
           fi
           # APP_ENV=production so the command does not skip. Never fail the
           # job on IndexNow outages (default artisan exit 0); continue-on-error
-          # above covers setup failures.
+          # above covers setup failures. Key comes only from released config —
+          # no GitHub secret override that can diverge from the live host.
           php artisan indexnow:ping "${args[@]}"
