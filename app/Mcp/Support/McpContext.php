@@ -4,6 +4,8 @@ namespace App\Mcp\Support;
 
 use App\Models\OrgToken;
 use App\Models\Team;
+use App\Support\ClientIp;
+use App\Support\SelfHosted;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request as HttpRequest;
 
@@ -87,5 +89,26 @@ final class McpContext
         $request = request();
 
         return $request;
+    }
+
+    /**
+     * Self-hosted, the engine's audit trail names the agent's address and not
+     * this server's. This appends the caller to the chain it sent, as any proxy
+     * does. The engine decides which hops to believe (`ARTFCT_TRUSTED_PROXIES`).
+     *
+     * @return array<string, string>
+     */
+    public static function forwardedFor(): array
+    {
+        $request = self::httpRequest();
+
+        if (! SelfHosted::isSelfHosted()) {
+            return [];
+        }
+
+        return ['X-Forwarded-For' => implode(', ', array_filter([
+            $request->header('X-Forwarded-For'),
+            ClientIp::for($request),
+        ]))];
     }
 }

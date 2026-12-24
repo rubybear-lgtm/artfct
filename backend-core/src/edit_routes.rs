@@ -309,6 +309,14 @@ pub(crate) async fn get_source<E: EngineEnv>(
         Ok(content) => content,
         Err(refusal) => return Ok(refusal),
     };
+    record_content_read(
+        env,
+        req,
+        &credential,
+        artifact_id,
+        "GET_SOURCE",
+        Some(version),
+    );
     JsonResponseDefinition::json(
         build_source_response(
             artifact_id,

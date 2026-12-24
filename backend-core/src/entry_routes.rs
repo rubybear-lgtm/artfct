@@ -220,6 +220,46 @@ pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
     env.events().emit(url, secret, event);
 }
 
+/// Records that a credential, rather than a browser, was given an artifact's
+/// content. The app reads as `system` on behalf of the indexer or of a person,
+/// and records the person itself, so a `system` read stays out of the export.
+pub(crate) fn record_content_read<E: EngineEnv>(
+    env: &E,
+    req: &EngineRequest,
+    credential: &OrgCredential,
+    artifact_id: &str,
+    action: &str,
+    version: Option<u32>,
+) {
+    let ip = req.peer_ip.as_deref().unwrap_or("unknown");
+    events::emit_hipaa_audit(
+        env,
+        &events::HipaaAuditRecord {
+            event: "artifact.viewed",
+            actor: &credential.user_id,
+            org_id: &credential.org_id,
+            artifact_id,
+            ip,
+            timestamp: &Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            action: Some(action),
+            collection: None,
+            doc_id: None,
+            version,
+        },
+    );
+    if events::audit_jsonl_enabled(env) && credential.user_id != "system" {
+        emit_artifact_viewed(
+            env,
+            &credential.org_id,
+            artifact_id,
+            Some(&credential.user_id),
+            None,
+            ip,
+            version,
+        );
+    }
+}
+
 pub(crate) async fn resolve_artifact<E: EngineEnv>(
     path: &str,
     req: &EngineRequest,

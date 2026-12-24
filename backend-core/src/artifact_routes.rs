@@ -166,23 +166,7 @@ pub(crate) async fn get_org_artifact_content<E: EngineEnv>(
             .bind_str(&row.row_id),
         )
         .await?;
-    let client_ip = req.peer_ip.as_deref().unwrap_or("unknown");
-    let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-    events::emit_hipaa_audit(
-        env,
-        &events::HipaaAuditRecord {
-            event: "artifact.viewed",
-            actor: &credential.user_id,
-            org_id: org,
-            artifact_id,
-            ip: client_ip,
-            timestamp: &timestamp,
-            action: Some("GET_CONTENT"),
-            collection: None,
-            doc_id: None,
-            version: None,
-        },
-    );
+    record_content_read(env, req, &credential, artifact_id, "GET_CONTENT", None);
     JsonResponseDefinition::json(
         build_org_content_response(
             artifact_id,
