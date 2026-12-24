@@ -1,0 +1,52 @@
+{
+    "title": "Checkout latency dropped 38% after v4.2 rollout",
+    "subtitle": "P99 API latency (ms) and weekly throughput across regions, updated via patch-mode deploy_artifact",
+    "updated_at": "2026-12-24",
+    "kpis": [
+        {
+            "label": "P99 Latency",
+            "value": "142 ms",
+            "delta": "-38% vs v4.1",
+            "status": "good"
+        },
+        {
+            "label": "Error Rate",
+            "value": "0.04%",
+            "delta": "-0.11 pts",
+            "status": "good"
+        },
+        {
+            "label": "Weekly Requests",
+            "value": "4.82 M",
+            "delta": "+14% WoW",
+            "status": "good"
+        },
+        {
+            "label": "Open Blockers",
+            "value": "1",
+            "delta": "EU-West cache",
+            "status": "warning"
+        }
+    ],
+    "trend": {
+        "heading": "Weekly P99 latency fell across all three regions",
+        "unit": "ms",
+        "labels": ["W1", "W2", "W3", "W4", "W5", "W6"],
+        "series": [
+            { "name": "US-East", "values": [210, 204, 196, 165, 148, 138] },
+            { "name": "EU-West", "values": [242, 238, 228, 189, 162, 149] },
+            { "name": "AP-South", "values": [265, 254, 240, 202, 174, 158] }
+        ]
+    },
+    "ranked": {
+        "heading": "Checkout and Search account for 64% of saved latency",
+        "unit": "ms saved",
+        "items": [
+            { "label": "Checkout API", "value": 86 },
+            { "label": "Search Index", "value": 54 },
+            { "label": "Session Auth", "value": 38 },
+            { "label": "Asset Edge", "value": 24 },
+            { "label": "Webhooks", "value": 16 }
+        ]
+    }
+}
