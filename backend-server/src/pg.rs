@@ -184,9 +184,11 @@ fn map_decode_err(error: sqlx::Error) -> DbError {
     DbError(error.to_string())
 }
 
-/// Attempts before a transaction that keeps losing to concurrent writers is
-/// reported as failed.
-const MAX_TX_ATTEMPTS: u32 = 12;
+/// How long a transaction may keep losing to concurrent writers before it is
+/// reported as failed. The limit is a time and not a number of attempts because
+/// a burst on one row, such as a rate-limit counter, lets one writer through
+/// per collision, so the attempts needed grow with the burst.
+const TX_RETRY_WINDOW: Duration = Duration::from_secs(10);
 
 /// Postgres aborted the transaction so that another could commit. Nothing was
 /// written, and running the whole transaction again is safe.
@@ -304,10 +306,11 @@ where
     F: FnMut() -> Fut + Send,
     Fut: std::future::Future<Output = Result<T, TxError>> + Send,
 {
+    let started = std::time::Instant::now();
     let mut attempt = 0;
     loop {
         match transaction().await {
-            Err((_, error)) if is_retryable(&error) && attempt + 1 < MAX_TX_ATTEMPTS => {
+            Err((_, error)) if is_retryable(&error) && started.elapsed() < TX_RETRY_WINDOW => {
                 tokio::time::sleep(retry_delay(attempt)).await;
                 attempt += 1;
             }
