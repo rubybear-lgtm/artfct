@@ -10,7 +10,7 @@ namespace App\Services\Indexing;
 final readonly class VectorChunk
 {
     /**
-     * @param  array<int, float>  $vector
+     * @param  array<int, float>  $vector  empty when indexed without an embedding model
      */
     public function __construct(
         public string $text,

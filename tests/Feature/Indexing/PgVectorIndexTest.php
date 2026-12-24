@@ -104,3 +104,19 @@ test('postgres_lexical_search_matches_identifiers_and_ranks_relevance', function
     expect($index->queryText('org-a', 'abcdef123456', 10))->toHaveCount(2);
     expect($index->queryText('org-a', 'exact-repo', 10))->toHaveCount(2);
 })->group('pgsql');
+
+test('chunks without a vector are found by text and never by similarity', function () {
+    Team::factory()->create(['slug' => 'org-a']);
+    $index = app(PgVectorIndex::class);
+    $textOnly = new VectorChunk('refund policy', [], 'text-only', 'org-a', now()->toIso8601String(), null, null, null);
+    $index->upsertChunks('org-a', 'text-only', [$textOnly]);
+    $index->upsertChunks('org-a', 'embedded', [pgChunk('org-a', 'embedded', 'refund policy')]);
+
+    $ids = fn (array $matches): array => collect($matches)->map(fn ($match) => $match->chunk->artifactId)->sort()->values()->all();
+    $vector = pgChunk('org-a')->vector;
+    expect($ids($index->query('org-a', $vector, 10)))->toBe(['embedded'])
+        ->and($ids($index->queryArtifacts('org-a', $vector, 10)))->toBe(['embedded'])
+        ->and($ids($index->queryText('org-a', 'refund', 10)))->toBe(['embedded', 'text-only'])
+        ->and($ids($index->queryTextArtifacts('org-a', 'refund', 10)))->toBe(['embedded', 'text-only'])
+        ->and($index->firstChunks('org-a', ['text-only'], 1)[0]->vector)->toBe([]);
+})->group('pgsql');

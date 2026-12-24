@@ -33,12 +33,17 @@ use App\Services\Governance\HttpArtifactGovernance;
 use App\Services\Identity\DnsResolverContract;
 use App\Services\Identity\FakeDnsResolver;
 use App\Services\Identity\RealDnsResolver;
+use App\Services\Indexing\DisabledEmbeddings;
+use App\Services\Indexing\DisabledReranker;
 use App\Services\Indexing\EmbeddingsContract;
 use App\Services\Indexing\FakeEmbeddings;
 use App\Services\Indexing\FakeRenderer;
 use App\Services\Indexing\FakeReranker;
 use App\Services\Indexing\FakeVectorIndex;
+use App\Services\Indexing\OpenAiCompatibleEmbeddings;
+use App\Services\Indexing\OpenAiCompatibleReranker;
 use App\Services\Indexing\PgVectorIndex;
+use App\Services\Indexing\PlaywrightRenderer;
 use App\Services\Indexing\RealEmbeddings;
 use App\Services\Indexing\RealRenderer;
 use App\Services\Indexing\RealReranker;
@@ -86,6 +91,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
 use Inertia\Inertia;
+use InvalidArgumentException;
 use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
@@ -155,11 +161,18 @@ class AppServiceProvider extends ServiceProvider
         );
         $this->app->singleton(
             RendererContract::class,
-            app()->environment('testing') ? FakeRenderer::class : RealRenderer::class,
+            app()->environment('testing') ? FakeRenderer::class : fn ($app): RendererContract => $app->make(self::indexingDriver('renderer', [
+                'cloudflare' => RealRenderer::class,
+                'playwright' => PlaywrightRenderer::class,
+            ])),
         );
         $this->app->singleton(
             EmbeddingsContract::class,
-            app()->environment('testing') ? FakeEmbeddings::class : RealEmbeddings::class,
+            app()->environment('testing') ? FakeEmbeddings::class : fn ($app): EmbeddingsContract => $app->make(self::indexingDriver('embeddings', [
+                'cloudflare' => RealEmbeddings::class,
+                'openai' => OpenAiCompatibleEmbeddings::class,
+                'disabled' => DisabledEmbeddings::class,
+            ])),
         );
         $this->app->singleton(
             VectorIndexContract::class,
@@ -167,7 +180,12 @@ class AppServiceProvider extends ServiceProvider
         );
         $this->app->singleton(
             RerankerContract::class,
-            app()->environment('testing') ? FakeReranker::class : RealReranker::class,
+            app()->environment('testing') ? FakeReranker::class : fn ($app): RerankerContract => $app->make(self::indexingDriver('reranker', [
+                'cloudflare' => RealReranker::class,
+                'tei' => OpenAiCompatibleReranker::class,
+                'cohere' => OpenAiCompatibleReranker::class,
+                'disabled' => DisabledReranker::class,
+            ])),
         );
         $this->app->singleton(
             UsageContract::class,
@@ -191,6 +209,25 @@ class AppServiceProvider extends ServiceProvider
             AnalyticsContract::class,
             app()->environment('testing') ? FakeAnalytics::class : PostHogAnalytics::class,
         );
+    }
+
+    /**
+     * The adapter an operator chose in config/indexing.php. A misspelled name
+     * stops here instead of sending artifact text to another service.
+     *
+     * @param  array<string, class-string>  $drivers
+     * @return class-string
+     */
+    public static function indexingDriver(string $service, array $drivers): string
+    {
+        $driver = config("indexing.{$service}.driver");
+
+        return $drivers[$driver] ?? throw new InvalidArgumentException(sprintf(
+            'Unknown indexing %s driver [%s]. Use one of: %s.',
+            $service,
+            is_scalar($driver) ? (string) $driver : gettype($driver),
+            implode(', ', array_keys($drivers)),
+        ));
     }
 
     /**

@@ -26,7 +26,7 @@ final class PgVectorIndex implements VectorIndexContract
     {
         $team = Team::query()->where('slug', $orgId)->firstOrFail();
         foreach ($chunks as $chunk) {
-            if ($chunk->orgId !== $orgId || $chunk->artifactId !== $artifactId || count($chunk->vector) !== RealEmbeddings::DIMENSIONS) {
+            if ($chunk->orgId !== $orgId || $chunk->artifactId !== $artifactId || ($chunk->vector !== [] && count($chunk->vector) !== RealEmbeddings::DIMENSIONS)) {
                 throw new InvalidArgumentException('Chunk tenant, artifact or embedding dimensions do not match the index.');
             }
         }
@@ -40,7 +40,7 @@ final class PgVectorIndex implements VectorIndexContract
                     'artifact_id' => $artifactId,
                     'text' => $chunk->text,
                     'search_text' => implode(' ', [$chunk->text, $chunk->agent, $chunk->repoUrl, basename($chunk->repoUrl ?? ''), $chunk->commitSha]),
-                    'embedding' => $chunk->vector,
+                    'embedding' => $chunk->vector === [] ? null : $chunk->vector,
                     'agent' => $chunk->agent,
                     'repo_url' => $chunk->repoUrl,
                     'commit_sha' => $chunk->commitSha,
@@ -72,6 +72,7 @@ final class PgVectorIndex implements VectorIndexContract
 
         return ArtifactChunk::query()
             ->where('team_id', $team->id)
+            ->whereNotNull('embedding')
             ->select('*')
             ->selectVectorDistance('embedding', $queryVector, as: 'distance')
             ->orderByVectorDistance('embedding', $queryVector)
@@ -125,7 +126,7 @@ final class PgVectorIndex implements VectorIndexContract
         if ($artifactIds !== null) {
             $ranked->whereRaw('artifact_id = ANY(?::text[])', [self::textArray($artifactIds)]);
         }
-        $ranked->select('*')->selectVectorDistance('embedding', $queryVector, as: 'distance')
+        $ranked->whereNotNull('embedding')->select('*')->selectVectorDistance('embedding', $queryVector, as: 'distance')
             ->selectRaw('row_number() OVER (PARTITION BY artifact_id ORDER BY embedding <=> ?::vector, id) AS position', ['['.implode(',', $queryVector).']']);
 
         return ArtifactChunk::query()->fromSub($ranked, 'artifact_chunks')
@@ -201,7 +202,7 @@ final class PgVectorIndex implements VectorIndexContract
     {
         return new VectorChunk(
             text: $row->text,
-            vector: $row->embedding,
+            vector: $row->embedding ?? [],
             artifactId: $row->artifact_id,
             orgId: $orgId,
             createdAt: $row->chunk_created_at->toIso8601String(),
