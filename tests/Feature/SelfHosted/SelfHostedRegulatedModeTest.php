@@ -86,7 +86,7 @@ test('self-hosted mode blocks OperatorSuppressionCase creation and suppression',
     expect($row->suppression_case_id)->toBeNull();
 });
 
-test('self-hosted and regulated mode strip PostHog and external fonts from HTML', function () {
+test('self-hosted and regulated mode strip PostHog from HTML and load only fonts this app serves', function () {
     config([
         'analytics.enabled' => true,
         'analytics.api_key' => 'phc_test_key',
@@ -102,12 +102,16 @@ test('self-hosted and regulated mode strip PostHog and external fonts from HTML'
 
     $homeHtml = $this->get('/')->assertOk()->getContent();
     expect($homeHtml)
+        ->toContain('font-family: "Manrope"')
         ->not->toContain('fonts.bunny.net')
         ->not->toContain('phc_test_key')
         ->not->toContain('us.i.posthog.com');
 
     foreach (['/setup', '/login'] as $path) {
-        expect($this->get($path)->assertOk()->getContent())
+        $html = $this->get($path)->assertOk()->getContent();
+        preg_match_all('/url\("([^"]+)"\)/', $html, $fontUrls);
+        expect($fontUrls[1])->not->toBeEmpty()->each->toStartWith('/build/assets/');
+        expect($html)
             ->not->toContain('fonts.bunny.net')
             ->not->toContain('phc_test_key');
         DB::table('self_hosted_setups')->insertOrIgnore(['id' => 1, 'completed_at' => now()]);
