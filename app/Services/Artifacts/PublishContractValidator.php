@@ -210,6 +210,10 @@ final class PublishContractValidator
                 }
 
                 if (str_starts_with($ref, '/')) {
+                    if ($this->isAllowedFirstPartyAsset($ref)) {
+                        continue;
+                    }
+
                     $errors[] = "{$where} file [{$path}] references absolute path [{$ref}]; use a relative path inside files/.";
 
                     continue;
@@ -249,5 +253,26 @@ final class PublishContractValidator
         }
 
         return implode('/', $parts);
+    }
+
+    /**
+     * Allowlisted first-party `/__artfct/fonts/*` assets served by the engine
+     * under strict CSP (`external_origins: []`). Unknown or traversal paths
+     * stay rejected.
+     */
+    private function isAllowedFirstPartyAsset(string $ref): bool
+    {
+        return in_array($ref, [
+            '/__artfct/fonts/newsreader.css',
+            '/__artfct/fonts/instrument-sans.css',
+            '/__artfct/fonts/manrope.css',
+            '/__artfct/fonts/jetbrains-mono.css',
+            '/__artfct/fonts/all.css',
+            '/__artfct/fonts/newsreader-latin.woff2',
+            '/__artfct/fonts/newsreader-latin-italic.woff2',
+            '/__artfct/fonts/instrument-sans-latin.woff2',
+            '/__artfct/fonts/manrope-latin.woff2',
+            '/__artfct/fonts/jetbrains-mono-latin.woff2',
+        ], true);
     }
 }
