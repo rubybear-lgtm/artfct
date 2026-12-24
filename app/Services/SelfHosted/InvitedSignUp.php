@@ -3,6 +3,7 @@
 namespace App\Services\SelfHosted;
 
 use App\Actions\Teams\AcceptTeamInvitation;
+use App\Models\ExternalIdentity;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\User;
@@ -45,7 +46,9 @@ final class InvitedSignUp
                 return false;
             }
 
-            $user = User::query()->whereRaw('lower(email) = ?', [$email])->first();
+            // The provider's id for a person outlives their email address.
+            $user = ExternalIdentity::query()->where('provider', $profile->provider)->where('external_id', $profile->externalId)->first()->user
+                ?? User::query()->whereRaw('lower(email) = ?', [$email])->first();
 
             if ($user !== null && ($user->deactivated_at !== null || $user->isBot() || $user->teamMemberships()->exists())) {
                 return false;

@@ -250,11 +250,11 @@ test('someone the directory has not added gets an answer they can act on', funct
     test()->assertGuest();
 });
 
-function ssoSignIn(string $email, bool $verified = true, array $session = []): TestResponse
+function ssoSignIn(string $email, bool $verified = true, ?string $externalId = null): TestResponse
 {
-    $code = FakePolisClient::codeFor(new AuthKitProfile(externalId: 'idp-'.$email, provider: 'polis', email: $email, emailVerified: $verified, firstName: 'Nina', lastName: 'Nurse', avatar: null), 'acme', 'artfct');
+    $code = FakePolisClient::codeFor(new AuthKitProfile(externalId: $externalId ?? 'idp-'.$email, provider: 'polis', email: $email, emailVerified: $verified, firstName: 'Nina', lastName: 'Nurse', avatar: null), 'acme', 'artfct');
 
-    return test()->withSession(['polis_state' => 'good', ...$session])->get(route('sso.authenticate', ['team' => 'acme', 'code' => $code, 'state' => 'good']));
+    return test()->withSession(['polis_state' => 'good'])->get(route('sso.authenticate', ['team' => 'acme', 'code' => $code, 'state' => 'good']));
 }
 
 function inviteToAcme(array $invitation = []): TeamInvitation
@@ -315,6 +315,35 @@ test('single sign-on opens no account without a usable invitation', function (Cl
         User::factory()->create(['email' => 'nina@acme.test', 'deactivated_at' => now()]);
     }],
 ]);
+
+test('a removed person can be invited back after their email address changed', function () {
+    $team = inviteToAcme()->team;
+    ssoSignIn('nina@acme.test', externalId: 'idp-7');
+    $user = User::query()->where('email', 'nina@acme.test')->sole();
+    $team->memberships()->where('user_id', $user->id)->delete();
+    Auth::logout();
+    TeamInvitation::factory()->for($team)->create(['email' => 'nina.new@acme.test', 'role' => TeamRole::Viewer, 'expires_at' => now()->addDay()]);
+    $users = User::query()->count();
+
+    ssoSignIn('nina.new@acme.test', externalId: 'idp-7')->assertRedirect(route('dashboard', ['current_team' => 'acme']));
+
+    test()->assertAuthenticatedAs($user);
+    expect($user->fresh()->teamRole($team))->toBe(TeamRole::Viewer)
+        ->and(User::query()->count())->toBe($users);
+});
+
+test('a changed email address does not get a deactivated person back in', function () {
+    $team = inviteToAcme()->team;
+    ssoSignIn('nina@acme.test', externalId: 'idp-7');
+    $user = User::query()->where('email', 'nina@acme.test')->sole();
+    $team->memberships()->where('user_id', $user->id)->delete();
+    $user->forceFill(['deactivated_at' => now()])->save();
+    Auth::logout();
+    TeamInvitation::factory()->for($team)->create(['email' => 'nina.new@acme.test', 'expires_at' => now()->addDay()]);
+
+    ssoSignIn('nina.new@acme.test', externalId: 'idp-7')->assertRedirect(route('login'))->assertSessionHasErrors('sso');
+    test()->assertGuest();
+});
 
 test('someone an admin removed cannot come back with an unused invitation', function () {
     $invitation = inviteToAcme();
