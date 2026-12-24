@@ -1182,6 +1182,9 @@ test('every place that explains private sharing says team admins can open it too
         .json_encode(app(DeployArtifactTool::class)->toArray()['inputSchema'], JSON_UNESCAPED_SLASHES);
 
     foreach ([
+        'kanban banner' => (string) file_get_contents(resource_path('templates/kanban/files/app.js')),
+        'team-wiki banner' => (string) file_get_contents(resource_path('templates/team-wiki/files/app.js')),
+        'announcements banner' => (string) file_get_contents(resource_path('templates/announcements/files/app.js')),
         'tool inputs' => $schema,
         'templates guidance' => ArtifactGuidance::topic('templates')['text'],
         'templates skill' => (string) file_get_contents(base_path('skills/artfct-templates/SKILL.md')),
