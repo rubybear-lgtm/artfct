@@ -9,6 +9,7 @@ use App\Models\ArtifactIndexingFailure;
 use App\Models\Team;
 use App\Services\Artifacts\FakeArtifactContentSource;
 use App\Services\Auth\OrgJwtService;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
@@ -626,4 +627,62 @@ test('read_artifact caches a negative live outcome while the index lags', functi
         ->and($first['stale'])->toBeTrue()
         ->and($second['content']['text'])->toBe('version one text')
         ->and($spy->calls)->toBe(1);
+});
+
+test('read_artifact surfaces database collections and sibling json/csv data files on text and source reads', function () {
+    $team = Team::factory()->create(['slug' => 'rub-678-hints']);
+    $token = remoteMcpToken($team);
+    readArtifactFixture($team, 'Loading...', worker: [
+        'database' => ['collections' => ['parts' => ['index' => 'kind']]],
+        'files' => ['index.html', 'app.js', 'data.json', 'metrics.csv', 'styles.css'],
+    ]);
+
+    $textResponse = callReadArtifact($token, ['id' => READ_ARTIFACT_ID])
+        ->assertOk()
+        ->assertJsonPath('result.isError', false)
+        ->json('result.structuredContent');
+
+    expect($textResponse['database'])->toBe(['collections' => ['parts' => ['index' => 'kind']]])
+        ->and($textResponse['data_files'])->toBe(['data.json', 'metrics.csv']);
+
+    Http::swap(new Factory);
+    Http::fake(['worker.test/v1/artifacts/*/source*' => Http::response([
+        'id' => READ_ARTIFACT_ID,
+        'version' => 3,
+        'current_version' => 3,
+        'title' => 'Dashboard',
+        'entrypoint' => 'index.html',
+        'path' => 'index.html',
+        'content_type' => 'text/html',
+        'sha256' => hash('sha256', '<h1>Hi</h1>'),
+        'size_bytes' => 11,
+        'content' => '<h1>Hi</h1>',
+        'database' => ['collections' => ['parts' => ['index' => 'kind']]],
+        'files' => [
+            ['path' => 'index.html', 'sha256' => str_repeat('a', 64), 'content_type' => 'text/html', 'size_bytes' => 11],
+            ['path' => 'data.json', 'sha256' => str_repeat('b', 64), 'content_type' => 'application/json', 'size_bytes' => 24],
+            ['path' => 'export.CSV', 'sha256' => str_repeat('c', 64), 'content_type' => 'text/csv', 'size_bytes' => 12],
+        ],
+    ])]);
+
+    $sourceResponse = callReadArtifact($token, ['id' => READ_ARTIFACT_ID, 'format' => 'source'])
+        ->assertOk()
+        ->assertJsonPath('result.isError', false)
+        ->json('result.structuredContent');
+
+    expect($sourceResponse['database'])->toBe(['collections' => ['parts' => ['index' => 'kind']]])
+        ->and($sourceResponse['data_files'])->toBe(['data.json', 'export.CSV']);
+});
+
+test('read_artifact returns null database and empty data_files for plain static artifacts', function () {
+    $team = Team::factory()->create(['slug' => 'rub-678-plain']);
+    $token = remoteMcpToken($team);
+    readArtifactFixture($team, 'Plain memo.');
+
+    $response = callReadArtifact($token, ['id' => READ_ARTIFACT_ID])
+        ->assertOk()
+        ->json('result.structuredContent');
+
+    expect($response['database'])->toBeNull()
+        ->and($response['data_files'])->toBe([]);
 });

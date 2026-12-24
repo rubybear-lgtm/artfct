@@ -588,6 +588,61 @@ impl DbManifest {
     }
 }
 
+/// Parses a stored manifest JSON string and returns its declared `db` section
+/// when at least one collection is declared. Malformed or missing JSON returns
+/// `None` without failing.
+pub(crate) fn declared_db(manifest: &str) -> Option<DbManifest> {
+    serde_json::from_str::<Value>(manifest)
+        .ok()?
+        .get("db")
+        .cloned()
+        .and_then(|value| serde_json::from_value::<DbManifest>(value).ok())
+        .filter(|declared| !declared.collections.is_empty())
+}
+
+/// Public metadata projection of a declared database: `{ "collections": { ... } }`,
+/// stripping `seed` rows so seed payloads are never leaked in metadata responses.
+pub(crate) fn database_metadata_value(declared: &DbManifest) -> Value {
+    serde_json::json!({
+        "collections": declared.collections,
+    })
+}
+
+/// Projects the `database` metadata field directly from a stored manifest JSON
+/// string (`{"collections": ...}` or `null`).
+pub(crate) fn database_metadata_from_manifest(manifest: Option<&str>) -> Value {
+    manifest
+        .and_then(declared_db)
+        .map(|declared| database_metadata_value(&declared))
+        .unwrap_or(Value::Null)
+}
+
+/// Extracts file paths from a stored manifest JSON string, degrading safely to
+/// an empty list on missing or malformed JSON.
+pub(crate) fn manifest_file_paths(manifest: Option<&str>) -> Vec<String> {
+    let Some(raw) = manifest else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    parsed
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|entry| {
+                    entry
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Why a manifest `db` section was refused at deploy.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ManifestRefusal {
@@ -1518,5 +1573,119 @@ mod tests {
         assert!(is_db_path("/__artfct/db"));
         assert!(!is_db_path("/__artfct/dbx"));
         assert!(!is_db_path("/p/abc/"));
+    }
+
+    #[test]
+    fn database_metadata_projects_collections_and_strips_seed_rows() {
+        let manifest = r#"{"entrypoint":"index.html","files":[{"path":"index.html"},{"path":"data.json"}],"db":{"collections":{"parts":{"index":"kind"},"notes":{}},"seed":[{"collection":"parts","doc_id":"p1","body":{"secret":"never-expose"}}]}}"#;
+        let projected = database_metadata_from_manifest(Some(manifest));
+        assert_eq!(
+            projected,
+            serde_json::json!({
+                "collections": {
+                    "parts": { "index": "kind" },
+                    "notes": { "index": null }
+                }
+            })
+        );
+        assert!(projected.get("seed").is_none());
+        assert!(!projected.to_string().contains("never-expose"));
+        assert_eq!(
+            manifest_file_paths(Some(manifest)),
+            vec!["index.html".to_string(), "data.json".to_string()]
+        );
+    }
+
+    #[test]
+    fn database_metadata_degrades_to_null_when_undeclared_or_malformed() {
+        assert_eq!(database_metadata_from_manifest(None), Value::Null);
+        assert_eq!(database_metadata_from_manifest(Some("")), Value::Null);
+        assert_eq!(
+            database_metadata_from_manifest(Some("{not valid json")),
+            Value::Null
+        );
+        assert_eq!(
+            database_metadata_from_manifest(Some(r#"{"entrypoint":"index.html","files":[]}"#)),
+            Value::Null
+        );
+        assert_eq!(
+            database_metadata_from_manifest(Some(r#"{"db":{"collections":{}}}"#)),
+            Value::Null
+        );
+        assert!(manifest_file_paths(Some("{not valid json")).is_empty());
+    }
+
+    #[test]
+    fn metadata_and_source_responses_include_database_without_seed() {
+        let manifest_json = r#"{"entrypoint":"index.html","external_origins":[],"files":[{"path":"index.html","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","content_type":"text/html","size_bytes":10},{"path":"data.json","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content_type":"application/json","size_bytes":20}],"db":{"collections":{"parts":{"index":"kind"}},"seed":[{"collection":"parts","doc_id":"p1","body":{"title":"Seeded"}}]}}"#;
+        let viewer = crate::sharing::Viewer {
+            user_id: "7",
+            role: "member",
+            scope: None,
+        };
+        let metadata = crate::artifact_routes::build_artifact_metadata_response(
+            &crate::artifact_routes::ArtifactMetadataRow {
+                id: "abcdefghijklm".to_string(),
+                org_id: "acme".to_string(),
+                tier: "secure".to_string(),
+                user_id: Some("7".to_string()),
+                edit_access: "view".to_string(),
+                entrypoint: "index.html".to_string(),
+                created_at: "2026-09-02T00:00:00Z".to_string(),
+                expires_at: None,
+                title: Some("Title".to_string()),
+                description: None,
+                current_version: 1,
+                version_count: 1,
+                updated_at: "2026-09-02T00:00:00Z".to_string(),
+                agent: None,
+                repo_url: None,
+                commit_sha: None,
+                model: None,
+                manifest: Some(manifest_json.to_string()),
+            },
+            &viewer,
+        );
+        assert_eq!(
+            metadata["database"],
+            serde_json::json!({"collections": {"parts": {"index": "kind"}}})
+        );
+        assert!(metadata["database"].get("seed").is_none());
+        assert_eq!(
+            metadata["files"],
+            serde_json::json!(["index.html", "data.json"])
+        );
+
+        let manifest: PermanentManifest =
+            serde_json::from_str(manifest_json).expect("valid permanent manifest");
+        let version_row = crate::version_routes::VersionRow {
+            id: "v1".to_string(),
+            version: 1,
+            created_at: "2026-09-02T00:00:00Z".to_string(),
+            created_by: Some("7".to_string()),
+            agent: None,
+            repo_url: None,
+            commit_sha: None,
+            title: Some("Title".to_string()),
+            description: None,
+            content_hash: "a".repeat(64),
+            manifest: manifest_json.to_string(),
+            entrypoint: Some("index.html".to_string()),
+            provenance: "{}".to_string(),
+            restored_from: None,
+        };
+        let source = crate::edit_routes::build_source_response(
+            "abcdefghijklm",
+            &version_row,
+            1,
+            &manifest,
+            &manifest.files[0],
+            "<html></html>",
+        );
+        assert_eq!(
+            source["database"],
+            serde_json::json!({"collections": {"parts": {"index": "kind"}}})
+        );
+        assert!(source["database"].get("seed").is_none());
     }
 }

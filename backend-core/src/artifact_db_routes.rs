@@ -5,10 +5,10 @@ use super::*;
 use serde_json::json;
 
 use crate::artifact_db::{
-    bytes_added, db_allowed, db_role, db_token_issued_at, exceeds_db_quota, guard_request,
-    index_value, is_artifact_owner, is_db_path, mint_db_token, parse_agent_db_path, parse_db_path,
-    parse_document_body, verify_db_token, within_write_rate, BodyRefusal, DbGrant, DbLimits,
-    DbManifest, DbRollout, DbRoute, GuardFacts, DB_PATH_PREFIX, DB_REQUEST_HEADER,
+    bytes_added, db_allowed, db_role, db_token_issued_at, declared_db, exceeds_db_quota,
+    guard_request, index_value, is_artifact_owner, is_db_path, mint_db_token, parse_agent_db_path,
+    parse_db_path, parse_document_body, verify_db_token, within_write_rate, BodyRefusal, DbGrant,
+    DbLimits, DbManifest, DbRollout, DbRoute, GuardFacts, DB_PATH_PREFIX, DB_REQUEST_HEADER,
     DB_TOKEN_TTL_SECS, DEFAULT_PAGE_LIMIT, MAX_BATCH_WRITES, MAX_BODY_BYTES, MAX_PAGE_LIMIT,
 };
 use crate::artifact_origin::{
@@ -505,15 +505,6 @@ async fn dispatch<D: SqlDb, E: EngineEnv>(
         }
     }
     response
-}
-
-fn declared_db(manifest: &str) -> Option<DbManifest> {
-    serde_json::from_str::<Value>(manifest)
-        .ok()?
-        .get("db")
-        .cloned()
-        .and_then(|value| serde_json::from_value::<DbManifest>(value).ok())
-        .filter(|declared| !declared.collections.is_empty())
 }
 
 async fn session<E: EngineEnv>(
