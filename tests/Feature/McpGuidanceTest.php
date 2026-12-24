@@ -895,7 +895,7 @@ const MCP_FROZEN_PARAMETERS = [
     'edit_artifact' => ['artifact_id', 'base_version', 'path', 'edits', 'model'],
     'get_artifact' => ['id', 'version'],
     'get_connection' => [],
-    'get_guidance' => ['topic', 'host'],
+    'get_guidance' => ['topic', 'intent', 'host'],
     'get_usage' => [],
     'list_artifact_comments' => ['id', 'include_resolved'],
     'list_artifacts' => ['owner', 'sharing', 'artifact_type', 'collection', 'agent', 'created_after', 'created_before', 'updated_after', 'updated_before', 'title_contains', 'kind', 'sort', 'limit', 'cursor'],
@@ -1249,4 +1249,47 @@ test('authoring docs contain no blocked CDN templates, inline scripts, or stale 
     expect($skill)
         ->not->toContain('static-only')
         ->toContain('| `files` | array |');
+});
+
+test('get_guidance routes every intent with recommended topics, rules, and inline templates', function (string $intent) {
+    $team = Team::factory()->create();
+    $token = remoteMcpToken($team);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'get_guidance', 'arguments' => ['intent' => $intent]],
+    ])->assertOk()->assertJsonPath('result.isError', false);
+
+    $result = $response->json('result.structuredContent');
+
+    expect($result['contract_version'])->toBe(ArtifactGuidance::VERSION)
+        ->and($result['intent'])->toBe($intent)
+        ->and($result['recommended_topics'])->not->toBeEmpty()
+        ->and($result['routing_rules'])->not->toBeEmpty()
+        ->and($result['templates'])->toBeArray()
+        ->and($result['templates'])->not->toBeEmpty();
+
+    foreach ($result['recommended_topics'] as $recommended) {
+        expect(ArtifactGuidance::TOPICS)->toContain($recommended);
+    }
+})->with(ArtifactGuidance::INTENTS);
+
+test('get_guidance refuses an unknown intent or missing topic and intent', function () {
+    $token = remoteMcpToken(Team::factory()->create());
+
+    $badIntent = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'get_guidance', 'arguments' => ['intent' => 'spreadsheet']],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($badIntent->json('result.content.0._meta.artfct.errorCode'))->toBe('invalid_request')
+        ->and($badIntent->json('result.content.0.text'))->toContain('Allowed intents:')
+        ->and($badIntent->json('result.content.0.text'))->toContain('dashboard');
+
+    $empty = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call',
+        'params' => ['name' => 'get_guidance', 'arguments' => []],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($empty->json('result.content.0._meta.artfct.errorCode'))->toBe('invalid_request');
 });
