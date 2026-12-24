@@ -6,6 +6,8 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Changed
 
+- [#281](https://github.com/rubybear-lgtm/artfct/pull/281): The advisory Claude reviewer in CI runs on Sonnet 5.6 instead of Opus 5.6. Why: owner decision. Impact: CI only. Verification: `actionlint`, and the reviewer job on the pull request itself. Status: pending merge.
+
 - [#276](https://github.com/rubybear-lgtm/artfct/pull/276) Agents now wait for a request or approval before updating kanban, wiki or announcement boards. To avoid sharing with the wrong audience, they also check the target and current sharing before editing or retrying. Guidance tests cover all three boards and their template copies.
 - [#276](https://github.com/rubybear-lgtm/artfct/pull/276): Template sharing text says a private copy can be opened by you and team admins, not only you. Why: that is how private sharing works, and the old text promised more. Impact: wording only.
 - [#276](https://github.com/rubybear-lgtm/artfct/pull/276): The `save_to_artfct` value `always` now works as `ask`. Why: a team default of `always` could publish a member's unrequested work without their own decision, and the Claude directory bars software that changes behavior across sessions. Impact: people who chose `always` are asked before unrequested work is saved, and `get_connection` says so; explicit requests to publish and the value `never` work as before.
