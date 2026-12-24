@@ -11,10 +11,20 @@ use Throwable;
  * Verifies offline Ed25519-signed Enterprise license JWTs using PHP's built-in
  * `ext-sodium`. Never phones home. Any malformed token, wrong algorithm, bad
  * key, or invalid signature fails closed to `LicenseStatus::Invalid`.
+ *
+ * The verification key and the grace period ship in the code. The operator
+ * supplies only the license: a key read from their environment would let them
+ * sign their own.
  */
 final class EnterpriseLicenseService
 {
-    public const DEFAULT_GRACE_DAYS = 30;
+    /**
+     * Base64 Ed25519 public key. Empty until the production key is issued, and
+     * while it is empty every license is invalid.
+     */
+    private const PUBLIC_KEY = '';
+
+    private const GRACE_DAYS = 30;
 
     public const FEATURE_SSO_SCIM = 'sso_scim';
 
@@ -24,30 +34,24 @@ final class EnterpriseLicenseService
 
     public const FEATURE_RETENTION_LEGAL_HOLD = 'retention_legal_hold';
 
+    public function __construct(private readonly string $publicKey = self::PUBLIC_KEY) {}
+
     public function current(?CarbonInterface $now = null): LicenseState
     {
-        $token = trim((string) config('artfct.license.token', ''));
-        $publicKey = trim((string) config('artfct.license.public_key', ''));
-        $graceDays = max(0, (int) config('artfct.license.grace_days', self::DEFAULT_GRACE_DAYS));
-
-        return $this->verify($token, $publicKey, $graceDays, $now);
+        return $this->verify(trim((string) config('artfct.license.token', '')), $now);
     }
 
-    public function verify(
-        string $token,
-        string $publicKeyBase64,
-        int $graceDays = self::DEFAULT_GRACE_DAYS,
-        ?CarbonInterface $now = null,
-    ): LicenseState {
+    public function verify(string $token, ?CarbonInterface $now = null): LicenseState
+    {
         if ($token === '') {
             return new LicenseState(LicenseStatus::Unconfigured);
         }
 
-        if ($publicKeyBase64 === '') {
-            return new LicenseState(LicenseStatus::Invalid, reason: 'License public key is not configured.');
+        if ($this->publicKey === '') {
+            return new LicenseState(LicenseStatus::Invalid, reason: 'This build has no license public key.');
         }
 
-        $publicKey = base64_decode($publicKeyBase64, true);
+        $publicKey = base64_decode($this->publicKey, true);
         if (! is_string($publicKey) || strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
             return new LicenseState(LicenseStatus::Invalid, reason: 'License public key is invalid.');
         }
@@ -122,7 +126,6 @@ final class EnterpriseLicenseService
             }
             $maxBuilders = $payload['max_builders'];
         }
-        $org = isset($payload['org']) && is_string($payload['org']) ? $payload['org'] : null;
 
         $expiresAt = CarbonImmutable::createFromTimestampUTC($exp);
 
@@ -133,11 +136,10 @@ final class EnterpriseLicenseService
                 maxBuilders: $maxBuilders,
                 expiresAt: $expiresAt,
                 daysRemaining: (int) ceil(max(0, $current->diffInSeconds($expiresAt, false)) / 86400),
-                org: $org,
             );
         }
 
-        $graceEndsAt = $expiresAt->addDays(max(0, $graceDays));
+        $graceEndsAt = $expiresAt->addDays(self::GRACE_DAYS);
         if ($current->lessThanOrEqualTo($graceEndsAt)) {
             $daysLeft = max(1, (int) ceil(max(0, $current->diffInSeconds($graceEndsAt, false)) / 86400));
 
@@ -147,7 +149,6 @@ final class EnterpriseLicenseService
                 maxBuilders: $maxBuilders,
                 expiresAt: $expiresAt,
                 daysRemaining: $daysLeft,
-                org: $org,
                 reason: 'Enterprise license expired; grace period active.',
             );
         }
@@ -158,7 +159,6 @@ final class EnterpriseLicenseService
             maxBuilders: $maxBuilders,
             expiresAt: $expiresAt,
             daysRemaining: 0,
-            org: $org,
             reason: 'Enterprise license expired beyond the grace window. Existing artifacts remain readable.',
         );
     }

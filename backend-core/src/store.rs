@@ -143,6 +143,8 @@ pub struct ArtifactListFilter {
     /// Only artifacts at this stored tier (`private`/`secure`/`public`). The
     /// API name `team` is mapped to `secure` before it reaches the filter.
     pub sharing: Option<String>,
+    /// Regulated Mode: a stored `public` row is listed as a team one.
+    pub public_counts_as_team: bool,
     /// Case-insensitive substring of the title. A `None` or absent title never
     /// matches.
     pub title_contains: Option<String>,
@@ -763,7 +765,14 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
             stmt = stmt.bind_str(owner);
         }
         if let Some(sharing) = &filter.sharing {
-            clauses.push("a.tier = ?".to_string());
+            clauses.push(
+                if filter.public_counts_as_team {
+                    "CASE WHEN a.tier = 'public' THEN 'secure' ELSE a.tier END = ?"
+                } else {
+                    "a.tier = ?"
+                }
+                .to_string(),
+            );
             stmt = stmt.bind_str(sharing);
         }
         if let Some(needle) = &filter.title_contains {

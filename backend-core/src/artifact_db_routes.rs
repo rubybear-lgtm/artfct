@@ -5,8 +5,8 @@ use super::*;
 use serde_json::json;
 
 use crate::artifact_db::{
-    bytes_added, db_allowed, db_role, exceeds_db_quota, guard_request, index_value,
-    is_artifact_owner, is_db_path, mint_db_token, parse_agent_db_path, parse_db_path,
+    bytes_added, db_allowed, db_role, db_token_issued_at, exceeds_db_quota, guard_request,
+    index_value, is_artifact_owner, is_db_path, mint_db_token, parse_agent_db_path, parse_db_path,
     parse_document_body, verify_db_token, within_write_rate, BodyRefusal, DbGrant, DbLimits,
     DbManifest, DbRollout, DbRoute, GuardFacts, DB_PATH_PREFIX, DB_REQUEST_HEADER,
     DB_TOKEN_TTL_SECS, DEFAULT_PAGE_LIMIT, MAX_BATCH_WRITES, MAX_BODY_BYTES, MAX_PAGE_LIMIT,
@@ -15,7 +15,8 @@ use crate::artifact_origin::{
     access_token_from_cookie, artifact_origin_suffix, artifact_token_secret,
     parse_isolated_hostname, verified_token_viewer, TokenViewer,
 };
-use crate::sharing::{EditAccess, Sharing};
+use crate::auth::{access_token_user_revoked, user_revoked};
+use crate::sharing::{honoured_tier, EditAccess, Sharing};
 
 const DB_ARTIFACT_SQL_SQLITE: &str = "SELECT a.id AS id, a.tier AS tier, a.user_id AS user_id, a.edit_access AS edit_access, a.manifest AS manifest, o.slug AS org FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at > ?) AND NOT EXISTS (SELECT 1 FROM json_each(a.manifest, '$.files') mf WHERE NOT EXISTS (SELECT 1 FROM files complete WHERE complete.artifact_row_id = a.row_id AND complete.path = json_extract(mf.value, '$.path'))) ORDER BY a.row_id LIMIT 1";
 const DB_ARTIFACT_SQL_PG: &str = "SELECT a.id AS id, a.tier AS tier, a.user_id AS user_id, a.edit_access AS edit_access, a.manifest AS manifest, o.slug AS org FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at > ?) AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.manifest::jsonb -> 'files') AS mf(value) WHERE NOT EXISTS (SELECT 1 FROM files complete WHERE complete.artifact_row_id = a.row_id AND complete.path = mf.value ->> 'path')) ORDER BY a.row_id LIMIT 1";
@@ -180,7 +181,7 @@ async fn handle_agent<E: EngineEnv>(
         Ok(credential) => credential,
         Err(refusal) => return Ok(refusal),
     };
-    if is_user_revoked(env, &credential.user_id).await {
+    if user_revoked(env, &credential.user_id, credential.issued_at).await {
         return db_error("forbidden", "This user session has been revoked.", 403);
     }
     let Some(route) = parse_db_path(&format!("{DB_PATH_PREFIX}{rest}")) else {
@@ -204,7 +205,7 @@ async fn handle_agent<E: EngineEnv>(
         DB_ARTIFACT_SQL_SQLITE,
         DB_ARTIFACT_SQL_PG,
     );
-    let Some(row) = database
+    let Some(mut row) = database
         .query_first::<DbArtifactRow>(
             SqlStatement::new(artifact_sql)
                 .bind_str(&artifact_id)
@@ -214,6 +215,7 @@ async fn handle_agent<E: EngineEnv>(
     else {
         return db_not_found();
     };
+    row.tier = honoured_tier(env, row.tier);
     if row.org != credential.org_id || !db_enabled_for_org(database, env, &row.org).await? {
         return db_not_found();
     }
@@ -301,7 +303,7 @@ async fn handle<E: EngineEnv>(
         DB_ARTIFACT_SQL_SQLITE,
         DB_ARTIFACT_SQL_PG,
     );
-    let Some(row) = database
+    let Some(mut row) = database
         .query_first::<DbArtifactRow>(
             SqlStatement::new(artifact_sql)
                 .bind_str(&artifact_id)
@@ -311,6 +313,7 @@ async fn handle<E: EngineEnv>(
     else {
         return db_not_found();
     };
+    row.tier = honoured_tier(env, row.tier);
     if row.org != host_slug || row.id != artifact_id {
         return db_not_found();
     }
@@ -332,26 +335,21 @@ async fn handle<E: EngineEnv>(
         return session(req, env, &row, secret.as_deref(), now).await;
     }
 
-    let Some(grant) = bearer_token(req)
-        .and_then(|token| verify_db_token(secret.as_deref(), &token, &row.id, now))
-    else {
+    let token = bearer_token(req).unwrap_or_default();
+    let Some(grant) = verify_db_token(secret.as_deref(), &token, &row.id, now) else {
         return db_error("unauthorized", "A valid database token is required.", 401);
     };
-    if grant.viewer != "anon" && is_user_revoked(env, &grant.viewer).await {
+    if grant.viewer == "anon" {
+        if crate::events::regulated_mode_enabled(env) {
+            return db_error("forbidden", "Sign in to use this artifact's data.", 403);
+        }
+    } else if user_revoked(env, &grant.viewer, db_token_issued_at(&token)).await {
         return db_error("forbidden", "This user session has been revoked.", 403);
     }
     dispatch(
         req, env, database, &row, &declared, route, method, &grant, now,
     )
     .await
-}
-
-async fn is_user_revoked<E: EngineEnv>(env: &E, viewer: &str) -> bool {
-    // Fail closed: any denylist error refuses access.
-    !matches!(
-        env.auth().is_jti_revoked(&format!("user:{viewer}")).await,
-        Ok(false)
-    )
 }
 
 #[allow(clippy::too_many_arguments, reason = "one argument per audit fact")]
@@ -392,6 +390,9 @@ fn emit_db_audit<E: EngineEnv>(
             version: None,
         },
     );
+    if !events::audit_jsonl_enabled(env) {
+        return;
+    }
     if let (Some(secret), Some(url)) = (
         env.var(events::EVENT_SECRET_ENV),
         env.var(events::EVENT_URL_ENV),
@@ -522,12 +523,10 @@ async fn session<E: EngineEnv>(
     secret: Option<&str>,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
-    let cookie = access_token_from_cookie(req.header("Cookie"));
-    let token_viewer = cookie
-        .as_deref()
-        .and_then(|token| verified_token_viewer(secret, token, &row.id, now));
+    let cookie = access_token_from_cookie(req.header("Cookie")).unwrap_or_default();
+    let token_viewer = verified_token_viewer(secret, &cookie, &row.id, now);
     if let Some(viewer_id) = token_viewer.as_ref().and_then(|tv| tv.viewer.as_deref()) {
-        if is_user_revoked(env, viewer_id).await {
+        if access_token_user_revoked(env, viewer_id, &cookie).await {
             return db_error("forbidden", "This user session has been revoked.", 403);
         }
     }
@@ -549,6 +548,9 @@ async fn session<E: EngineEnv>(
     let Some(secret) = secret.filter(|value| !value.is_empty()) else {
         return db_error("unavailable", "Database access is not configured.", 503);
     };
+    if viewer == "anon" && crate::events::regulated_mode_enabled(env) {
+        return db_error("forbidden", "No access to this artifact's data.", 403);
+    }
     let Some(token) = mint_db_token(secret, &row.id, expires_at, &viewer, role) else {
         return db_error("forbidden", "No access to this artifact's data.", 403);
     };

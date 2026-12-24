@@ -1756,6 +1756,7 @@ mod tests {
             current_version: 2,
             user_id: None,
             tier: "secure".to_string(),
+            stored_tier: "secure".to_string(),
             edit_access: "view".to_string(),
             title: Some("Kept title".to_string()),
             description: None,
@@ -2844,6 +2845,7 @@ mod tests {
             role: "admin".to_string(),
             scope: None,
             exp,
+            issued_at: None,
             jti: "jti-1".to_string(),
         }
     }
@@ -2946,6 +2948,7 @@ mod tests {
             role: "admin".to_string(),
             scope: None,
             token_id: "legacy".to_string(),
+            issued_at: None,
         };
         assert!(credential_has_scope(&legacy_static, "artifacts:deploy"));
 
@@ -3119,6 +3122,7 @@ mod tests {
             role: "admin".to_string(),
             scope: None,
             token_id: "jti-1".to_string(),
+            issued_at: None,
         };
         let raw = serde_json::json!({ "org_id": "org-b", "tier": "public" });
 

@@ -4,6 +4,7 @@ use crate::artifact_origin::{
     parse_isolated_hostname, token_opens_private, verified_token_viewer, verify_access_token,
     LegacyBareHostDecision,
 };
+use crate::auth::{access_token_user_revoked, user_revoked, UserRevocation, REVOKED_OUTRIGHT};
 use crate::markdown::maybe_render_markdown_response;
 use crate::sharing::{
     self, can_change_sharing, can_publish_version, can_view, sharing_allowed, EditAccess, Sharing,
@@ -129,16 +130,12 @@ pub(crate) async fn get_org_artifact_content<E: EngineEnv>(
             .bind_str(org),
         )
         .await?;
-    let Some(row) = row else {
+    let Some(mut row) = row else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
+    row.tier = sharing::honoured_tier(env, row.tier);
     let viewer = Viewer::from_credential(&credential);
-    if !matches!(
-        env.auth()
-            .is_jti_revoked(&format!("user:{}", credential.user_id))
-            .await,
-        Ok(false)
-    ) {
+    if user_revoked(env, &credential.user_id, credential.issued_at).await {
         return json_error(
             ErrorCode::Forbidden,
             "This user session has been revoked.",
@@ -384,7 +381,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     let database = storage.database;
     let viewer = Viewer::from_credential(&credential);
     let Some((artifact, same_org)) =
-        crate::version_routes::version_target(database, &credential.org_id, artifact_id, &viewer)
+        crate::version_routes::version_target(env, &credential.org_id, artifact_id, &viewer)
             .await?
     else {
         return json_error(
@@ -627,7 +624,10 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                         &artifact_org,
                         &completion.artifact_id,
                         version,
-                        permanent_tier_from_database(&completion.tier),
+                        permanent_tier_from_database(&sharing::honoured_tier(
+                            env,
+                            completion.tier.clone(),
+                        )),
                         &credential.org_id,
                         &credential.user_id,
                     );
@@ -711,6 +711,10 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
 struct RevocationWriteRequest {
     jti: String,
     expires_at_unix: i64,
+    /// Set for a `user:{id}` entry only: when the user was removed, and how long
+    /// the control plane's artifact links live.
+    revoked_at_unix: Option<i64>,
+    access_token_ttl_seconds: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -762,7 +766,8 @@ pub(crate) async fn get_artifact_metadata<E: EngineEnv>(
             json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404)
         }
         ArtifactLookupDecision::Visible => {
-            let row = row.expect("Visible is only returned when a row was fetched");
+            let mut row = row.expect("Visible is only returned when a row was fetched");
+            row.tier = sharing::honoured_tier(env, row.tier);
             let viewer = Viewer::from_credential(&credential);
             if !can_view(
                 Sharing::from_tier(&row.tier),
@@ -793,10 +798,17 @@ pub(crate) async fn write_revocation<E: EngineEnv>(
         Ok(payload) => payload,
         Err(_) => return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400),
     };
-    let ttl_seconds = (payload.expires_at_unix - Utc::now().timestamp())
-        .max(MIN_EXPIRATION_TTL_SECONDS as i64) as u64;
+    let now = Utc::now().timestamp();
+    let ttl_seconds = (payload.expires_at_unix - now).max(MIN_EXPIRATION_TTL_SECONDS as i64) as u64;
+    let value = match (payload.revoked_at_unix, payload.access_token_ttl_seconds) {
+        (Some(revoked_at), Some(access_token_ttl)) => serde_json::to_string(&UserRevocation {
+            revoked_at: revoked_at.max(now),
+            access_token_ttl,
+        })?,
+        _ => REVOKED_OUTRIGHT.to_string(),
+    };
     env.auth()
-        .revoke_jti(&payload.jti, ttl_seconds)
+        .revoke_jti(&payload.jti, &value, ttl_seconds)
         .await
         .map_err(EngineError::new)?;
     JsonResponseDefinition::json(serde_json::json!({"revoked": true}), 200).into_response()
@@ -925,11 +937,12 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
         return expired_response();
     }
     let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
-    let Some(row) =
+    let Some(mut row) =
         permanent_artifact_row(storage.database, artifact_id, requested_path, version).await?
     else {
         return expired_response();
     };
+    row.tier = sharing::honoured_tier(env, row.tier);
     let host = req.host();
     let authorization = req.header("Authorization");
     let query_token = req.query_param("token");
@@ -1007,12 +1020,7 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
                     now,
                 ) {
                     if let Some(viewer_id) = tv.viewer {
-                        if !matches!(
-                            env.auth()
-                                .is_jti_revoked(&format!("user:{viewer_id}"))
-                                .await,
-                            Ok(false)
-                        ) {
+                        if access_token_user_revoked(env, &viewer_id, tok).await {
                             return isolated_forbidden_response();
                         }
                         viewer_user_id = Some(viewer_id);
@@ -1024,12 +1032,7 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
             if !sharing.is_anonymous() {
                 match require_org_scope(authorization, env, "artifacts:read").await? {
                     Ok(credential) if credential.org_id == row.org => {
-                        if !matches!(
-                            env.auth()
-                                .is_jti_revoked(&format!("user:{}", credential.user_id))
-                                .await,
-                            Ok(false)
-                        ) {
+                        if user_revoked(env, &credential.user_id, credential.issued_at).await {
                             return isolated_forbidden_response();
                         }
                         let viewer = Viewer::from_credential(&credential);
@@ -1128,15 +1131,17 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
                 version,
             },
         );
-        emit_artifact_viewed(
-            env,
-            &row.org,
-            artifact_id,
-            viewer_user_id.as_deref(),
-            viewer_key.as_deref(),
-            client_ip,
-            version,
-        );
+        if version.is_none() || events::audit_jsonl_enabled(env) {
+            emit_artifact_viewed(
+                env,
+                &row.org,
+                artifact_id,
+                viewer_user_id.as_deref(),
+                viewer_key.as_deref(),
+                client_ip,
+                version,
+            );
+        }
     }
     let _ = row.expires_at;
     Ok(response)
@@ -1320,6 +1325,7 @@ pub(crate) async fn list_org_artifacts<E: EngineEnv>(
         ids: parsed.ids,
         live: parsed.live,
         sort: parsed.sort,
+        public_counts_as_team: events::regulated_mode_enabled(env),
     };
     let cursor = params
         .get("cursor")
@@ -1336,7 +1342,8 @@ pub(crate) async fn list_org_artifacts<E: EngineEnv>(
         .map_err(|error| EngineError::new(error.to_string()))?;
     let artifacts: Vec<Value> = items
         .into_iter()
-        .map(|item| {
+        .map(|mut item| {
+            item.tier = sharing::honoured_tier(env, item.tier);
             let access = sharing::artifact_access(
                 Sharing::from_tier(&item.tier),
                 EditAccess::from_stored(&item.edit_access),
@@ -1484,13 +1491,14 @@ async fn existing_artifact_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
         );
     }
     let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
+    let tier = sharing::honoured_tier(env, row.tier.clone());
 
     JsonResponseDefinition::json(
         PermanentCreateArtifactResponse {
             id: row.id.clone(),
             url: format!("{}/p/{}/", base_url.trim_end_matches('/'), row.id),
-            tier: permanent_tier_from_database(&row.tier),
-            sharing: Sharing::from_tier(&row.tier),
+            tier: permanent_tier_from_database(&tier),
+            sharing: Sharing::from_tier(&tier),
             edit_access: EditAccess::from_stored(&row.edit_access),
             version: row.current_version.max(1) as u32,
             missing_files: missing_manifest_files(&existing_manifest, &present),
@@ -1637,9 +1645,10 @@ pub(crate) async fn update_artifact_sharing<E: EngineEnv>(
             .bind_str(&credential.org_id),
         )
         .await?;
-    let Some(row) = row else {
+    let Some(mut row) = row else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     };
+    row.tier = sharing::honoured_tier(env, row.tier);
     let viewer = Viewer::from_credential(&credential);
     let previous_sharing = Sharing::from_tier(&row.tier);
     let previous_edit_access = EditAccess::from_stored(&row.edit_access);
@@ -2243,7 +2252,7 @@ pub(crate) async fn get_public_artifact_metadata<E: EngineEnv>(
     let artifact_id = path
         .trim_start_matches("/v1/public/artifacts/")
         .trim_end_matches('/');
-    if !store::is_permanent_id(artifact_id) {
+    if !store::is_permanent_id(artifact_id) || events::regulated_mode_enabled(env) {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     }
     let row = env

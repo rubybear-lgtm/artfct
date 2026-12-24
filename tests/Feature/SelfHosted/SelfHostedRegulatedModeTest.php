@@ -12,6 +12,7 @@ use App\Services\Artifacts\ArtifactAccessLink;
 use App\Services\Artifacts\ArtifactPublish;
 use App\Services\Artifacts\ArtifactPublisher;
 use App\Services\Artifacts\PublishFailedException;
+use App\Services\Auth\OrgJwtService;
 use App\Services\Identity\ScimProvisioningService;
 use App\Services\Operator\OperatorAuditLogger;
 use App\Services\Operator\SuppressionCaseService;
@@ -199,6 +200,24 @@ test('regulated mode caps TTLs and enforces web session idle timeout', function 
         ->get(route('teams.edit', ['team' => $team->slug]))
         ->assertOk();
 
+    // The viewer polls by itself. The poll does not count as activity, and it
+    // still ends the session once the timeout has passed.
+    $lastActivity = now()->subMinutes(5)->getTimestamp();
+    $poll = route('artifacts.freshness', ['artifactId' => 'abc123def4567']);
+    $this->actingAs($user)
+        ->withSession(['last_activity_at' => $lastActivity])
+        ->getJson($poll)
+        ->assertNotFound()
+        ->assertSessionHas('last_activity_at', $lastActivity);
+    $this->actingAs($user)
+        ->withSession(['last_activity_at' => $lastActivity])
+        ->get(route('teams.edit', ['team' => $team->slug]))
+        ->assertSessionHas('last_activity_at', fn (int $at): bool => $at > $lastActivity);
+    $this->actingAs($user)
+        ->withSession(['last_activity_at' => now()->subMinutes(16)->getTimestamp()])
+        ->getJson($poll)
+        ->assertUnauthorized();
+
     // Stale past 15 minutes logs out and returns 401 for JSON.
     $this->actingAs($user)
         ->withSession(['last_activity_at' => now()->subMinutes(20)->getTimestamp()])
@@ -226,10 +245,13 @@ test('scim deprovision revokes both org tokens and user artifact sessions', func
         'expires_at' => now()->addHour(),
     ]);
 
+    $this->freezeSecond();
     $revokedJtis = [];
+    $userEntry = null;
     Http::fake([
-        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis) {
+        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis, &$userEntry) {
             $revokedJtis[] = $request['jti'];
+            $userEntry = str_starts_with($request['jti'], 'user:') ? $request->data() : $userEntry;
 
             return Http::response(['revoked' => true], 200);
         },
@@ -238,6 +260,13 @@ test('scim deprovision revokes both org tokens and user artifact sessions', func
     $ok = app(ScimProvisioningService::class)->deprovision($team, 'ext-user-1');
     expect($ok)->toBeTrue();
     expect($revokedJtis)->toContain($token->jti, "user:{$user->id}");
+    // What the engine needs to tell what the user held from what they get if they
+    // are added back.
+    expect($userEntry)->toMatchArray([
+        'revoked_at_unix' => now()->timestamp,
+        'access_token_ttl_seconds' => 60 * 60,
+        'expires_at_unix' => now()->addHour()->timestamp,
+    ]);
 });
 
 test('scim deprovision fails closed when engine refuses user artifact session revocation', function () {
@@ -259,4 +288,21 @@ test('scim deprovision fails closed when engine refuses user artifact session re
     ]);
 
     expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-2'))->toBeFalse();
+});
+
+test('org credentials say when they were issued, which is what outlives a removal', function () {
+    configureSigning(testSigningKey());
+    $this->freezeSecond();
+    $team = Team::factory()->create();
+    $user = User::factory()->create();
+    $jwt = OrgJwtService::default();
+
+    foreach ([
+        $jwt->mint($team, $user, TeamRole::Member),
+        $jwt->mintFor($team->slug, (string) $user->id, TeamRole::Member),
+    ] as $minted) {
+        $claims = json_decode(base64_decode(strtr(explode('.', $minted['token'])[1], '-_', '+/')), true);
+
+        expect($claims['issued_at'])->toBe(now()->timestamp);
+    }
 });

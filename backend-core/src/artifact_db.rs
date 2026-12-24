@@ -507,6 +507,12 @@ pub(crate) fn verify_db_token(
     })
 }
 
+/// When a database token was issued. They all live [`DB_TOKEN_TTL_SECS`].
+pub(crate) fn db_token_issued_at(token: &str) -> Option<i64> {
+    let expires_at = token.split('.').next()?.parse::<i64>().ok()?;
+    Some(expires_at - DB_TOKEN_TTL_SECS)
+}
+
 /// Why a document body was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BodyRefusal {

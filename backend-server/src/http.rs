@@ -16,6 +16,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 
+use crate::proxy::{TrustedProxies, TRUSTED_PROXIES_ENV};
+
 use crate::pg::{PgAuthStore, PgSqlDb};
 use crate::storage::ObjectStoreBlobStore;
 
@@ -95,6 +97,7 @@ pub struct ServerEnv {
     auth: PgAuthStore,
     events: ReqwestEventSink,
     vars: Arc<HashMap<String, String>>,
+    trusted_proxies: Arc<TrustedProxies>,
 }
 
 impl ServerEnv {
@@ -105,12 +108,19 @@ impl ServerEnv {
         events: ReqwestEventSink,
         vars: HashMap<String, String>,
     ) -> Self {
+        let trusted_proxies = vars
+            .get(TRUSTED_PROXIES_ENV)
+            .map(String::as_str)
+            .unwrap_or_default()
+            .parse()
+            .unwrap_or_else(|error| panic!("{TRUSTED_PROXIES_ENV}: {error}"));
         Self {
             db,
             blobs,
             auth,
             events,
             vars: Arc::new(vars),
+            trusted_proxies: Arc::new(trusted_proxies),
         }
     }
 
@@ -233,7 +243,15 @@ async fn handle_engine_request(
     body: Body,
 ) -> Response {
     let (header_pairs, host) = collect_headers(&headers, uri.authority().map(|a| a.as_str()));
-    let peer_ip = connect_info.map(|Extension(ConnectInfo(addr))| addr.ip().to_string());
+    let peer_ip = connect_info.map(|Extension(ConnectInfo(addr))| {
+        let forwarded_for = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .map(|value| value.to_str().unwrap_or_default());
+        env.trusted_proxies
+            .client_ip(addr.ip(), forwarded_for)
+            .to_string()
+    });
     let scheme = env
         .var("ARTFCT_PUBLIC_BASE_URL")
         .and_then(|base| base.split_once("://").map(|(s, _)| s.to_ascii_lowercase()))

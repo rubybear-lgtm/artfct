@@ -8,7 +8,10 @@ use App\Mcp\Support\McpErrorResponse;
 use App\Mcp\Support\McpTelemetry;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\ContextPostDetails;
+use App\Support\ClientIp;
+use App\Support\SelfHosted;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -118,7 +121,8 @@ abstract class DatabaseTool extends FeatureFlaggedTool
         $request = Http::withToken((string) McpContext::httpRequest()->bearerToken())
             ->acceptJson()
             ->timeout(20)
-            ->withQueryParameters(array_filter($query, static fn ($value): bool => $value !== null));
+            ->withQueryParameters(array_filter($query, static fn ($value): bool => $value !== null))
+            ->withHeaders($this->forwardedFor(McpContext::httpRequest()));
 
         try {
             $response = match ($method) {
@@ -136,6 +140,25 @@ abstract class DatabaseTool extends FeatureFlaggedTool
         }
 
         return $this->respond($tool, $startedAt, $artifactId, $response);
+    }
+
+    /**
+     * Self-hosted, the engine's audit trail names the agent's address and not
+     * this server's. This appends the caller to the chain it sent, as any proxy
+     * does. The engine decides which hops to believe (`ARTFCT_TRUSTED_PROXIES`).
+     *
+     * @return array<string, string>
+     */
+    private function forwardedFor(HttpRequest $request): array
+    {
+        if (! SelfHosted::isSelfHosted()) {
+            return [];
+        }
+
+        return ['X-Forwarded-For' => implode(', ', array_filter([
+            $request->header('X-Forwarded-For'),
+            ClientIp::for($request),
+        ]))];
     }
 
     private function respond(string $tool, int $startedAt, string $artifactId, \Illuminate\Http\Client\Response $response): ResponseFactory

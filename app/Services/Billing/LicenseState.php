@@ -16,7 +16,6 @@ final readonly class LicenseState
         public ?int $maxBuilders = null,
         public ?CarbonImmutable $expiresAt = null,
         public ?int $daysRemaining = null,
-        public ?string $org = null,
         public ?string $reason = null,
     ) {}
 

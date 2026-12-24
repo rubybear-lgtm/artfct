@@ -68,6 +68,7 @@ final class OrgJwtService
             'org_id' => $team->slug,
             'user_id' => (string) $user->id,
             'role' => $role->value,
+            'issued_at' => Carbon::now()->timestamp,
             'exp' => $expiresAt->timestamp,
             'jti' => $jti,
         ];
@@ -118,6 +119,7 @@ final class OrgJwtService
             'org_id' => $orgSlug,
             'user_id' => $userId,
             'role' => $role->value,
+            'issued_at' => Carbon::now()->timestamp,
             'exp' => $expiresAt->timestamp,
             'jti' => $jti,
         ];

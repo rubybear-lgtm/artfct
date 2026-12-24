@@ -402,28 +402,29 @@ impl AuthStore for PgAuthStore {
         Ok(())
     }
 
-    async fn is_jti_revoked(&self, jti: &str) -> Result<bool, String> {
+    async fn revocation(&self, jti: &str) -> Result<Option<String>, String> {
         // Fail closed: any database error propagates as Err -> CredentialError::UnknownKey.
-        let hit =
-            sqlx::query("SELECT 1 FROM revoked_jtis WHERE jti = $1 AND expires_at > NOW() LIMIT 1")
-                .bind(jti)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "postgres is_jti_revoked error");
-                    e.to_string()
-                })?;
-        Ok(hit.is_some())
+        sqlx::query_scalar::<_, String>(
+            "SELECT value FROM revoked_jtis WHERE jti = $1 AND expires_at > NOW() LIMIT 1",
+        )
+        .bind(jti)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "postgres revocation error");
+            e.to_string()
+        })
     }
 
-    async fn revoke_jti(&self, jti: &str, ttl_seconds: u64) -> Result<(), String> {
+    async fn revoke_jti(&self, jti: &str, value: &str, ttl_seconds: u64) -> Result<(), String> {
         const MAX_TTL_SECONDS: u64 = 10 * 365 * 86_400;
         let ttl = ttl_seconds.min(MAX_TTL_SECONDS) as f64;
         sqlx::query(
-            "INSERT INTO revoked_jtis (jti, expires_at) VALUES ($1, NOW() + ($2 * INTERVAL '1 second')) \
-             ON CONFLICT (jti) DO UPDATE SET expires_at = GREATEST(revoked_jtis.expires_at, EXCLUDED.expires_at)",
+            "INSERT INTO revoked_jtis (jti, value, expires_at) VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 second')) \
+             ON CONFLICT (jti) DO UPDATE SET value = EXCLUDED.value, expires_at = GREATEST(revoked_jtis.expires_at, EXCLUDED.expires_at)",
         )
         .bind(jti)
+        .bind(value)
         .bind(ttl)
         .execute(&self.pool)
         .await

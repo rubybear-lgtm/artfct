@@ -4,8 +4,10 @@ use std::sync::Mutex;
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 
+use crate::artifact_db::{mint_db_token, DbRole, DB_TOKEN_TTL_SECS};
 use crate::artifact_origin::isolated_content_security_policy_framed_by;
 use crate::artifact_routes::{external_origins_allowed, resolve_permanent_artifact};
+use crate::auth::user_revoked;
 use crate::events::{
     audit_jsonl_enabled, emit_hipaa_audit, regulated_mode_enabled, HipaaAuditRecord, SignedEvent,
 };
@@ -13,7 +15,9 @@ use crate::runtime::{
     AuthStore, BlobObject, BlobStore, DbError, EngineEnv, EngineRequest, EngineResponse, EventSink,
     ExecuteResult, HttpMethod, RequestBody, SqlDb, SqlDialect, SqlStatement,
 };
+use crate::sharing::Viewer;
 use crate::store::hmac_sha256;
+use crate::version_routes::{live_artifact, version_target};
 use crate::PermanentManifest;
 
 const TEST_ARTIFACT_ID: &str = "demoartifact1";
@@ -43,6 +47,7 @@ fn response_header<'a>(res: &'a EngineResponse, name: &str) -> Option<&'a str> {
 struct StubDb {
     artifact_row: Option<Value>,
     external_origins_allowed: Option<i64>,
+    hidden_from_org_lookup: Mutex<bool>,
 }
 
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
@@ -62,7 +67,10 @@ impl SqlDb for StubDb {
                 .external_origins_allowed
                 .map(|val| json!({ "external_origins_allowed": val })));
         }
-        if stmt.sql.contains("FROM artifacts a") {
+        if stmt.sql.contains("AND org_id = ?") && *self.hidden_from_org_lookup.lock().unwrap() {
+            return Ok(None);
+        }
+        if stmt.sql.contains("FROM artifacts") {
             return Ok(self.artifact_row.clone());
         }
         Ok(None)
@@ -109,8 +117,9 @@ impl BlobStore for StubBlobs {
     }
 }
 
+#[derive(Default)]
 struct StubAuth {
-    revoked: HashSet<String>,
+    entries: Mutex<HashMap<String, String>>,
     fail: bool,
 }
 
@@ -125,14 +134,18 @@ impl AuthStore for StubAuth {
         Ok(())
     }
 
-    async fn is_jti_revoked(&self, jti: &str) -> Result<bool, String> {
+    async fn revocation(&self, jti: &str) -> Result<Option<String>, String> {
         if self.fail {
             return Err("denylist unavailable".to_string());
         }
-        Ok(self.revoked.contains(jti))
+        Ok(self.entries.lock().unwrap().get(jti).cloned())
     }
 
-    async fn revoke_jti(&self, _jti: &str, _ttl_seconds: u64) -> Result<(), String> {
+    async fn revoke_jti(&self, jti: &str, value: &str, _ttl_seconds: u64) -> Result<(), String> {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(jti.to_string(), value.to_string());
         Ok(())
     }
 
@@ -250,10 +263,16 @@ fn fixture_env(regulated: bool, revoked: HashSet<String>, auth_fail: bool) -> (T
                 "org": "acme"
             })),
             external_origins_allowed: Some(1),
+            hidden_from_org_lookup: Mutex::new(false),
         },
         blobs: StubBlobs(blobs),
         auth: StubAuth {
-            revoked,
+            entries: Mutex::new(
+                revoked
+                    .into_iter()
+                    .map(|jti| (jti, "1".to_string()))
+                    .collect(),
+            ),
             fail: auth_fail,
         },
         events: RecordingEvents::default(),
@@ -309,38 +328,6 @@ async fn regulated_mode_disables_external_origins_and_strips_csp() {
     assert!(
         !reg_csp.contains("https:") && !reg_csp.contains("'unsafe-eval'"),
         "regulated CSP allowed outbound https or unsafe-eval: {reg_csp}"
-    );
-
-    // Shared-origin /p/{id} MUST also emit strict zero-egress CSP in Regulated Mode.
-    let shared_req = EngineRequest {
-        method: HttpMethod::Get,
-        url: format!("https://artfct.test/p/{TEST_ARTIFACT_ID}/"),
-        path: format!("/p/{TEST_ARTIFACT_ID}/"),
-        query: None,
-        headers: vec![("host".to_string(), "artfct.test".to_string())],
-        body: RequestBody::new(Vec::new()),
-        peer_ip: Some("203.0.113.9".to_string()),
-    };
-    let mut public_reg_env = fixture_env(true, HashSet::new(), false).0;
-    public_reg_env.db.artifact_row = Some(json!({
-        "content_hash": "h1",
-        "entrypoint": "index.html",
-        "tier": "public",
-        "user_id": "42",
-        "content_type": "text/html; charset=utf-8",
-        "expires_at": null,
-        "manifest": public_reg_env.db.artifact_row.as_ref().unwrap()["manifest"],
-        "org": "acme"
-    }));
-    let shared_res =
-        resolve_permanent_artifact(TEST_ARTIFACT_ID, None, None, &shared_req, &public_reg_env)
-            .await
-            .unwrap();
-    assert_eq!(shared_res.status, 200);
-    let shared_csp = response_header(&shared_res, "Content-Security-Policy").unwrap();
-    assert!(
-        !shared_csp.contains("https:") && !shared_csp.contains("'unsafe-eval'"),
-        "shared-origin regulated CSP bypassed zero-egress: {shared_csp}"
     );
 
     let norm_res = resolve_permanent_artifact(TEST_ARTIFACT_ID, None, None, &req, &normal_env)
@@ -456,4 +443,268 @@ fn emit_hipaa_audit_respects_audit_flag() {
     let parsed: Value = serde_json::from_str(&lines[0]).unwrap();
     assert_eq!(parsed["event"], "artifact_db.read");
     assert_eq!(parsed["doc_id"], "c1");
+}
+
+const ORG_HOST: &str = "acme--demoartifact1.artfct.test";
+
+/// An artifact made public before Regulated Mode was turned on.
+fn public_artifact_env(regulated: bool) -> (TestEnv, String) {
+    let (mut env, secret) = fixture_env(regulated, HashSet::new(), false);
+    env.vars
+        .insert("ARTFCT_ARTIFACT_DB_ENABLED".into(), "true".into());
+    env.vars
+        .insert("ARTFCT_REVOCATION_WRITE_SECRET".into(), "rev-secret".into());
+    env.db.artifact_row = Some(json!({
+        "id": TEST_ARTIFACT_ID,
+        "row_id": "row-1",
+        "org_id": "acme",
+        "org": "acme",
+        "content_hash": "h1",
+        "entrypoint": "index.html",
+        "tier": "public",
+        "stored_tier": "public",
+        "edit_access": "edit",
+        "user_id": "42",
+        "title": "Forecast",
+        "description": null,
+        "current_version": 1,
+        "version_count": 1,
+        "updated_at": "2026-12-01T00:00:00Z",
+        "content_type": "text/html; charset=utf-8",
+        "expires_at": null,
+        "manifest": json!({
+            "entrypoint": "index.html",
+            "files": [{
+                "path": "index.html",
+                "content_type": "text/html; charset=utf-8",
+                "size_bytes": 11,
+                "sha256": "h1"
+            }],
+            "db": {"collections": {"cards": {}}}
+        })
+        .to_string()
+    }));
+    (env, secret)
+}
+
+fn request(
+    method: HttpMethod,
+    host: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+) -> EngineRequest {
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path, Some(query.to_string())),
+        None => (target, None),
+    };
+    let mut all = vec![
+        ("host".to_string(), host.to_string()),
+        ("X-Artfct-Db".to_string(), "1".to_string()),
+    ];
+    all.extend(headers.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    EngineRequest {
+        method,
+        url: format!("https://{host}{target}"),
+        path: path.to_string(),
+        query,
+        headers: all,
+        body: RequestBody::new(Vec::new()),
+        peer_ip: Some("203.0.113.9".to_string()),
+    }
+}
+
+async fn status(env: &TestEnv, host: &str, target: &str, headers: &[(&str, &str)]) -> u16 {
+    crate::handle_request(request(HttpMethod::Get, host, target, headers), env)
+        .await
+        .status
+}
+
+#[tokio::test]
+async fn an_artifact_made_public_before_regulated_mode_needs_a_team_credential() {
+    let view = format!("/p/{TEST_ARTIFACT_ID}/");
+    let metadata = format!("/v1/public/artifacts/{TEST_ARTIFACT_ID}");
+    let rows = "/__artfct/db/cards";
+
+    let (open, secret) = public_artifact_env(false);
+    let (regulated, _) = public_artifact_env(true);
+    let expires = (Utc::now() + Duration::minutes(4)).timestamp();
+    let anonymous_rows = format!(
+        "Bearer {}",
+        mint_db_token(
+            &secret,
+            TEST_ARTIFACT_ID,
+            Utc::now() + Duration::minutes(4),
+            "anon",
+            DbRole::Reader
+        )
+        .unwrap()
+    );
+    let db_headers = [("Authorization", anonymous_rows.as_str())];
+
+    assert_eq!(status(&open, ORG_HOST, &view, &[]).await, 200);
+    assert_eq!(status(&open, "artfct.test", &view, &[]).await, 200);
+    assert_eq!(status(&open, "artfct.test", &metadata, &[]).await, 200);
+    assert_eq!(status(&open, ORG_HOST, rows, &db_headers).await, 200);
+    assert_eq!(
+        status(&open, ORG_HOST, "/__artfct/db/session", &[]).await,
+        200
+    );
+
+    assert_eq!(status(&regulated, ORG_HOST, &view, &[]).await, 403);
+    assert_eq!(status(&regulated, "artfct.test", &view, &[]).await, 404);
+    assert_eq!(status(&regulated, "artfct.test", &metadata, &[]).await, 404);
+    assert_eq!(status(&regulated, ORG_HOST, rows, &db_headers).await, 403);
+    assert_eq!(
+        status(&regulated, ORG_HOST, "/__artfct/db/session", &[]).await,
+        403
+    );
+
+    let member = mint_viewer_token(&secret, TEST_ARTIFACT_ID, expires, "7", "m");
+    let signed = format!("{view}?token={member}");
+    assert_eq!(status(&regulated, ORG_HOST, &signed, &[]).await, 200);
+}
+
+#[tokio::test]
+async fn regulated_mode_refuses_another_teams_edits_to_a_public_artifact() {
+    let outsider = Viewer {
+        user_id: "99",
+        role: "member",
+        scope: None,
+    };
+    let (open, _) = public_artifact_env(false);
+    let (regulated, _) = public_artifact_env(true);
+    // The stub answers the own-org lookup too, so hide the row from it.
+    let target = |env| version_target(env, "other-org", TEST_ARTIFACT_ID, &outsider);
+    for env in [&open, &regulated] {
+        *env.db.hidden_from_org_lookup.lock().unwrap() = true;
+    }
+    let (row, same_org) = target(&open).await.unwrap().unwrap();
+    assert_eq!((row.tier.as_str(), same_org), ("public", false));
+    assert!(target(&regulated).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_regulated_artifact_keeps_its_stored_tier_for_write_guards() {
+    let (regulated, _) = public_artifact_env(true);
+    let row = live_artifact(&regulated, "acme", TEST_ARTIFACT_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.tier, "secure");
+    assert_eq!(row.stored_tier, "public");
+}
+
+#[tokio::test]
+async fn hosted_artfct_records_no_database_reads_versioned_views_or_addresses() {
+    for audited in [false, true] {
+        let (mut env, secret) = public_artifact_env(false);
+        if audited {
+            env.vars
+                .insert("ARTFCT_AUDIT_JSONL_STDOUT".into(), "true".into());
+        }
+        let token = format!(
+            "Bearer {}",
+            mint_db_token(
+                &secret,
+                TEST_ARTIFACT_ID,
+                Utc::now() + Duration::minutes(4),
+                "42",
+                DbRole::Writer
+            )
+            .unwrap()
+        );
+        let db_headers = [("Authorization", token.as_str())];
+        let view = format!("/p/{TEST_ARTIFACT_ID}/");
+        assert_eq!(
+            status(&env, ORG_HOST, "/__artfct/db/cards", &db_headers).await,
+            200
+        );
+        assert_eq!(
+            status(&env, ORG_HOST, &format!("{view}v:1/"), &[]).await,
+            200
+        );
+        assert_eq!(status(&env, ORG_HOST, &view, &[]).await, 200);
+
+        let sent: Vec<Value> = env
+            .events
+            .signed_events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str(&event.body).unwrap())
+            .collect();
+        let types: Vec<&str> = sent.iter().filter_map(|e| e["type"].as_str()).collect();
+        let addressed = sent.iter().any(|e| e["data"].get("ip").is_some());
+        if audited {
+            assert_eq!(
+                types,
+                ["artifact_db.read", "artifact.viewed", "artifact.viewed"]
+            );
+            assert!(addressed);
+        } else {
+            assert_eq!(types, ["artifact.viewed"]);
+            assert!(!addressed);
+        }
+    }
+}
+
+#[tokio::test]
+async fn removing_a_user_ends_what_they_held_and_not_what_they_get_when_added_back() {
+    const LINK_TTL: i64 = 900;
+    let (env, secret) = fixture_env(true, HashSet::new(), false);
+    let mut env = env;
+    env.vars
+        .insert("ARTFCT_REVOCATION_WRITE_SECRET".into(), "rev-secret".into());
+    env.vars
+        .insert("ARTFCT_ARTIFACT_DB_ENABLED".into(), "true".into());
+    env.db.artifact_row = public_artifact_env(true).0.db.artifact_row;
+    let removed_at = Utc::now().timestamp();
+    let link_issued = |at: i64| {
+        let token = mint_viewer_token(&secret, TEST_ARTIFACT_ID, at + LINK_TTL, "42", "m");
+        format!("/p/{TEST_ARTIFACT_ID}/?token={token}")
+    };
+    let rows_issued = |at: i64| {
+        let expires = chrono::DateTime::from_timestamp(at + DB_TOKEN_TTL_SECS, 0).unwrap();
+        let token = mint_db_token(&secret, TEST_ARTIFACT_ID, expires, "42", DbRole::Reader);
+        format!("Bearer {}", token.unwrap())
+    };
+    let old_link = link_issued(removed_at - 60);
+    let old_rows = rows_issued(removed_at - 60);
+    assert_eq!(status(&env, ORG_HOST, &old_link, &[]).await, 200);
+
+    let mut revoke = request(
+        HttpMethod::Post,
+        "artfct.test",
+        "/v1/internal/revocations",
+        &[("Authorization", "Bearer rev-secret")],
+    );
+    revoke.body = RequestBody::new(
+        json!({
+            "jti": "user:42",
+            "expires_at_unix": removed_at + 3600,
+            "revoked_at_unix": removed_at,
+            "access_token_ttl_seconds": LINK_TTL
+        })
+        .to_string()
+        .into_bytes(),
+    );
+    assert_eq!(crate::handle_request(revoke, &env).await.status, 200);
+
+    // Added back a few seconds later. The tokens below are dated then.
+    let (new_link, new_rows) = (link_issued(removed_at + 5), rows_issued(removed_at + 5));
+    let rows = "/__artfct/db/cards";
+    assert_eq!(status(&env, ORG_HOST, &old_link, &[]).await, 403);
+    assert_eq!(status(&env, ORG_HOST, &new_link, &[]).await, 200);
+    assert_eq!(
+        status(&env, ORG_HOST, rows, &[("Authorization", &old_rows)]).await,
+        403
+    );
+    assert_eq!(
+        status(&env, ORG_HOST, rows, &[("Authorization", &new_rows)]).await,
+        200
+    );
+    assert!(user_revoked(&env, "42", Some(removed_at - 60)).await);
+    assert!(user_revoked(&env, "42", None).await);
+    assert!(!user_revoked(&env, "42", Some(removed_at + 5)).await);
+    assert!(!user_revoked(&env, "43", None).await);
 }

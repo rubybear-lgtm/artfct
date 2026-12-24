@@ -52,10 +52,12 @@ return [
     |--------------------------------------------------------------------------
     | Offline Enterprise License Verification (Ed25519)
     |--------------------------------------------------------------------------
+    |
+    | The license itself. The key that verifies it and the grace period are in
+    | App\Services\Billing\EnterpriseLicenseService and cannot be configured.
+    |
     */
     'license' => [
         'token' => (string) env('ARTFCT_LICENSE_KEY', ''),
-        'public_key' => (string) env('ARTFCT_LICENSE_PUBLIC_KEY', ''),
-        'grace_days' => (int) env('ARTFCT_LICENSE_GRACE_DAYS', 30),
     ],
 ];

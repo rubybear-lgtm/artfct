@@ -173,10 +173,8 @@ class OrgTokenRevoker
             return true;
         }
 
-        $expiresAt = now()->addSeconds(max(SelfHosted::artifactTokenTtlMinutes() * 60, 3600));
-
         try {
-            if (! $writer->revoke("user:{$user->id}", $expiresAt)) {
+            if (! $writer->revokeUserSessions($user->id, SelfHosted::artifactTokenTtlMinutes() * 60)) {
                 Log::warning('Worker user artifact session revocation was not confirmed.', [
                     'user_id' => $user->id,
                 ]);

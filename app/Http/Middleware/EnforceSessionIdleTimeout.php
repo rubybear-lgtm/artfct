@@ -11,10 +11,16 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Enforces an explicit web session idle timeout when configured or when
  * Regulated Mode is active (`ARTFCT_REGULATED_MODE=true`, default 15 min).
+ *
+ * The timeout applies to every request, but a request the page makes on its own
+ * is not activity: the artifact viewer polls for as long as its tab is visible,
+ * which would keep an unattended session open for ever.
  */
 class EnforceSessionIdleTimeout
 {
     public const SESSION_KEY = 'last_activity_at';
+
+    private const BACKGROUND_ROUTES = ['artifacts.freshness'];
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -41,7 +47,9 @@ class EnforceSessionIdleTimeout
             return redirect()->route('login');
         }
 
-        $request->session()->put(self::SESSION_KEY, $now);
+        if (! is_int($lastActivity) || ! $request->routeIs(...self::BACKGROUND_ROUTES)) {
+            $request->session()->put(self::SESSION_KEY, $now);
+        }
 
         return $next($request);
     }

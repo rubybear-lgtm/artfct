@@ -26,10 +26,10 @@ function makeEd25519Keypair(): array
 test('offline Ed25519 license verifies all states and fails closed on tampering', function () {
     $keys = makeEd25519Keypair();
     $otherKeys = makeEd25519Keypair();
-    $svc = app(EnterpriseLicenseService::class);
+    $svc = new EnterpriseLicenseService($keys['public']);
 
     // Unconfigured (open-core).
-    $unconfigured = $svc->verify('', $keys['public']);
+    $unconfigured = $svc->verify('');
     expect($unconfigured->status)->toBe(LicenseStatus::Unconfigured);
     expect($unconfigured->allowsPublish())->toBeTrue();
     expect($unconfigured->hasFeature('sso_scim'))->toBeFalse();
@@ -41,7 +41,7 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
         'max_builders' => 25,
         'exp' => now()->addDays(60)->timestamp,
     ], $keys['secret']);
-    $valid = $svc->verify($validToken, $keys['public']);
+    $valid = $svc->verify($validToken);
     expect($valid->status)->toBe(LicenseStatus::Valid);
     expect($valid->maxBuilders)->toBe(25);
     expect($valid->allowsPublish())->toBeTrue();
@@ -57,11 +57,11 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
         'max_builders' => 9999,
         'exp' => now()->addYears(10)->timestamp,
     ])), '+/', '-_'), '=');
-    expect($svc->verify("{$parts[0]}.{$tamperedPayload}.{$parts[2]}", $keys['public'])->status)
+    expect($svc->verify("{$parts[0]}.{$tamperedPayload}.{$parts[2]}")->status)
         ->toBe(LicenseStatus::Invalid);
 
     // Wrong public key fails closed.
-    expect($svc->verify($validToken, $otherKeys['public'])->status)
+    expect((new EnterpriseLicenseService($otherKeys['public']))->verify($validToken)->status)
         ->toBe(LicenseStatus::Invalid);
 
     // Future nbf, non-string features, non-positive max_builders, and non-base64url chars all fail closed.
@@ -71,14 +71,14 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
         'nbf' => now()->addDay()->timestamp,
         'exp' => now()->addDays(60)->timestamp,
     ], $keys['secret']);
-    expect($svc->verify($futureToken, $keys['public'])->status)->toBe(LicenseStatus::Invalid);
+    expect($svc->verify($futureToken)->status)->toBe(LicenseStatus::Invalid);
 
     $badFeaturesToken = $svc->sign([
         'org' => 'acme',
         'features' => ['sso_scim', 123],
         'exp' => now()->addDays(60)->timestamp,
     ], $keys['secret']);
-    expect($svc->verify($badFeaturesToken, $keys['public'])->status)->toBe(LicenseStatus::Invalid);
+    expect($svc->verify($badFeaturesToken)->status)->toBe(LicenseStatus::Invalid);
 
     $badBuildersToken = $svc->sign([
         'org' => 'acme',
@@ -86,9 +86,9 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
         'max_builders' => 0,
         'exp' => now()->addDays(60)->timestamp,
     ], $keys['secret']);
-    expect($svc->verify($badBuildersToken, $keys['public'])->status)->toBe(LicenseStatus::Invalid);
+    expect($svc->verify($badBuildersToken)->status)->toBe(LicenseStatus::Invalid);
 
-    expect($svc->verify("{$parts[0]}.{$parts[1]}.{$parts[2]}=", $keys['public'])->status)
+    expect($svc->verify("{$parts[0]}.{$parts[1]}.{$parts[2]}=")->status)
         ->toBe(LicenseStatus::Invalid);
 
     // Grace period (<30d expired): banner shown, enterprise features and publish allowed.
@@ -97,7 +97,7 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
         'features' => ['sso_scim', 'siem_export'],
         'exp' => now()->subDays(10)->timestamp,
     ], $keys['secret']);
-    $grace = $svc->verify($graceToken, $keys['public'], 30);
+    $grace = $svc->verify($graceToken);
     expect($grace->status)->toBe(LicenseStatus::GracePeriod);
     expect($grace->daysRemaining)->toBeGreaterThanOrEqual(19)->toBeLessThanOrEqual(21);
     expect($grace->allowsPublish())->toBeTrue();
@@ -110,7 +110,7 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
         'features' => ['sso_scim', 'siem_export'],
         'exp' => now()->subDays(35)->timestamp,
     ], $keys['secret']);
-    $expired = $svc->verify($expiredToken, $keys['public'], 30);
+    $expired = $svc->verify($expiredToken);
     expect($expired->status)->toBe(LicenseStatus::Expired);
     expect($expired->allowsPublish())->toBeFalse();
     expect($expired->hasFeature('sso_scim'))->toBeFalse();
@@ -119,7 +119,8 @@ test('offline Ed25519 license verifies all states and fails closed on tampering'
 
 test('PlanGate, MemberCap, OrgLimitsWriter, and Inertia honor self-hosted license states while reads remain open', function () {
     $keys = makeEd25519Keypair();
-    $svc = app(EnterpriseLicenseService::class);
+    $svc = new EnterpriseLicenseService($keys['public']);
+    app()->instance(EnterpriseLicenseService::class, $svc);
     $admin = User::factory()->create();
     $team = Team::factory()->create([
         'owner_user_id' => $admin->id,
@@ -138,8 +139,6 @@ test('PlanGate, MemberCap, OrgLimitsWriter, and Inertia honor self-hosted licens
     config([
         'artfct.self_hosted' => true,
         'artfct.license.token' => $graceToken,
-        'artfct.license.public_key' => $keys['public'],
-        'artfct.license.grace_days' => 30,
     ]);
 
     expect(PlanGate::hasFeature($team, 'sso_scim'))->toBeTrue();
@@ -186,4 +185,49 @@ test('PlanGate, MemberCap, OrgLimitsWriter, and Inertia honor self-hosted licens
         ->assertInertia(fn ($page) => $page
             ->where('license.status', 'expired')
             ->where('license.showBanner', true));
+});
+
+test('an operator cannot supply the key that verifies their own license or stretch the grace period', function () {
+    $keys = makeEd25519Keypair();
+    $selfSigned = (new EnterpriseLicenseService($keys['public']))->sign([
+        'features' => ['*'],
+        'exp' => now()->addYears(10)->timestamp,
+    ], $keys['secret']);
+    $environment = [
+        'ARTFCT_LICENSE_KEY' => $selfSigned,
+        'ARTFCT_LICENSE_PUBLIC_KEY' => $keys['public'],
+        'ARTFCT_LICENSE_GRACE_DAYS' => '36500',
+    ];
+
+    foreach ($environment as $name => $value) {
+        putenv("{$name}={$value}");
+        $_ENV[$name] = $_SERVER[$name] = $value;
+    }
+
+    try {
+        config(['artfct' => require config_path('artfct.php')]);
+    } finally {
+        foreach (array_keys($environment) as $name) {
+            putenv($name);
+            unset($_ENV[$name], $_SERVER[$name]);
+        }
+    }
+
+    config(['artfct.self_hosted' => true]);
+
+    expect(config('artfct.license'))->toBe(['token' => $selfSigned]);
+    expect(app(EnterpriseLicenseService::class)->current()->status)->toBe(LicenseStatus::Invalid);
+    expect(PlanGate::hasFeature(Team::factory()->create(), 'sso_scim'))->toBeFalse();
+});
+
+test('the grace period is thirty days', function () {
+    $keys = makeEd25519Keypair();
+    $svc = new EnterpriseLicenseService($keys['public']);
+    $expiredFor = fn (int $days): string => $svc->sign([
+        'features' => ['sso_scim'],
+        'exp' => now()->subDays($days)->timestamp,
+    ], $keys['secret']);
+
+    expect($svc->verify($expiredFor(29))->status)->toBe(LicenseStatus::GracePeriod);
+    expect($svc->verify($expiredFor(31))->status)->toBe(LicenseStatus::Expired);
 });

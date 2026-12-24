@@ -16,6 +16,8 @@
 use serde::Serialize;
 
 use super::auth::OrgCredential;
+use crate::events::regulated_mode_enabled;
+use crate::runtime::EngineEnv;
 
 /// The scope Laravel puts on its own server-side reads (indexing, the console
 /// open route's existence check). A credential carrying it sees private
@@ -77,6 +79,18 @@ impl Sharing {
     pub(crate) fn is_anonymous(self) -> bool {
         self == Self::Public
     }
+}
+
+/// The tier this deployment honours for a stored one. Regulated Mode has no
+/// public sharing, so an artifact made public before the mode was turned on is
+/// team-only for as long as it stays on. The stored value is left alone. Every
+/// row read from `artifacts` passes its tier through here before a decision or a
+/// response uses it.
+pub(crate) fn honoured_tier<E: EngineEnv>(env: &E, stored: String) -> String {
+    if regulated_mode_enabled(env) && Sharing::from_tier(&stored).is_anonymous() {
+        return Sharing::Team.tier().to_string();
+    }
+    stored
 }
 
 /// Whether the people an artifact is shared with may publish new versions.
@@ -499,6 +513,7 @@ mod tests {
             role: "member".to_string(),
             scope: Some("artifacts:read artifacts:read_private".to_string()),
             token_id: "jti".to_string(),
+            issued_at: None,
         };
         let viewer = Viewer::from_credential(&credential);
         assert_eq!(viewer.user_id, "7");

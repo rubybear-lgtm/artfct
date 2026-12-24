@@ -199,20 +199,23 @@ pub(crate) fn emit_artifact_viewed<E: EngineEnv>(
         return;
     };
     let now = Utc::now();
+    let mut data = serde_json::json!({
+        "artifact_id": artifact_id,
+        "viewer_user_id": viewer_user_id,
+        "viewer_key": viewer_key,
+        "source": "worker_preview",
+    });
+    if events::audit_jsonl_enabled(env) {
+        data["ip"] = ip.into();
+        data["version"] = version.into();
+    }
     let event = events::build_event(
         &secret,
         "artifact.viewed",
         org,
         &now.to_rfc3339_opts(SecondsFormat::Secs, true),
         now.timestamp(),
-        serde_json::json!({
-            "artifact_id": artifact_id,
-            "viewer_user_id": viewer_user_id,
-            "viewer_key": viewer_key,
-            "ip": ip,
-            "version": version,
-            "source": "worker_preview",
-        }),
+        data,
     );
     env.events().emit(url, secret, event);
 }

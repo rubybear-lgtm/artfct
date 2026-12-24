@@ -112,7 +112,9 @@ test('worker events persist artifact.viewed, artifact_db.read, and artifact_db.w
 
     // SIEM export includes canonical HIPAA fields and is Enterprise-gated in self-hosted mode.
     $pair = sodium_crypto_sign_keypair();
-    $token = app(EnterpriseLicenseService::class)->sign([
+    $license = new EnterpriseLicenseService(base64_encode(sodium_crypto_sign_publickey($pair)));
+    app()->instance(EnterpriseLicenseService::class, $license);
+    $token = $license->sign([
         'org' => $team->slug,
         'features' => ['siem_export'],
         'exp' => now()->addDays(30)->timestamp,
@@ -120,7 +122,6 @@ test('worker events persist artifact.viewed, artifact_db.read, and artifact_db.w
     config([
         'artfct.self_hosted' => true,
         'artfct.license.token' => $token,
-        'artfct.license.public_key' => base64_encode(sodium_crypto_sign_publickey($pair)),
     ]);
 
     $export = app(SiemExportService::class)->export($team, 'admin@example.test', '198.51.100.1');

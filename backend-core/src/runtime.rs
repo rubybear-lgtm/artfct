@@ -498,9 +498,15 @@ pub trait AuthStore: MaybeSendSync {
 
     async fn put_jwks(&self, raw: &str) -> Result<(), String>;
 
-    async fn is_jti_revoked(&self, jti: &str) -> Result<bool, String>;
+    /// The value stored for a live denylist entry, or `None` when there is none.
+    async fn revocation(&self, jti: &str) -> Result<Option<String>, String>;
 
-    async fn revoke_jti(&self, jti: &str, ttl_seconds: u64) -> Result<(), String>;
+    async fn revoke_jti(&self, jti: &str, value: &str, ttl_seconds: u64) -> Result<(), String>;
+
+    async fn is_jti_revoked(&self, jti: &str) -> Result<bool, String> {
+        crate::denylist_hit(self.revocation(jti).await.map_err(|_| ()))
+            .map_err(|_| "denylist unavailable".to_string())
+    }
 
     async fn check_and_increment_rate_limit(
         &self,

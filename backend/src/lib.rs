@@ -20,9 +20,9 @@ mod worker_adapter {
     use std::time::Duration;
 
     use artfct_backend_core::{
-        denylist_hit, denylist_kv_key, events, rate_limit_allows, AuthStore, BlobObject, BlobStore,
-        BodyError, BodySource, DbError, EngineEnv, EngineRequest, EngineResponse, EventSink,
-        ExecuteResult, RequestBody, SqlDb, SqlDialect, SqlParam, SqlStatement, JWKS_KV_KEY,
+        denylist_kv_key, events, rate_limit_allows, AuthStore, BlobObject, BlobStore, BodyError,
+        BodySource, DbError, EngineEnv, EngineRequest, EngineResponse, EventSink, ExecuteResult,
+        RequestBody, SqlDb, SqlDialect, SqlParam, SqlStatement, JWKS_KV_KEY,
     };
     use serde_json::Value;
     use worker::wasm_bindgen::JsValue;
@@ -188,21 +188,22 @@ mod worker_adapter {
                 .map_err(|e| e.to_string())
         }
 
-        async fn is_jti_revoked(&self, jti: &str) -> std::result::Result<bool, String> {
+        async fn revocation(&self, jti: &str) -> std::result::Result<Option<String>, String> {
             let kv = self.0.kv(KV_BINDING).map_err(|e| e.to_string())?;
-            let raw = kv
-                .get(&denylist_kv_key(jti))
+            kv.get(&denylist_kv_key(jti))
                 .text()
                 .await
-                .map_err(|_| ())
-                .map(Ok)
-                .unwrap_or(Err(()));
-            denylist_hit(raw).map_err(|_| "denylist unavailable".to_string())
+                .map_err(|e| e.to_string())
         }
 
-        async fn revoke_jti(&self, jti: &str, ttl_seconds: u64) -> std::result::Result<(), String> {
+        async fn revoke_jti(
+            &self,
+            jti: &str,
+            value: &str,
+            ttl_seconds: u64,
+        ) -> std::result::Result<(), String> {
             let kv = self.0.kv(KV_BINDING).map_err(|e| e.to_string())?;
-            kv.put(&denylist_kv_key(jti), "1")
+            kv.put(&denylist_kv_key(jti), value)
                 .map_err(|e| e.to_string())?
                 .expiration_ttl(ttl_seconds)
                 .execute()
