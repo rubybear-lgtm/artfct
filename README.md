@@ -65,8 +65,8 @@ The hosted server exposes these tools:
 - `remove_collection_artifact` — remove an artifact from a collection by id or name (`collections:write`).
 - `delete_collection` — delete a collection by id or name (`collections:write`); artifacts themselves are not deleted.
 - `set_avatar` — set the avatar image for the authenticated bot teammate (bots only; humans upload avatars in team settings).
-- `set_preference` — set or clear one preference. The only key today is `save_to_artfct` (`always`, `ask` or `never`): whether an agent saves what it makes to the team's library. Scope `user` (default) is the person's own and follows them across teams; scope `team` sets the default for members who have not chosen and needs a team admin signed in as a person, never a bot (an admin's own API token acts as that admin). Values are a closed set, never free text, and a preference never changes who can see an artifact. It takes no OAuth scope. Team changes are written to the audit log (`team.preference_changed`).
-- `record_onboarding_step` — record that you finished or skipped one onboarding step the server cannot see for itself (`read_usage_rules`, `ask_save_preference`, `save_memory_note` (chat apps only) or `explain_tool_approvals`, each `done` or `skipped`), so a set-up that stops resumes instead of repeating. Steps the server watches itself (the connection check, a saved preference) cannot be recorded, and neither can `add_project_instructions`, which is done once per project and shown as `per_project`. `get_guidance` with topic `onboarding` returns each step's `status` and `source`, the `next_step`, whether the set-up is `complete`, the `per_project_steps` that `complete` never covers, and server-seen `milestones` (`connected`, `first_publish`, `first_search`). Takes no OAuth scope.
+- `set_preference` — set or clear one preference. The only key today is `save_to_artfct` (`ask` or `never`): whether an agent offers to save what it makes to the team's library. The earlier value `always` is accepted and works as `ask`. Scope `user` (default) is the person's own and follows them across teams; scope `team` sets the default for members who have not chosen and needs a team admin signed in as a person, never a bot (an admin's own API token acts as that admin). Values are a closed set, never free text, and a preference never changes who can see an artifact. It takes no OAuth scope. Team changes are written to the audit log (`team.preference_changed`).
+- `record_onboarding_step` — record that you finished or skipped one onboarding step the server cannot see for itself (`read_usage_rules`, `ask_save_preference` or `explain_tool_approvals`, each `done` or `skipped`), so a set-up that stops resumes instead of repeating. Steps the server watches itself (the connection check, a saved preference) cannot be recorded. Set-up writes no memory note or project file. `get_guidance` with topic `onboarding` returns each step's `status` and `source`, the `next_step`, whether the set-up is `complete`, and server-seen `milestones` (`connected`, `first_publish`, `first_search`). Takes no OAuth scope.
 
 Supported OpenAI hosts use `search_artifact_mentions` for title lookup in the
 composer. Their plugin details use `read_plugin_settings` and
@@ -78,7 +78,8 @@ only the scopes they need. The dashboard's **MCP connections** page shows the ad
 workspace administrators inspect, monitor, and revoke connections. Connections use Streamable HTTP, and a
 connected tool stays signed in for 14 days (`MCP_SESSION_TTL_MINUTES`).
 `deploy_artifact` is naturally idempotent: publishing identical content to the
-same workspace returns the same artifact.
+same workspace returns the same artifact. The exception is a new artifact with
+a database, which is a fresh copy on each create.
 
 For release verification, run the live staging smoke suite with two isolated
 organization credentials and a private artifact that belongs only to

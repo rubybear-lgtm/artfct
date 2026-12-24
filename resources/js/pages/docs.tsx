@@ -1140,18 +1140,19 @@ export default function Docs({ contract, setup }: DocsProps) {
                             before they start: <Code>AGENTS.md</Code>,{' '}
                             <Code>CLAUDE.md</Code> or Cursor rules. Paste this
                             in so your tool checks what your team already made,
-                            publishes to Artfct when you ask it to, and saves
-                            what it makes only the way you have chosen: always,
-                            after asking, or never.
+                            publishes to Artfct when you ask it to, and offers
+                            to save other work only if you allow it. The text
+                            stays in the file for every later session; delete it
+                            to undo this.
                         </Prose>
                         <CodeBlock code={setup.projectInstructions} />
                         <SubHeading id="connect-agent-prompt">
-                            Or let your agent do it
+                            Or let your agent connect itself
                         </SubHeading>
                         <Prose>
                             Paste this into the agent instead and it connects
-                            itself, checks it works, and adds the one-line rule
-                            to your project.
+                            itself and checks it works. It does not change your
+                            project files.
                         </Prose>
                         <CodeBlock code={setup.agentSetupPrompt} />
                     </Section>

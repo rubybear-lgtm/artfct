@@ -55,7 +55,7 @@ No wording lift is claimed. The candidate must beat the baseline in the local ev
 
 | Tool | Result | Change from the proposal and why |
 |---|---|---|
-| deploy_artifact | Changed | Trigger first, then `Rules in get_guidance (topic publish) apply even if you have not read them.` Keeps the locked phrases, the overwrite sentence verbatim, `README.md` markdown rule, `db` mention and the `view_url` fact. |
+| deploy_artifact | Changed | Trigger first, then `get_guidance (topic publish) documents the formats and limits.` Keeps the locked phrases, the overwrite sentence verbatim, `README.md` markdown rule, `db` mention and the `view_url` fact. |
 | search_artifacts | Changed | Trigger first, `get_guidance` line, read-then-cite chain, `list_artifacts` boundary. Keeps the snippet-only warning. |
 | list_artifacts | Changed | Proposal, plus "how often they were opened" (current behavior). |
 | get_artifact | Changed | Proposal, plus the `view_url` fact. |
@@ -77,7 +77,7 @@ No wording lift is claimed. The candidate must beat the baseline in the local ev
 | set_avatar | Changed | Proposal, plus the base64 and data-URL input fact. |
 | set_preference | Changed | Locked phrases kept. Adds `never changes who can see an artifact` (E9) and the user and team scope rule. |
 | record_onboarding_step | Changed | Proposal, plus the four step names and the `host` rule. |
-| db_schema | Changed | Proposal, with `Rules in get_guidance (topic data) apply even if you have not read them.` kept (locked). |
+| db_schema | Changed | Proposal, with `get_guidance (topic data) documents the formats and limits.` kept (locked). |
 | db_get | Changed | Proposal, plus the `version` and `data` return fact. |
 | db_list | Changed | Proposal, plus `cursor` and `index_eq` (current inputs). |
 | db_set | Changed | Proposal, plus the `if_version` meaning (0 means the document must not exist). |

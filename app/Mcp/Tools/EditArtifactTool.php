@@ -28,7 +28,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks to change, add to, fix or remove part of a page that is already published. Rules in get_guidance (topic collaborate) apply even if you have not read them. Replaces exact text in one file and publishes a new version under the same link, so you do not resend the page and everything else keeps its formatting. First call read_artifact with format source, then copy old_text exactly from it and pass the version you read as base_version. Each old_text must occur exactly once. To insert, use a nearby line as old_text and repeat it in new_text with your addition. All edits apply or nothing is published: a changed page returns stale_base, missing text returns edit_no_match, and repeated text returns edit_ambiguous_match. Title, description and sharing are kept. To replace the whole page or a binary file, use deploy_artifact; for rows in a page\'s database, use db_update.')]
+#[Description('Use when the person asks to change, add to, fix or remove part of a page that is already published. get_guidance (topic collaborate) documents the formats and limits. Replaces exact text in one file and publishes a new version under the same link, so you do not resend the page and everything else keeps its formatting. First call read_artifact with format source, then copy old_text exactly from it and pass the version you read as base_version. Each old_text must occur exactly once. To insert, use a nearby line as old_text and repeat it in new_text with your addition. All edits apply or nothing is published: a changed page returns stale_base, missing text returns edit_no_match, and repeated text returns edit_ambiguous_match. Title, description and sharing are kept. To replace the whole page or a binary file, use deploy_artifact; for rows in a page\'s database, use db_update.')]
 #[Name('edit_artifact')]
 #[Title('Edit artifact')]
 #[IsReadOnly(false)]
@@ -44,7 +44,7 @@ final class EditArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.17.0',
+            'guidanceVersion' => '1.18.0',
             'toolVersion' => '1.0.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],

@@ -26,7 +26,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('Resolve comment thread')]
 #[IsReadOnly(false)]
 #[IsIdempotent(true)]
-#[IsDestructive(false)]
+#[IsDestructive]
 #[IsOpenWorld(false)]
 final class ResolveArtifactCommentTool extends Tool
 {

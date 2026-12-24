@@ -8,7 +8,7 @@
             "name": "artfct_deploy_artifact",
             "description": "Publish a self-contained HTML document or a multi-file bundle to Artfct, or publish a new version of an existing artifact with artifact_id. Returns a view_url. Search first for a page with the same title and update it with artifact_id and base_version instead of duplicating. Give exactly one of html or files. On a version publish, omitted title, description, sharing and edit_access keep their previous values. Re-publishing identical content returns the existing artifact instead of creating a duplicate. The v1 input object is closed: collection, db and any other undeclared key are rejected.",
             "readOnly": false,
-            "idempotent": true,
+            "idempotent": false,
             "scopes": ["artifacts:deploy"],
             "inputSchema": {
                 "properties": {

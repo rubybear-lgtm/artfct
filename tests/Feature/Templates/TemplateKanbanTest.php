@@ -76,7 +76,7 @@ test('kanban_template_loads_with_valid_manifest_and_seed', function () {
         ->and($template->files)->toHaveKey('SKILL.md')
         ->and($template->db['collections'])->toBe(['cards' => ['index' => 'column']])
         ->and($template->db['seed'])->toHaveCount(3)
-        ->and($template->skill)->toContain('Keep the board updated')
+        ->and($template->skill)->toContain('asked to track that work on this board or approved the update')
         ->and($catalog->validate('kanban'))->toBe([]);
 });
 

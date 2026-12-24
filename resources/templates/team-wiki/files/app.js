@@ -79,7 +79,7 @@
         var label = sharing === 'private' ? 'Personal wiki' : 'Team wiki';
         var sub =
             sharing === 'private'
-                ? 'only you can read and maintain it'
+                ? 'only you and team admins can open it'
                 : 'anyone with edit access can maintain pages';
         var ro = canWrite ? '' : ' · read-only';
         modeBadge.innerHTML =

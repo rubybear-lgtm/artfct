@@ -125,7 +125,7 @@
     function applyMode(sharing) {
         if (sharing === 'private') {
             modePill.innerHTML =
-                '<strong>Personal board</strong> · only you and your agents can see it';
+                '<strong>Personal board</strong> · only you and team admins can open it';
         } else {
             modePill.innerHTML =
                 '<strong>Shared with the team</strong> · anyone with edit access can move cards';
