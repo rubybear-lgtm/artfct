@@ -1,5 +1,6 @@
 <?php
 
+use App\Mcp\Support\ArtifactContentWarnings;
 use App\Services\Artifacts\PublishContractValidator;
 
 /*
@@ -110,8 +111,8 @@ function designSystemTokenListErrors(string $family, mixed $list, array &$names)
         }
 
         $name = (string) $token['name'];
-        if (preg_match('/^--(doc|deck|type)-[a-z0-9-]+$/', $name) !== 1) {
-            $errors[] = "{$family} token [{$name}] must be a --doc-, --deck- or --type- custom property name.";
+        if (preg_match('/^--(doc|deck|type|chart)-[a-z0-9-]+$/', $name) !== 1) {
+            $errors[] = "{$family} token [{$name}] must be a --doc-, --deck-, --type- or --chart- custom property name.";
         }
 
         if (isset($names[$name])) {
@@ -177,7 +178,7 @@ test('the shape check refuses a token name no starter can read', function () {
     $tokens = designSystemTokens();
     $tokens['color'][] = ['name' => '--sample-brand', 'value' => '#701a24', 'usage' => 'Brand colour.'];
 
-    expect(designSystemShapeErrors($tokens, designSystemBundle()))->toContain('color token [--sample-brand] must be a --doc-, --deck- or --type- custom property name.');
+    expect(designSystemShapeErrors($tokens, designSystemBundle()))->toContain('color token [--sample-brand] must be a --doc-, --deck-, --type- or --chart- custom property name.');
 });
 
 test('the shape check refuses a font entry whose file is missing from the bundle', function () {
@@ -198,4 +199,36 @@ test('the contract validator refuses a cover page with an inline script', functi
     $files = designSystemBundle(['index.html' => '<!doctype html><script>alert(1)</script>']);
 
     expect((new PublishContractValidator)->validate($files, 'Design system', 'index.html'))->not->toBe([]);
+});
+
+test('chart tokens in tokens.json are accepted when valid and warn when malformed', function () {
+    $tokens = designSystemTokens();
+    $tokens['color'][] = ['name' => '--chart-series-1', 'value' => 'light-dark(#0f5ec4, #6ea8ff)', 'usage' => 'Primary series.'];
+    $tokens['color'][] = ['name' => '--chart-surface', 'value' => '#fbfaf8', 'usage' => 'Chart surface.'];
+    $tokens['color'][] = ['name' => '--chart-status-good', 'value' => '#167c5c', 'usage' => 'Positive status.'];
+
+    expect(designSystemShapeErrors($tokens, designSystemBundle()))->toBe([]);
+
+    $validWarnings = ArtifactContentWarnings::for([
+        ['path' => 'tokens.json', 'bytes' => json_encode($tokens, JSON_THROW_ON_ERROR), 'content_type' => 'application/json'],
+    ]);
+    expect($validWarnings)->toBe([]);
+
+    // Existing tokens.json without --chart-* continues to pass with zero warnings.
+    $legacyWarnings = ArtifactContentWarnings::for([
+        ['path' => 'tokens.json', 'bytes' => json_encode(designSystemTokens(), JSON_THROW_ON_ERROR), 'content_type' => 'application/json'],
+    ]);
+    expect($legacyWarnings)->toBe([]);
+
+    // Malformed --chart-* entries emit non-blocking warnings.
+    $bad = designSystemTokens();
+    $bad['color'][] = ['name' => '--chart-series-99', 'value' => 'var(--x)', 'usage' => 'Invalid slot and var().'];
+    $bad['color'][] = ['name' => '--chart-series-1', 'value' => 'not-a-color', 'usage' => 'Bad hex.'];
+
+    $badWarnings = ArtifactContentWarnings::for([
+        ['path' => 'tokens.json', 'bytes' => json_encode($bad, JSON_THROW_ON_ERROR), 'content_type' => 'application/json'],
+    ]);
+    expect($badWarnings)->not->toBeEmpty()
+        ->and(implode(' ', $badWarnings))->toContain('--chart-series-99')
+        ->and(implode(' ', $badWarnings))->toContain('--chart-series-1');
 });

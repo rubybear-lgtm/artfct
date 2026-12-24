@@ -1,0 +1,76 @@
+{
+  "vectors": [
+    {
+      "name": "default-8-slot-light-neighbor",
+      "mode": "light",
+      "surface": "#fbfaf8",
+      "all_pairs": false,
+      "colors": ["#0f5ec4", "#c84c09", "#167c5c", "#9c2d7c", "#7a5c00", "#4f46b8", "#0e7490", "#b42334"],
+      "expect_ok": true,
+      "expect_codes": []
+    },
+    {
+      "name": "default-8-slot-dark-neighbor",
+      "mode": "dark",
+      "surface": "#1c1b18",
+      "all_pairs": false,
+      "colors": ["#6ea8ff", "#ff9a5a", "#4fd1a5", "#f07cc8", "#e6c24a", "#a49dff", "#56cfe1", "#ff7a8a"],
+      "expect_ok": true,
+      "expect_codes": []
+    },
+    {
+      "name": "default-3-slot-light-all-pairs",
+      "mode": "light",
+      "surface": "#fbfaf8",
+      "all_pairs": true,
+      "colors": ["#0f5ec4", "#c84c09", "#167c5c"],
+      "expect_ok": true,
+      "expect_codes": []
+    },
+    {
+      "name": "default-3-slot-dark-all-pairs",
+      "mode": "dark",
+      "surface": "#1c1b18",
+      "all_pairs": true,
+      "colors": ["#6ea8ff", "#ff9a5a", "#4fd1a5"],
+      "expect_ok": true,
+      "expect_codes": []
+    },
+    {
+      "name": "fail-cvd-red-green-neighbor",
+      "mode": "light",
+      "surface": "#fbfaf8",
+      "all_pairs": false,
+      "colors": ["#9e5c24", "#6e7226"],
+      "expect_ok": false,
+      "expect_codes": ["protanopia_collision", "deuteranopia_collision"]
+    },
+    {
+      "name": "fail-cvd-all-pairs-non-neighbor",
+      "mode": "light",
+      "surface": "#fbfaf8",
+      "all_pairs": true,
+      "colors": ["#9e5c24", "#0f5ec4", "#6e7226"],
+      "expect_ok": false,
+      "expect_codes": ["protanopia_collision", "deuteranopia_collision"]
+    },
+    {
+      "name": "fail-low-chroma-gray",
+      "mode": "light",
+      "surface": "#fbfaf8",
+      "all_pairs": false,
+      "colors": ["#666666"],
+      "expect_ok": false,
+      "expect_codes": ["low_chroma"]
+    },
+    {
+      "name": "fail-lightness-and-contrast",
+      "mode": "light",
+      "surface": "#fbfaf8",
+      "all_pairs": false,
+      "colors": ["#e6c84f"],
+      "expect_ok": false,
+      "expect_codes": ["lightness_out_of_band", "low_contrast"]
+    }
+  ]
+}
