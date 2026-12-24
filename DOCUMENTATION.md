@@ -347,6 +347,62 @@ substitutes for an actual deployment) and the corresponding end-to-end
 integration test. All login/linking/SCIM/upgrade logic above is real,
 tested Laravel code, not a description of intended behavior.
 
+## Self-hosted sign-in and adapters (RUB-692)
+
+Everything here needs `ARTFCT_SELF_HOSTED=true`. Hosted Artfct ignores it.
+
+**Sign-in without WorkOS.** Leave `WORKOS_CLIENT_ID`, `WORKOS_API_KEY` and
+`WORKOS_REDIRECT_URL` all empty. If any of them is set, the deployment uses
+WorkOS, and a partial configuration fails.
+
+1. Set `ARTFCT_SETUP_TOKEN` to a random value of at least 16 characters.
+2. Open `/setup`, enter the token and create the first admin and organization.
+   Setup closes for good after it succeeds.
+3. The admin signs in at `/login` with email and password. Password tries are
+   limited to 5 a minute per account.
+
+People who sign in with SSO need an account first, from the directory. SSO
+never creates one. An invited person without an account cannot sign up unless
+an identity provider is connected.
+
+**Identity provider.** Admin, then Sign-in and security, connects SAML by
+metadata URL or metadata file, or OpenID Connect. "Create directory" returns a
+SCIM address and a token that is shown once. Both go through Polis and need a
+license with the `sso_scim` feature. Turning SSO on needs a verified domain,
+which is a DNS TXT lookup, so an isolated network needs an internal DNS server
+that answers it. List identity providers on private addresses in
+`ARTFCT_PRIVATE_IDP_HOSTS`, separated by commas. Deactivating a person in the
+identity provider ends their sessions, AI tool connections and artifact links.
+Removing the directory from Artfct leaves its members in place.
+
+**Locked out.** `php artisan self-hosted:recover-admin {email}` sets a new
+password for an organization admin, ends their sessions and turns SSO-only
+organizations back to standard sign-in or SSO. Add `--generate` to have it
+print a password.
+
+**Limits.** Artfct reads the client address from the network connection and
+not from a header, so everyone behind one proxy shares the sign-in limit. It
+is 600 requests a minute by default in this mode. Change it with
+`AUTH_THROTTLE_PER_MINUTE`. MCP calls are limited per connection.
+
+**Indexing.** Set `INDEXING_ENABLED=true` and choose providers:
+
+| Setting | Values |
+|---|---|
+| `INDEXING_EMBEDDINGS` | empty (search by words only) or `openai` for any OpenAI-compatible endpoint, which must return 1024 dimensions |
+| `INDEXING_RERANKER` | empty, `tei` or `cohere` |
+| `INDEXING_RENDERER_URL` | the renderer sidecar in `scripts/renderer/` |
+
+Without embeddings, search uses Postgres full-text search and every word of
+the question must appear in the artifact. Text indexed that way stays findable
+by its words after embeddings are turned on. Run
+`php artisan indexing:backfill {org} --all` after turning embeddings on or
+changing the model, so older artifacts get vectors from it. Without `--all` the
+command covers only artifacts that were never indexed.
+
+Run the renderer on an internal network that reaches only the engine, with
+`scripts/renderer/seccomp.json`. It opens pages that people and AI tools wrote.
+
 ## Governance (spec 11)
 
 **Audit log.** `App\Models\AuditEvent` is append-only, enforced at three

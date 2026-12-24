@@ -70,6 +70,24 @@ test('backfill_requeues_an_indexed_artifact_with_a_dead_letter', function () {
     Bus::assertDispatched(IndexArtifactJob::class, fn (IndexArtifactJob $job): bool => $job->artifactId === 'failed-but-indexed');
 });
 
+test('backfill_with_all_queues_indexed_artifacts_again_but_not_revoked_ones', function () {
+    Bus::fake();
+    config(['indexing.enabled' => true]);
+    $team = Team::factory()->create(['slug' => 'backfill-all-org']);
+    memberOfTeam($team, TeamRole::Admin);
+
+    backfillArtifact($team, 'already-indexed');
+    backfillArtifact($team, 'was-revoked', revoked: true);
+    ArtifactIndexEntry::factory()->create(['team_id' => $team->id, 'artifact_id' => 'already-indexed']);
+
+    test()->artisan('indexing:backfill', ['org' => 'backfill-all-org', '--all' => true])
+        ->expectsOutputToContain('1 artifact(s) queued')
+        ->assertSuccessful();
+
+    Bus::assertDispatchedTimes(IndexArtifactJob::class, 1);
+    Bus::assertDispatched(IndexArtifactJob::class, fn (IndexArtifactJob $job): bool => $job->artifactId === 'already-indexed');
+});
+
 test('backfill_refuses_to_run_while_indexing_is_off', function () {
     Bus::fake();
     config(['indexing.enabled' => false]);

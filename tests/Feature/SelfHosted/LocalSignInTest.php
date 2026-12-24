@@ -133,7 +133,8 @@ test('the right password signs in, in a new session, and returns to the page ask
     test()->withSession(['staff_session' => ['user_id' => $admin->id, 'at' => now()->timestamp], TeamSignIn::SESSION_KEY => [$admin->current_team_id => $admin->id]])
         ->post(route('login.password'), ['email' => ' ADA@acme.test ', 'password' => LOCAL_PASSWORD])
         ->assertRedirect(route('account.show'))
-        ->assertSessionMissing(['staff_session', TeamSignIn::SESSION_KEY]);
+        ->assertSessionMissing('staff_session')
+        ->assertSessionMissing(TeamSignIn::SESSION_KEY);
 
     test()->assertAuthenticatedAs($admin);
     expect(session()->getId())->not->toBe($before);
@@ -213,7 +214,9 @@ test('local sign-in does not exist on hosted Artfct or next to WorkOS', function
 })->with([
     'hosted' => [['artfct.self_hosted' => false]],
     'WorkOS configured' => [['services.workos.client_id' => 'client_1', 'services.workos.secret' => 'sk', 'services.workos.redirect_url' => 'https://x.test']],
-    'WorkOS half configured' => [['services.workos.client_id' => 'client_1']],
+    'only a WorkOS client id' => [['services.workos.client_id' => 'client_1']],
+    'only a WorkOS secret' => [['services.workos.secret' => 'sk']],
+    'only a WorkOS return address' => [['services.workos.redirect_url' => 'https://x.test']],
 ]);
 
 test('sign-in offers SSO for the organizations that turned it on', function () {

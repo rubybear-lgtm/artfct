@@ -10,9 +10,10 @@ use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Finishes a local sign-in after the guard has logged the user in. A password
- * proves neither a staff nor an SSO sign-in, so both markers are dropped, and
- * a team that requires SSO still refuses this session.
+ * Finishes a local sign-in after the guard has logged the user in. That login
+ * already gave the session a new id and dropped any staff marker. A password
+ * does not prove an SSO sign-in either, so that marker goes here, and a team
+ * that requires SSO still refuses this session.
  *
  * The browser loads the next page in full, because it can be one that is not
  * an Inertia page, such as the return address of an AI tool being connected.
@@ -21,8 +22,6 @@ final class LocalSignIn
 {
     public function start(Request $request, User $user): Response
     {
-        $request->session()->regenerate();
-        $request->session()->forget('staff_session');
         TeamSignIn::forgetPolisSignIns($request);
 
         $team = $user->currentTeam;

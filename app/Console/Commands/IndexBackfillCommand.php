@@ -10,7 +10,7 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
-#[Signature('indexing:backfill {org : The team slug} {--reason= : Why an operator is running this (5 to 500 characters); records the same audit event as the console\'s reindex action}')]
+#[Signature('indexing:backfill {org : The team slug} {--all : Index artifacts again that already are, after changing the embedding model} {--reason= : Why an operator is running this (5 to 500 characters); records the same audit event as the console\'s reindex action}')]
 #[Description('Queues every live, not-yet-indexed artifact of one org for indexing, the same way the console reindex action does')]
 class IndexBackfillCommand extends Command
 {
@@ -53,7 +53,7 @@ class IndexBackfillCommand extends Command
             return $refuse("Team \"{$slug}\" has no admin to act as.");
         }
 
-        ['queued' => $queued, 'skipped' => $skipped] = $service->backfill($team);
+        ['queued' => $queued, 'skipped' => $skipped] = $service->backfill($team, (bool) $this->option('all'));
 
         $this->components->info("{$queued} artifact(s) queued for indexing, {$skipped} skipped (already indexed, revoked, unreadable, or already queued).");
 

@@ -35,13 +35,14 @@ final class IndexBackfillService
     }
 
     /**
-     * Queues every live, not-yet-indexed (or dead-lettered) artifact.
+     * Queues every live, not-yet-indexed (or dead-lettered) artifact, or every
+     * live one with `$includeIndexed`, for when the embedding model changed.
      *
      * @return array{queued: int, skipped: int}
      *
      * @throws LogicException when the team has no admin to act as.
      */
-    public function backfill(Team $team): array
+    public function backfill(Team $team, bool $includeIndexed = false): array
     {
         $admin = $this->actingAdmin($team);
         if ($admin === null) {
@@ -60,7 +61,7 @@ final class IndexBackfillService
 
             foreach ($page['artifacts'] as $artifact) {
                 $artifactId = (string) $artifact['id'];
-                $alreadyIndexed = in_array($artifactId, $indexed, true) && ! in_array($artifactId, $failed, true);
+                $alreadyIndexed = ! $includeIndexed && in_array($artifactId, $indexed, true) && ! in_array($artifactId, $failed, true);
                 $fetched = $alreadyIndexed || ! empty($artifact['revoked_at']) ? null : $this->content->fetch($team->slug, $artifactId);
 
                 if ($fetched === null || ! Cache::add(IndexArtifactJob::reindexCacheKey($team->id, $artifactId), true, now()->addMinutes(10))) {

@@ -28,8 +28,9 @@ return [
     |
     | The model must return 1024 dimensions. Set `send_dimensions` for a model
     | that returns another size unless it is asked, such as OpenAI's
-    | text-embedding-3-large. Reindex after changing the model or turning
-    | embeddings on: vectors from different models cannot be compared.
+    | text-embedding-3-large. Run `indexing:backfill {org} --all`
+    | after changing the model or turning embeddings on: vectors from
+    | different models cannot be compared.
     */
     'embeddings' => [
         'driver' => env('INDEXING_EMBEDDINGS') ?: (env('ARTFCT_SELF_HOSTED', false) ? 'disabled' : 'cloudflare'),
