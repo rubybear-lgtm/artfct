@@ -1,0 +1,197 @@
+name: IndexNow
+
+# Submits the canonical sitemap URLs to IndexNow after a production release.
+# Failures never block the release (continue-on-error). Real submits pass
+# --strict so IndexNow HTTP/network rejections fail the step visibly.
+#
+# One source of truth for overrides: optional GitHub repository variables
+# INDEXNOW_KEY / INDEXNOW_ENABLED (public; the key is not a secret). When set,
+# set the same values on Railway so the live host and this job agree. When both
+# are unset, the released config/services.php defaults apply everywhere.
+# A completed "Release to production" does not mean Railway has switched
+# traffic yet — the live key file is polled with backoff before submitting.
+on:
+  workflow_run:
+    workflows: ['Release to production']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the IndexNow payload without submitting
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    name: Ping IndexNow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only after a successful production release, or an explicit dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    continue-on-error: true
+
+    steps:
+      - name: Checkout released SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Verify live key file before submit
+        id: live
+        env:
+          APP_ENV: production
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          APP_URL: https://artfct.dev
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          # Optional shared overrides (must match Railway when set). Empty
+          # leaves the released config defaults in place — never blank them.
+          INDEXNOW_KEY_FROM_VARS: ${{ vars.INDEXNOW_KEY }}
+          INDEXNOW_ENABLED_FROM_VARS: ${{ vars.INDEXNOW_ENABLED }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${INDEXNOW_KEY_FROM_VARS:-}" ]; then
+            export INDEXNOW_KEY="$INDEXNOW_KEY_FROM_VARS"
+          fi
+          if [ -n "${INDEXNOW_ENABLED_FROM_VARS:-}" ]; then
+            export INDEXNOW_ENABLED="$INDEXNOW_ENABLED_FROM_VARS"
+          fi
+
+          # Dry-run dispatches only print the payload — no live gate needed.
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.dry_run }}" = 'true' ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Dry-run: skipping live key-file check."
+            exit 0
+          fi
+
+          # Resolve enabled + key from the same env the artisan command will use
+          # (vars override or released config default) without relying on tinker.
+          cat > "${RUNNER_TEMP}/indexnow-resolve.php" <<'PHP'
+          <?php
+
+          declare(strict_types=1);
+
+          require 'vendor/autoload.php';
+
+          $app = require 'bootstrap/app.php';
+          $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+          $field = $argv[1] ?? '';
+          if ($field === 'enabled') {
+              echo config('services.indexnow.enabled') ? '1' : '0';
+              exit(0);
+          }
+          if ($field === 'key') {
+              echo App\Support\IndexNowKey::configured();
+              exit(0);
+          }
+
+          fwrite(STDERR, "Unknown field: {$field}\n");
+          exit(1);
+          PHP
+          enabled="$(php "${RUNNER_TEMP}/indexnow-resolve.php" enabled)"
+          key="$(php "${RUNNER_TEMP}/indexnow-resolve.php" key)"
+
+          if [ "$enabled" != '1' ]; then
+            echo '::warning::IndexNow is disabled (INDEXNOW_ENABLED). Skipping immediate ping. Set the same value on Railway and as GitHub repository variable INDEXNOW_ENABLED.'
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$key" ]; then
+            echo '::warning::Configured IndexNow key is empty or invalid; skipping immediate ping.'
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          url="https://artfct.dev/${key}.txt"
+          body_file="${RUNNER_TEMP}/indexnow-key.body"
+          # Release completion ≠ Railway traffic switch. Poll until the job's
+          # remaining budget (~10 minutes after setup) or a permanent mismatch.
+          deadline=$((SECONDS + 600))
+          interval=15
+          while true; do
+            http_code="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 15 "$url" || true)"
+            body="$(cat "$body_file" 2>/dev/null || true)"
+
+            if [ "$http_code" = '200' ] && [ "$body" = "$key" ]; then
+              echo "Live key file matches configured key at $url."
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if [ "$http_code" = '200' ] && [ "$body" != "$key" ]; then
+              echo "::warning::Live key file at $url returned HTTP 200 but body does not match INDEXNOW_KEY. Set GitHub repository variable INDEXNOW_KEY to the same value as Railway (or leave both unset for the config default). Skipping immediate ping."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if (( SECONDS >= deadline )); then
+              echo "::warning::IndexNow key file not reachable at $url after 600s of polling (Railway may still be switching traffic, IndexNow may be disabled on the live host, or INDEXNOW_KEY may differ from Railway). Skipping immediate ping; the daily scheduler will retry when the live host serves this key."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            remaining=$((deadline - SECONDS))
+            sleep_for=$interval
+            if (( remaining < sleep_for )); then
+              sleep_for=$remaining
+            fi
+            echo "Key file not live yet at $url (HTTP ${http_code:-000}); retrying in ${sleep_for}s."
+            sleep "$sleep_for"
+          done
+
+      - name: Submit sitemap URLs to IndexNow
+        if: steps.live.outputs.ready == 'true'
+        env:
+          APP_ENV: production
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          APP_URL: https://artfct.dev
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          INDEXNOW_KEY_FROM_VARS: ${{ vars.INDEXNOW_KEY }}
+          INDEXNOW_ENABLED_FROM_VARS: ${{ vars.INDEXNOW_ENABLED }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${INDEXNOW_KEY_FROM_VARS:-}" ]; then
+            export INDEXNOW_KEY="$INDEXNOW_KEY_FROM_VARS"
+          fi
+          if [ -n "${INDEXNOW_ENABLED_FROM_VARS:-}" ]; then
+            export INDEXNOW_ENABLED="$INDEXNOW_ENABLED_FROM_VARS"
+          fi
+
+          args=()
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.dry_run }}" = 'true' ]; then
+            args+=(--dry-run)
+          else
+            # Defense in depth after the curl poll: refuse to submit unless
+            # keyLocation still returns the exact key (brief wait for races).
+            # --strict makes HTTP/network rejections fail this step so the
+            # Actions UI shows them; continue-on-error on the job keeps the
+            # release green.
+            args+=(--require-live-key --live-key-wait=60 --strict)
+          fi
+          php artisan indexnow:ping "${args[@]}"
