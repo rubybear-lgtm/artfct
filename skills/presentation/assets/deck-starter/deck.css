@@ -1,19 +1,23 @@
 /* Artfct deck starter chrome (deck@1, spec 31). Replace this file on upgrade; never edit index.html for style. */
 
 :root {
-  --deck-ink: #1f2328;
-  --deck-muted: #5c636b;
-  --deck-paper: #ffffff;
-  --deck-ground: #e7e5e1;
-  --deck-accent: #2f4f6f;
-  --deck-rule: #d4d1cb;
-  --deck-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light dark;
+  --deck-ink: light-dark(#1f2328, #eceae4);
+  --deck-muted: light-dark(#5c636b, #a8a49a);
+  --deck-paper: light-dark(#ffffff, #1c1b18);
+  --deck-ground: light-dark(#e7e5e1, #12110f);
+  --deck-accent: light-dark(#2f4f6f, #7fb3e6);
+  --deck-rule: light-dark(#d4d1cb, #32302b);
+  --deck-font: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --deck-unit: calc(100vw / 1920);
   --type-kicker: calc(var(--deck-unit) * 28);
   --type-title: calc(var(--deck-unit) * 120);
   --type-heading: calc(var(--deck-unit) * 84);
   --type-body: calc(var(--deck-unit) * 44);
 }
+
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 
 html.deck-js {
   --deck-unit: 1px;

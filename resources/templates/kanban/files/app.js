@@ -3,9 +3,8 @@
 
     var ORDER = ['todo', 'doing', 'done'];
     var PAGE_SIZE = 100;
-    var DB = '/__artfct/db';
 
-    var token = null;
+    var db = null;
     var writesStopped = false;
     var canWrite = false;
     var cards = [];
@@ -48,14 +47,6 @@
         });
     }
 
-    function headers() {
-        return {
-            Authorization: 'Bearer ' + token,
-            'Content-Type': 'application/json',
-            'X-Artfct-Db': '1',
-        };
-    }
-
     function isExpired(status) {
         return status === 401;
     }
@@ -72,54 +63,34 @@
         render();
     }
 
-    function withVersion(path, version) {
-        if (version === null || version === undefined) return path;
-        return (
-            path +
-            (path.indexOf('?') >= 0 ? '&' : '?') +
-            'if_version=' +
-            encodeURIComponent(version)
-        );
-    }
-
-    function api(method, path, body, version) {
-        return window
-            .fetch(DB + withVersion(path, version), {
-                method: method,
-                headers: headers(),
-                body: body === undefined ? undefined : JSON.stringify(body),
-            })
-            .then(function (res) {
-                if (isExpired(res.status)) {
-                    stopWrites();
-                    throw new Error('auth');
-                }
-                if (isReadOnly(res.status)) {
-                    canWrite = false;
-                    render();
-                    toast('This board is read-only for you.');
-                    throw new Error('auth');
-                }
-                return res;
-            });
+    function handleRes(res) {
+        if (isExpired(res.status)) {
+            stopWrites();
+            throw new Error('auth');
+        }
+        if (isReadOnly(res.status)) {
+            canWrite = false;
+            render();
+            toast('This board is read-only for you.');
+            throw new Error('auth');
+        }
+        return res;
     }
 
     function loadSession() {
-        return window
-            .fetch(DB + '/session', { headers: { 'X-Artfct-Db': '1' } })
-            .then(function (res) {
-                if (isExpired(res.status) || isReadOnly(res.status)) {
-                    stopWrites();
-                    throw new Error('auth');
-                }
-                if (!res.ok) throw new Error('session ' + res.status);
-                return res.json();
-            })
-            .then(function (data) {
-                token = data.token;
-                canWrite = data.role === 'writer' && !writesStopped;
-                applyMode(data.sharing === 'private' ? 'private' : 'team');
-            });
+        if (!window.artfct || typeof window.artfct.use !== 'function') {
+            stopWrites();
+            return Promise.reject(new Error('auth'));
+        }
+        return window.artfct.use('db').then(function (client) {
+            if (!client) {
+                stopWrites();
+                throw new Error('auth');
+            }
+            db = client;
+            canWrite = client.canWrite && !writesStopped;
+            applyMode(client.sharing === 'private' ? 'private' : 'team');
+        });
     }
 
     function applyMode(sharing) {
@@ -144,12 +115,12 @@
     }
 
     function loadPage(cursor) {
-        var path = '/cards?limit=' + PAGE_SIZE;
-        if (cursor) path += '&cursor=' + encodeURIComponent(cursor);
-        return api('GET', path)
+        return db
+            .list('cards', { limit: PAGE_SIZE, cursor: cursor })
+            .then(handleRes)
             .then(function (res) {
                 if (!res.ok) throw new Error('list ' + res.status);
-                return res.json();
+                return res.data || {};
             })
             .then(function (data) {
                 var docs = data.docs || data.documents || data.rows || [];
@@ -281,10 +252,12 @@
     }
 
     function reread(id) {
-        return api('GET', '/cards/' + encodeURIComponent(id))
+        return db
+            .get('cards', id)
+            .then(handleRes)
             .then(function (res) {
                 if (!res.ok) throw new Error('get ' + res.status);
-                return res.json();
+                return res.data || {};
             })
             .then(function (d) {
                 var b = d.data || d.body || d;
@@ -333,7 +306,8 @@
             owner: 'you',
             position: maxPosition(col, null) + 1,
         };
-        api('PUT', '/cards/' + encodeURIComponent(id), body)
+        db.set('cards', id, body)
+            .then(handleRes)
             .then(function (res) {
                 if (res.status === 409) {
                     loadPage();
@@ -357,7 +331,8 @@
         if (i < 0 || i >= ORDER.length) return;
         var target = ORDER[i];
         var body = { column: target, position: maxPosition(target, id) + 1 };
-        api('PATCH', '/cards/' + encodeURIComponent(id), body, card.version)
+        db.update('cards', id, body, card.version)
+            .then(handleRes)
             .then(function (res) {
                 if (res.status === 409) {
                     conflict(id);
@@ -379,12 +354,8 @@
         var card = findCard(id);
         if (!card) return;
         if (!window.confirm('Delete "' + card.title + '"?')) return;
-        api(
-            'DELETE',
-            '/cards/' + encodeURIComponent(id),
-            undefined,
-            card.version,
-        )
+        db.delete('cards', id, card.version)
+            .then(handleRes)
             .then(function (res) {
                 if (res.status === 409) {
                     conflict(id);
@@ -430,15 +401,16 @@
                 form.elements.title.focus();
                 return;
             }
-            api(
-                'PATCH',
-                '/cards/' + encodeURIComponent(card.id),
+            db.update(
+                'cards',
+                card.id,
                 {
                     title: title,
                     body: form.elements.body.value,
                 },
                 card.version,
             )
+                .then(handleRes)
                 .then(function (res) {
                     if (res.status === 409) {
                         conflict(card.id);
@@ -482,12 +454,13 @@
         } else {
             pos = maxPosition(targetCol, id) + 1;
         }
-        api(
-            'PATCH',
-            '/cards/' + encodeURIComponent(id),
+        db.update(
+            'cards',
+            id,
             { column: targetCol, position: pos },
             card.version,
         )
+            .then(handleRes)
             .then(function (res) {
                 if (res.status === 409) {
                     conflict(id);

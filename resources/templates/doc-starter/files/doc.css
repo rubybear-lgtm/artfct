@@ -1,18 +1,22 @@
 /* Artfct doc starter (doc@1). All chrome lives here. Override the --doc-* tokens to re-brand. */
 
 :root {
-  --doc-paper: #fffdf9;
-  --doc-ink: #1f1f1d;
-  --doc-muted: #5f5d57;
-  --doc-rule: #dedad2;
-  --doc-accent: #3d3d3a;
-  --doc-font: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
-  --doc-serif: Georgia, "Times New Roman", serif;
+  color-scheme: light dark;
+  --doc-paper: light-dark(#fffdf9, #1c1b18);
+  --doc-ink: light-dark(#1f1f1d, #eceae4);
+  --doc-muted: light-dark(#5f5d57, #a8a49a);
+  --doc-rule: light-dark(#dedad2, #32302b);
+  --doc-accent: light-dark(#3d3d3a, #d8d4ca);
+  --doc-font: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  --doc-serif: "Newsreader", Georgia, "Times New Roman", serif;
   --doc-page-margin: 0.75in;
   --doc-body-size: 11pt;
   --doc-gap: 0.6em;
   --doc-column-gap: 0.3in;
 }
+
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 
 @page {
   size: Letter;
@@ -30,12 +34,12 @@
 }
 
 html {
-  background: #ece9e3;
+  background: light-dark(#ece9e3, #12110f);
 }
 
 body {
   margin: 0;
-  background: #ece9e3;
+  background: light-dark(#ece9e3, #12110f);
   color: var(--doc-ink);
   font-family: var(--doc-font);
   font-size: var(--doc-body-size);

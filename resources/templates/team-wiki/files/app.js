@@ -6,12 +6,11 @@
  * origins. Bodies in seed use plain paragraphs only; anything fancier must
  * extend renderBody below, not the seed.
  *
- * DB client: same core as the kanban template. Session token from
- * GET /__artfct/db/session; every request sends Authorization plus
- * X-Artfct-Db: 1. Page writes are full-document PUTs carrying if_version; a
- * 409 re-reads and shows "changed underneath you" instead of overwriting.
- * Auth refusal shows the reload banner and stops writes. Endpoint shapes
- * follow plan 24 unit A3; if the merged spec-20 table diverges, it wins.
+ * DB client: uses `/__artfct/runtime.js` (`window.artfct.use('db')`). Page
+ * writes are full-document PUTs carrying if_version; a 409 re-reads and shows
+ * "changed underneath you" instead of overwriting. Auth refusal shows the
+ * reload banner and stops writes. Endpoint shapes follow plan 24 unit A3; if
+ * the merged spec-20 table diverges, it wins.
  */
 (function () {
     'use strict';
@@ -22,7 +21,7 @@
     var banner = document.getElementById('banner');
     var modeBadge = document.getElementById('mode-badge');
 
-    var token = null;
+    var db = null;
     var canWrite = false;
     var expired = false;
     var sharing = 'team';
@@ -37,12 +36,6 @@
     var view = 'index';
     var filter = '';
     var kindFilter = 'all';
-
-    function headers() {
-        var h = { 'Content-Type': 'application/json', 'X-Artfct-Db': '1' };
-        if (token) h.Authorization = 'Bearer ' + token;
-        return h;
-    }
 
     function isExpired(status) {
         return status === 401;
@@ -201,21 +194,23 @@
     }
 
     function loadCollection(name, cursor) {
-        var url = '/__artfct/db/' + name + '?limit=' + PAGE_LIMIT;
-        if (cursor) url += '&cursor=' + encodeURIComponent(cursor);
-        return fetch(url, { headers: headers() }).then(function (res) {
-            if (isExpired(res.status)) {
-                onExpired();
-                return { rows: [], total: 0, cursor: null };
-            }
-            if (res.status === 403) {
-                onReadOnly('this role cannot read the wiki database');
-                return { rows: [], total: 0, cursor: null };
-            }
-            if (!res.ok)
-                throw new Error('db ' + name + ' list failed: ' + res.status);
-            return res.json().then(rowsEnvelope);
-        });
+        return db
+            .list(name, { limit: PAGE_LIMIT, cursor: cursor })
+            .then(function (res) {
+                if (isExpired(res.status)) {
+                    onExpired();
+                    return { rows: [], total: 0, cursor: null };
+                }
+                if (res.status === 403) {
+                    onReadOnly('this role cannot read the wiki database');
+                    return { rows: [], total: 0, cursor: null };
+                }
+                if (!res.ok)
+                    throw new Error(
+                        'db ' + name + ' list failed: ' + res.status,
+                    );
+                return rowsEnvelope(res.data);
+            });
     }
 
     function refreshAll() {
@@ -431,15 +426,8 @@
             sources: p.sources || [],
             visibility: p.visibility || 'shared',
         };
-        var url = '/__artfct/db/pages/' + encodeURIComponent(p.slug);
-        if (versions[p.slug] !== undefined)
-            url += '?if_version=' + encodeURIComponent(versions[p.slug]);
         status.textContent = 'Saving…';
-        fetch(url, {
-            method: 'PUT',
-            headers: headers(),
-            body: JSON.stringify(next),
-        })
+        db.set('pages', p.slug, next, versions[p.slug])
             .then(function (res) {
                 if (res.status === 409) {
                     status.textContent =
@@ -458,7 +446,7 @@
                     return null;
                 }
                 if (!res.ok) throw new Error('save failed: ' + res.status);
-                return res.json();
+                return res.data;
             })
             .then(function (saved) {
                 if (!saved) return;
@@ -673,36 +661,32 @@
     });
     window.addEventListener('hashchange', route);
 
-    fetch('/__artfct/db/session', { headers: { 'X-Artfct-Db': '1' } })
-        .then(function (res) {
-            if (isExpired(res.status)) {
-                onExpired();
-                return null;
-            }
-            if (res.status === 403) {
-                onReadOnly('this role cannot access the wiki database');
-                return null;
-            }
-            if (!res.ok) throw new Error('session failed: ' + res.status);
-            return res.json();
-        })
-        .then(function (sess) {
-            if (!sess) return;
-            token = sess.token || sess.access_token || null;
-            canWrite = sess.role === 'writer';
-            if (sess.sharing === 'private' || sess.sharing === 'team')
-                sharing = sess.sharing;
-            if (!canWrite) {
-                onReadOnly('this role cannot edit pages');
-            } else {
-                syncMode();
-            }
-            return refreshAll();
-        })
-        .catch(function (err) {
-            wiki.innerHTML =
-                '<p class="empty">The wiki could not be loaded. ' +
-                esc(err.message) +
-                '</p>';
-        });
+    if (!window.artfct || typeof window.artfct.use !== 'function') {
+        onReadOnly('the Artfct runtime is not available');
+    } else {
+        window.artfct
+            .use('db')
+            .then(function (client) {
+                if (!client) {
+                    onReadOnly('this role cannot access the wiki database');
+                    return;
+                }
+                db = client;
+                canWrite = client.canWrite;
+                if (client.sharing === 'private' || client.sharing === 'team')
+                    sharing = client.sharing;
+                if (!canWrite) {
+                    onReadOnly('this role cannot edit pages');
+                } else {
+                    syncMode();
+                }
+                return refreshAll();
+            })
+            .catch(function (err) {
+                wiki.innerHTML =
+                    '<p class="empty">The wiki could not be loaded. ' +
+                    esc(err.message) +
+                    '</p>';
+            });
+    }
 })();

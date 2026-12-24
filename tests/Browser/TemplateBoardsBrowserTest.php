@@ -70,9 +70,14 @@ function templateBoardHtml(string $key, string $mode = 'ok', array $extraRows = 
         .'return new Promise(function(r){r(new Response(null,{status:204}));});}'
         .'return Promise.resolve(new Response("not found",{status:404}));};';
 
-    $bundle = '<script>'.$stub.$js.'</script>';
+    $runtimeSource = (string) file_get_contents(base_path('backend-core/src/viewer_runtime.rs'));
+    preg_match('/const RUNTIME_BODY: &str = r#"([\s\S]*?)"#;/', $runtimeSource, $runtimeMatch);
+    $runtimeJs = 'var ARTFCT_APP_ORIGIN = window.location.origin;'."\n".($runtimeMatch[1] ?? '');
 
-    return str_replace('<script src="app.js"></script>', $bundle, $html);
+    $bundle = '<script>'.$stub.$runtimeJs.$js.'</script>';
+    $html = str_replace('<script src="/__artfct/runtime.js" defer></script>', '', $html);
+
+    return preg_replace('/<script src="app\.js"(?:\s+defer)?><\/script>/', str_replace(['\\', '$'], ['\\\\', '\\$'], $bundle), $html, 1) ?? $html;
 }
 
 function openTemplateBoard(string $key, string $mode = 'ok', array $extraRows = [])
