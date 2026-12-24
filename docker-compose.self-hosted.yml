@@ -1,0 +1,227 @@
+# Self-hosted Artfct on one machine. `scripts/self-hosted-local.sh up` writes the
+# settings and starts it; nothing here reads .env or a development database.
+#
+# Every service sits on a network with no route to the internet. Only the two
+# Caddy proxies also join `edge`, which is how a browser reaches them, and
+# ARTFCT_AIRGAP=true takes that away too.
+name: ${ARTFCT_PROJECT:-artfct-self-hosted}
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  read_only: true
+  restart: unless-stopped
+
+x-web: &web
+  <<: *hardened
+  image: ${ARTFCT_WEB_IMAGE:-artfct-web:local}
+  env_file: ['${ARTFCT_STATE:?run scripts/self-hosted-local.sh}/web.env']
+  environment:
+    ARTFCT_REGULATED_MODE: ${ARTFCT_REGULATED_MODE:-false}
+    ARTFCT_AUDIT_STDOUT: ${ARTFCT_REGULATED_MODE:-false}
+    ARTFCT_LICENSE_KEY: ${ARTFCT_LICENSE_KEY:-}
+    INDEXING_EMBEDDINGS: ${INDEXING_EMBEDDINGS:-disabled}
+    INDEXING_RERANKER: ${INDEXING_RERANKER:-disabled}
+  tmpfs: ['/tmp:mode=1777']
+  volumes: ['avatars:/app/storage/app/public']
+  networks: [internal]
+  depends_on:
+    postgres: { condition: service_healthy }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: artfct
+      POSTGRES_PASSWORD: ${ARTFCT_DB_PASSWORD:?}
+      POSTGRES_DB: artfct
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./scripts/self-hosted/polis-database.sql:/docker-entrypoint-initdb.d/polis.sql:ro
+    networks: [internal]
+    healthcheck:
+      test: ['CMD', 'psql', '-h', '127.0.0.1', '-U', 'artfct', '-c', 'select 1']
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # MinIO no longer publishes images. Chainguard builds this one from its source.
+  minio:
+    <<: *hardened
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    command: ['server', '/data']
+    environment:
+      MINIO_ROOT_USER: artfct
+      MINIO_ROOT_PASSWORD: ${ARTFCT_S3_SECRET:?}
+      MINIO_UPDATE: 'off'
+    tmpfs: ['/tmp:mode=1777']
+    volumes: ['minio:/data']
+    networks: [internal]
+    depends_on:
+      bucket: { condition: service_completed_successfully }
+
+  # A folder at the root of MinIO's data directory is a bucket.
+  bucket:
+    image: pgvector/pgvector:pg17
+    entrypoint:
+      ['sh', '-c', 'mkdir -p /data/artfct && chown -R 65532:65532 /data']
+    network_mode: none
+    volumes: ['minio:/data']
+
+  engine:
+    <<: *hardened
+    image: ${ARTFCT_ENGINE_IMAGE:-artfct-engine:local}
+    env_file: ['${ARTFCT_STATE:?}/engine.env']
+    environment:
+      ARTFCT_REGULATED_MODE: ${ARTFCT_REGULATED_MODE:-false}
+      ARTFCT_AUDIT_JSONL_STDOUT: ${ARTFCT_REGULATED_MODE:-false}
+      # The two proxies and the app, which passes on who called it.
+      ARTFCT_TRUSTED_PROXIES: ${ARTFCT_SUBNET:-10.213.77}.10,${ARTFCT_SUBNET:-10.213.77}.11,${ARTFCT_SUBNET:-10.213.77}.12
+    networks: [internal, render]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_started }
+
+  # Creates the tables and gives the engine the app's signing keys. Exits when done.
+  setup:
+    <<: *web
+    command: ['setup']
+    restart: 'no'
+    depends_on:
+      postgres: { condition: service_healthy }
+      engine: { condition: service_started }
+
+  web:
+    <<: *web
+    command: ['web']
+    networks:
+      internal: { ipv4_address: '${ARTFCT_SUBNET:-10.213.77}.12' }
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:8080/up']
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  queue:
+    <<: *web
+    command: ['queue']
+    networks: [internal, render]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  scheduler:
+    <<: *web
+    command: ['scheduler']
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  # Opens untrusted pages, so it gets its own network and Chromium's sandbox.
+  renderer:
+    <<: *hardened
+    image: ${ARTFCT_RENDERER_IMAGE:-artfct-renderer:local}
+    environment:
+      RENDERER_ENGINE_URL: http://engine:8080
+      ARTFCT_ARTIFACT_ORIGIN_SUFFIX: .artfct-sandbox.localhost:${ARTFCT_HTTPS_PORT:?}
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./scripts/renderer/seccomp.json
+    tmpfs: ['/tmp:mode=1777']
+    shm_size: 512m
+    networks: [render]
+
+  polis:
+    image: boxyhq/jackson:26.2.0
+    env_file: ['${ARTFCT_STATE:?}/polis.env']
+    networks: [internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test:
+        ['CMD', 'wget', '--spider', '-q', 'http://127.0.0.1:5225/api/health']
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  # Test identity provider. A real deployment uses its own.
+  idp:
+    image: boxyhq/mock-saml:latest
+    env_file: ['${ARTFCT_STATE:?}/idp.env']
+    networks: [internal]
+
+  # Test stand-in for an embeddings server and a reranker.
+  models:
+    <<: *hardened
+    image: ${ARTFCT_RENDERER_IMAGE:-artfct-renderer:local}
+    command: ['node', '/model-server.mjs', '8000']
+    healthcheck: { disable: true }
+    volumes:
+      ['./scripts/self-hosted/test/model-server.mjs:/model-server.mjs:ro']
+    networks: [internal]
+
+  # The office and VPN side: everything. The web image's server is Caddy.
+  proxy: &proxy
+    <<: *hardened
+    image: ${ARTFCT_WEB_IMAGE:-artfct-web:local}
+    entrypoint:
+      [
+        'frankenphp',
+        'run',
+        '--config',
+        '/etc/caddy/Caddyfile',
+        '--adapter',
+        'caddyfile',
+      ]
+    environment:
+      XDG_DATA_HOME: /data
+      ARTFCT_APP_HOST: artfct.localhost:${ARTFCT_HTTPS_PORT:?}
+      ARTFCT_ARTIFACT_HOST: '*.artfct-sandbox.localhost:${ARTFCT_HTTPS_PORT:?}'
+      ARTFCT_POLIS_HOST: polis.localhost:${ARTFCT_HTTPS_PORT:?}
+      ARTFCT_IDP_HOST: idp.localhost:${ARTFCT_HTTPS_PORT:?}
+      ARTFCT_ALLOWED_RANGES: ${ARTFCT_ALLOWED_RANGES:-private_ranges}
+      ARTFCT_MCP_RANGES: ${ARTFCT_MCP_RANGES:-0.0.0.0/0 ::/0}
+      ARTFCT_LOAD_BALANCERS: ${ARTFCT_LOAD_BALANCERS:-192.0.2.0/32}
+      ARTFCT_TLS: internal
+    volumes:
+      - ./scripts/self-hosted/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./scripts/self-hosted/test/idp.caddy:/etc/caddy/extra/idp.caddy:ro
+    tmpfs: ['/tmp:mode=1777', '/data:mode=1777']
+    ports: ['127.0.0.1:${ARTFCT_HTTPS_PORT:?}:${ARTFCT_HTTPS_PORT:?}']
+    healthcheck:
+      test: ['CMD', 'nc', '-z', '127.0.0.1', '${ARTFCT_HTTPS_PORT:?}']
+      interval: 1s
+      timeout: 3s
+      retries: 20
+    networks:
+      internal: { ipv4_address: '${ARTFCT_SUBNET:-10.213.77}.10' }
+      edge:
+    depends_on:
+      web: { condition: service_healthy }
+
+  # The internet side of a split deployment: public artifacts and nothing else.
+  dmz:
+    <<: *proxy
+    volumes:
+      - ./scripts/self-hosted/Caddyfile.dmz:/etc/caddy/Caddyfile:ro
+    ports: ['127.0.0.1:${ARTFCT_DMZ_PORT:?}:${ARTFCT_HTTPS_PORT:?}']
+    networks:
+      internal: { ipv4_address: '${ARTFCT_SUBNET:-10.213.77}.11' }
+      edge:
+
+networks:
+  internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${ARTFCT_SUBNET:-10.213.77}.0/24
+          # Containers without a fixed address stay clear of the ones above.
+          ip_range: ${ARTFCT_SUBNET:-10.213.77}.128/25
+  render: { internal: true }
+  edge:
+    internal: ${ARTFCT_AIRGAP:-false}
+
+volumes:
+  postgres:
+  minio:
+  avatars:

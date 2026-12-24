@@ -149,7 +149,10 @@ export async function matrix(world) {
     const classified = [...other, ...staff];
     const unclassified = classified.filter((r) => !known.has(key(r))).map(key);
     const stale = [...known].filter(
-        (k) => !classified.some((r) => key(r) === k),
+        (k) =>
+            !classified.some((r) => key(r) === k) &&
+            // A production build does not register these at all.
+            !(process.env.SUITE_PASSWORD && classification[k] === 'dev-only'),
     );
     check(
         'every non-team Laravel route is classified',

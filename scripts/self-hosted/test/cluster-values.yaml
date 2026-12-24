@@ -1,0 +1,31 @@
+# The user id is one that OpenShift might assign, to prove any id works.
+appHost: artfct.localhost
+artifactDomain: artfct-sandbox.localhost
+images:
+    web: artfct-web:local
+    engine: artfct-engine:local
+    renderer: artfct-renderer:local
+    pullPolicy: Never
+database: { host: postgres.stores, sslMode: prefer }
+storage: { url: s3://artfct }
+web: { replicas: 1, workers: 2 }
+engine: { replicas: 1 }
+proxy: { replicas: 1, service: { type: ClusterIP } }
+dmz: { enabled: true, replicas: 1, service: { type: ClusterIP } }
+polis: { host: polis.localhost }
+avatars: { accessMode: ReadWriteOnce }
+podSecurityContext: { runAsUser: 1000660000, fsGroup: 1000660000 }
+networkPolicy:
+    appEgress: &stores
+        - to:
+              [
+                  {
+                      namespaceSelector:
+                          {
+                              matchLabels:
+                                  { kubernetes.io/metadata.name: stores },
+                          },
+                  },
+              ]
+    engineEgress: *stores
+    polisEgress: *stores

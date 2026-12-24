@@ -42,7 +42,12 @@ export function classifyDeployTarget(value) {
 
     const host = parsed.hostname.toLowerCase();
 
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+    if (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '127.0.0.1' ||
+        host === '::1'
+    ) {
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
             return 'invalid';
         }

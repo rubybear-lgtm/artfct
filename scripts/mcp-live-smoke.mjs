@@ -917,32 +917,53 @@ async function devLoginConsent(email, organization) {
     // the first CSRF-protected POST.
     captureCookies(await fetch(`${baseUrl}/login`, { redirect: 'manual' }));
 
-    const devLogin = await fetch(`${baseUrl}/authkit/dev-login`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Cookie: cookieHeader(),
-            'X-XSRF-TOKEN': xsrfToken(),
-        },
-        body: JSON.stringify({ email, provider: 'MagicAuth' }),
-    });
-    captureCookies(devLogin);
-    assert(
-        devLogin.status === 302,
-        `Dev login did not redirect (HTTP ${devLogin.status}); is AUTHKIT_DEV_LOGIN_ENABLED=true on ${baseUrl}?`,
-    );
+    const password = process.env.MCP_LIVE_PASSWORD;
 
-    const authenticate = await fetch(devLogin.headers.get('Location'), {
-        redirect: 'manual',
-        headers: { Cookie: cookieHeader() },
-    });
-    captureCookies(authenticate);
-    assert(
-        authenticate.status === 302,
-        `/authenticate did not redirect (HTTP ${authenticate.status})`,
-    );
+    if (password) {
+        const signIn = await fetch(`${baseUrl}/login`, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Cookie: cookieHeader(),
+                'X-XSRF-TOKEN': xsrfToken(),
+            },
+            body: JSON.stringify({ email, password }),
+        });
+        captureCookies(signIn);
+        assert(
+            signIn.status === 302 || signIn.status === 204,
+            `Password sign-in failed (HTTP ${signIn.status})`,
+        );
+    } else {
+        const devLogin = await fetch(`${baseUrl}/authkit/dev-login`, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Cookie: cookieHeader(),
+                'X-XSRF-TOKEN': xsrfToken(),
+            },
+            body: JSON.stringify({ email, provider: 'MagicAuth' }),
+        });
+        captureCookies(devLogin);
+        assert(
+            devLogin.status === 302,
+            `Dev login did not redirect (HTTP ${devLogin.status}); is AUTHKIT_DEV_LOGIN_ENABLED=true on ${baseUrl}?`,
+        );
+
+        const authenticate = await fetch(devLogin.headers.get('Location'), {
+            redirect: 'manual',
+            headers: { Cookie: cookieHeader() },
+        });
+        captureCookies(authenticate);
+        assert(
+            authenticate.status === 302,
+            `/authenticate did not redirect (HTTP ${authenticate.status})`,
+        );
+    }
 
     const verifier = randomBytes(48).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');

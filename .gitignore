@@ -71,3 +71,8 @@ yarn-error.log
 # per machine). Production uses Railpack's FrankenPHP; the committed
 # `public/frankenphp-worker.php` stub is all the repo needs.
 /frankenphp
+
+# Self-hosted local stack (scripts/self-hosted-local.sh): settings and logs.
+/.self-hosted
+/scripts/renderer/node_modules
+/.self-hosted-reports

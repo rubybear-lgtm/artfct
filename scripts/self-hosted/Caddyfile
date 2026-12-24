@@ -1,0 +1,79 @@
+# Front door for a self-hosted deployment, for two layouts:
+#
+# - Internal only: leave ARTFCT_ALLOWED_RANGES at private_ranges. Anyone outside
+#   those ranges is disconnected.
+# - On the internet with SSO: set ARTFCT_ALLOWED_RANGES to "0.0.0.0/0 ::/0", and
+#   ARTFCT_MCP_RANGES if AI tools may only connect from some networks.
+#
+# For a split layout run this inside and Caddyfile.dmz on the internet side.
+# ARTFCT_TLS is "internal" for Caddy's own certificate authority, or
+# "/certs/tls.crt /certs/tls.key". The certificate must cover the app host and
+# the artifact wildcard.
+#
+# Behind a load balancer that writes X-Forwarded-For, list its ranges in
+# ARTFCT_LOAD_BALANCERS. The header is ignored from anyone else.
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		# The default is a range that never appears on a network.
+		trusted_proxies static {$ARTFCT_LOAD_BALANCERS:192.0.2.0/32}
+		trusted_proxies_strict
+	}
+}
+
+# Caddy runs `handle` before `abort` and `respond`, whatever the order in the
+# file, so every site keeps its rules in a `route`, which runs them as written.
+(guard) {
+	header -Server
+	header Strict-Transport-Security "max-age=31536000"
+	@outside not client_ip {$ARTFCT_ALLOWED_RANGES:private_ranges}
+	abort @outside
+}
+
+https://{$ARTFCT_APP_HOST} {
+	tls {$ARTFCT_TLS:internal}
+	route {
+		import guard
+
+		# Only the services themselves call these, over the internal network.
+		@private path /internal/* /v1/internal/* /healthz
+		respond @private 404
+
+		@mcp_outside {
+			path /mcp /mcp/*
+			not client_ip {$ARTFCT_MCP_RANGES:0.0.0.0/0 ::/0}
+		}
+		respond @mcp_outside 403
+
+		reverse_proxy /v1/* {$ARTFCT_ENGINE:engine:8080}
+		reverse_proxy {$ARTFCT_WEB:web:8080}
+	}
+}
+
+# Artifacts are untrusted pages on their own hosts. No app route exists here.
+https://{$ARTFCT_ARTIFACT_HOST} {
+	tls {$ARTFCT_TLS:internal}
+	route {
+		import guard
+
+		@api path /v1/* /healthz
+		respond @api 404
+		reverse_proxy {$ARTFCT_ENGINE:engine:8080}
+	}
+}
+
+https://{$ARTFCT_POLIS_HOST} {
+	tls {$ARTFCT_TLS:internal}
+	route {
+		import guard
+
+		# Browsers and the directory need sign-in and SCIM. The admin API and the
+		# admin portal stay inside.
+		@needed path /api/oauth/* /api/scim/* /.well-known/* /idp/* /_next/* /sso/*
+		reverse_proxy @needed {$ARTFCT_POLIS:polis:5225}
+		respond 404
+	}
+}
+
+import /etc/caddy/extra/*.caddy

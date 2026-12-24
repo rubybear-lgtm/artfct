@@ -1,0 +1,55 @@
+# Internet side of a split deployment. It serves public artifacts and refuses
+# everything else, so the app, sign-in, MCP and the API stay on the inside.
+# A new route is refused until it is added here.
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		# The default is a range that never appears on a network.
+		trusted_proxies static {$ARTFCT_LOAD_BALANCERS:192.0.2.0/32}
+		trusted_proxies_strict
+	}
+}
+
+https://{$ARTFCT_APP_HOST} {
+	tls {$ARTFCT_TLS:internal}
+	header -Server
+	header Strict-Transport-Security "max-age=31536000"
+
+	@public {
+		method GET HEAD
+		path_regexp ^/(a/[a-z0-9]{13}(/v/[0-9]+|/freshness)?|build/assets/[A-Za-z0-9_.-]+|favicon\.(ico|svg)|apple-touch-icon\.png)$
+	}
+	handle @public {
+		# Nobody is signed in out here, so no session goes in or out.
+		reverse_proxy {$ARTFCT_WEB:web:8080} {
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Set-Cookie
+		}
+	}
+	respond 404
+}
+
+https://{$ARTFCT_ARTIFACT_HOST} {
+	tls {$ARTFCT_TLS:internal}
+	header -Server
+	header Strict-Transport-Security "max-age=31536000"
+
+	@artifact {
+		method GET HEAD
+		path /p/*
+	}
+	@data path /__artfct/db/*
+	handle @artifact {
+		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
+			header_up -Authorization
+		}
+	}
+	handle @data {
+		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
+			header_up -Authorization
+		}
+	}
+	respond 404
+}

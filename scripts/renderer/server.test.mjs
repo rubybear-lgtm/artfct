@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
 
-const HOST = 'acme--abc123def4567.artifacts.test';
+const HOST = 'acme--abc123def4567.artifacts.test:8443';
 const LINK = `https://${HOST}/p/abc123def4567/?token=signed-link`;
 
 let engine;
@@ -75,7 +75,7 @@ before(async () => {
             ...process.env,
             PORT: '0',
             RENDERER_ENGINE_URL: `http://127.0.0.1:${engine.address().port}`,
-            ARTFCT_ARTIFACT_ORIGIN_SUFFIX: '.artifacts.test',
+            ARTFCT_ARTIFACT_ORIGIN_SUFFIX: '.artifacts.test:8443',
             RENDERER_MAX_CONCURRENT: '1',
         },
         stdio: ['ignore', 'pipe', 'inherit'],
