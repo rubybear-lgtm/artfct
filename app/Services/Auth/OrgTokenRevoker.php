@@ -14,7 +14,7 @@ use Throwable;
 
 class OrgTokenRevoker
 {
-    public function revokeForMember(Team $team, User $user, bool $revokeUserSessions = false): bool
+    public function revokeForMember(Team $team, User $user): bool
     {
         $tokens = OrgToken::query()
             ->where('team_id', $team->id)
@@ -24,10 +24,6 @@ class OrgTokenRevoker
         $revokedAt = now();
 
         if (! $this->denylistTokens($tokens)) {
-            return false;
-        }
-
-        if ($revokeUserSessions && ! $this->revokeUserArtifactSessions($user)) {
             return false;
         }
 
@@ -153,11 +149,12 @@ class OrgTokenRevoker
     }
 
     /**
-     * Denylist viewer-bound artifact access tokens and DB sessions for a
-     * deactivated/deprovisioned user (`user:{id}`). Fails closed when the
-     * Worker revocation writer is configured and returns false or throws.
+     * End every artifact link and session a deactivated user holds
+     * (`user:{id}`). Call it after the deactivation is committed: it ends only
+     * what was issued so far, and an active user could still be issued more.
+     * Returns false when the engine did not confirm it.
      */
-    private function revokeUserArtifactSessions(User $user): bool
+    public function revokeUserArtifactSessions(User $user): bool
     {
         $writer = RevocationWriter::default();
 

@@ -10,6 +10,7 @@ use App\Models\OrgToken;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Auth\OrgJwtService;
+use App\Services\Identity\ScimProvisioningService;
 use App\Support\AiToolSetup;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -531,3 +532,37 @@ test('two organizations never see each others MCP activity or connections', func
     $memberA = User::factory()->create();
     $this->actingAs($memberA)->get(route('teams.mcp-connections.index', $teamB))->assertNotFound();
 });
+
+test('a removed user cannot trade an open session or a refresh token for new access', function (bool $removed) {
+    $this->withoutVite();
+    config(['services.org_jwt.revocation_write_secret' => 'rev-secret']);
+    $team = Team::factory()->create();
+    $user = memberOfTeam($team, TeamRole::Member);
+    $user->externalIdentities()->create([
+        'provider' => "scim:{$team->id}",
+        'external_id' => 'ext-user-3',
+        'email' => $user->email,
+    ]);
+    $tokens = mcpOAuthTokens($team, $user);
+    Http::fake(['*' => Http::response(['revoked' => true])]);
+
+    if ($removed) {
+        expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-3'))->toBeTrue();
+    }
+
+    $refresh = $this->postJson('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $tokens['refresh_token'],
+        'client_id' => 'test-native-client',
+    ]);
+    $open = $this->actingAs($user->fresh())->get(route('artifacts.open', ['artifactId' => ARTIFACT_LINK_ID]));
+
+    if ($removed) {
+        $refresh->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+        $open->assertRedirect(route('login'));
+        $this->assertGuest();
+    } else {
+        $refresh->assertOk();
+        $this->assertAuthenticated();
+    }
+})->with(['removed' => true, 'still a member' => false]);

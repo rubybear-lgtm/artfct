@@ -70,7 +70,7 @@ impl SqlDb for StubDb {
         if stmt.sql.contains("AND org_id = ?") && *self.hidden_from_org_lookup.lock().unwrap() {
             return Ok(None);
         }
-        if stmt.sql.contains("FROM artifacts") {
+        if stmt.sql.contains("FROM artifacts") || stmt.sql.contains("FROM artifact_versions") {
             return Ok(self.artifact_row.clone());
         }
         Ok(None)
@@ -480,6 +480,7 @@ fn public_artifact_env(regulated: bool) -> (TestEnv, String) {
                 "size_bytes": 11,
                 "sha256": "h1"
             }],
+            "external_origins": [],
             "db": {"collections": {"cards": {}}}
         })
         .to_string()
@@ -644,6 +645,54 @@ async fn hosted_artfct_records_no_database_reads_versioned_views_or_addresses() 
         } else {
             assert_eq!(types, ["artifact.viewed"]);
             assert!(!addressed);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_credential_that_reads_an_artifacts_content_is_audited() {
+    for (target, action) in [
+        (
+            format!("/v1/artifacts/{TEST_ARTIFACT_ID}/source"),
+            "GET_SOURCE",
+        ),
+        (
+            format!("/v1/orgs/acme/artifacts/{TEST_ARTIFACT_ID}/content"),
+            "GET_CONTENT",
+        ),
+    ] {
+        for regulated in [false, true] {
+            let (mut env, _) = public_artifact_env(regulated);
+            env.vars
+                .insert("ARTFCT_ORG_TOKEN".into(), "agent-token".into());
+            env.vars.insert("ARTFCT_ORG_SLUG".into(), "acme".into());
+            let row = env.db.artifact_row.as_mut().unwrap();
+            row["version"] = json!(1);
+            row["created_at"] = json!("2026-12-01T00:00:00Z");
+            row["provenance"] = json!("{}");
+
+            let refused = [("Authorization", "Bearer wrong-token")];
+            assert_eq!(status(&env, "artfct.test", &target, &refused).await, 401);
+            assert!(env.events.audit_lines.lock().unwrap().is_empty());
+
+            let agent = [("Authorization", "Bearer agent-token")];
+            assert_eq!(status(&env, "artfct.test", &target, &agent).await, 200);
+
+            let lines = env.events.audit_lines.lock().unwrap();
+            let sent = env.events.signed_events.lock().unwrap();
+            if !regulated {
+                assert!(lines.is_empty() && sent.is_empty());
+                continue;
+            }
+            assert_eq!((lines.len(), sent.len()), (1, 1));
+            let line: Value = serde_json::from_str(&lines[0]).unwrap();
+            assert_eq!(line["event"], "artifact.viewed");
+            assert_eq!(line["action"], action);
+            assert_eq!(line["ip"], "203.0.113.9");
+            let exported: Value = serde_json::from_str(&sent[0].body).unwrap();
+            assert_eq!(exported["type"], "artifact.viewed");
+            assert_eq!(exported["data"]["viewer_user_id"], line["actor"]);
+            assert_eq!(exported["data"]["ip"], "203.0.113.9");
         }
     }
 }

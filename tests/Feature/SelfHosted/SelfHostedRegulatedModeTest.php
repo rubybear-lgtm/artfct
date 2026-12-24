@@ -2,6 +2,8 @@
 
 use App\Enums\AuditEventType;
 use App\Enums\TeamRole;
+use App\Models\ArtifactIndexEntry;
+use App\Models\AuditEvent;
 use App\Models\Membership;
 use App\Models\OperatorSuppressionCase;
 use App\Models\OrgToken;
@@ -16,8 +18,10 @@ use App\Services\Auth\OrgJwtService;
 use App\Services\Identity\ScimProvisioningService;
 use App\Services\Operator\OperatorAuditLogger;
 use App\Services\Operator\SuppressionCaseService;
+use App\Services\Sharing\OrgSettingsWriter;
 use App\Support\SelfHosted;
 use App\Support\StaffAccess;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -248,10 +252,14 @@ test('scim deprovision revokes both org tokens and user artifact sessions', func
     $this->freezeSecond();
     $revokedJtis = [];
     $userEntry = null;
+    $activeAtCutoff = null;
     Http::fake([
-        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis, &$userEntry) {
+        'https://worker.test/v1/internal/revocations' => function (Request $request) use (&$revokedJtis, &$userEntry, &$activeAtCutoff, $user) {
             $revokedJtis[] = $request['jti'];
-            $userEntry = str_starts_with($request['jti'], 'user:') ? $request->data() : $userEntry;
+            if (str_starts_with($request['jti'], 'user:')) {
+                $userEntry = $request->data();
+                $activeAtCutoff = $user->fresh()->deactivated_at === null;
+            }
 
             return Http::response(['revoked' => true], 200);
         },
@@ -260,6 +268,9 @@ test('scim deprovision revokes both org tokens and user artifact sessions', func
     $ok = app(ScimProvisioningService::class)->deprovision($team, 'ext-user-1');
     expect($ok)->toBeTrue();
     expect($revokedJtis)->toContain($token->jti, "user:{$user->id}");
+    // A user who is still active when the cutoff is written could be issued a
+    // link after it.
+    expect($activeAtCutoff)->toBeFalse();
     // What the engine needs to tell what the user held from what they get if they
     // are added back.
     expect($userEntry)->toMatchArray([
@@ -288,6 +299,13 @@ test('scim deprovision fails closed when engine refuses user artifact session re
     ]);
 
     expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-2'))->toBeFalse();
+    expect($user2->fresh()->deactivated_at)->not->toBeNull();
+
+    // The directory sends the event again once the engine is back.
+    Http::swap(new Factory);
+    Http::fake(['https://worker.test/v1/internal/revocations' => Http::response(['revoked' => true])]);
+    expect(app(ScimProvisioningService::class)->deprovision($team, 'ext-user-2'))->toBeTrue();
+    Http::assertSent(fn (Request $request): bool => $request['jti'] === "user:{$user2->id}");
 });
 
 test('org credentials say when they were issued, which is what outlives a removal', function () {
@@ -305,4 +323,84 @@ test('org credentials say when they were issued, which is what outlives a remova
 
         expect($claims['issued_at'])->toBe(now()->timestamp);
     }
+});
+
+test('an agent that reads an artifact as text is audited in regulated mode', function (bool $regulated) {
+    config([
+        'artfct.self_hosted' => true,
+        'artfct.regulated_mode' => $regulated,
+        'indexing.enabled' => true,
+        'services.worker.base_url' => 'https://worker.test',
+    ]);
+    $team = Team::factory()->create(['slug' => 'read-audit']);
+    $token = remoteMcpToken($team);
+    ArtifactIndexEntry::factory()->create([
+        'team_id' => $team->id,
+        'artifact_id' => 'abc123def4567',
+        'extracted_text' => 'Patient intake plan.',
+        'version' => 1,
+    ]);
+    Http::fakeSequence('worker.test/v1/artifacts/*')
+        ->push(['error' => ['code' => 'artifact_not_found']], 404)
+        ->push(['id' => 'abc123def4567', 'version' => 1, 'provenance' => ['agent' => 'claude']]);
+    $read = fn () => $this->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'tools/call',
+        'params' => ['name' => 'read_artifact', 'arguments' => ['id' => 'abc123def4567']],
+    ])->assertOk();
+    $views = fn () => AuditEvent::query()->where('event_type', AuditEventType::ArtifactViewed)->get();
+
+    $read()->assertJsonPath('result.isError', true);
+    expect($views())->toHaveCount(0);
+
+    $read()->assertJsonPath('result.structuredContent.content.text', 'Patient intake plan.');
+    expect($views())->toHaveCount($regulated ? 1 : 0);
+
+    if ($regulated) {
+        $view = $views()->sole();
+        expect($view->target)->toBe('artifact:abc123def4567')
+            ->and($view->team_id)->toBe($team->id)
+            ->and($view->actor)->toBe((string) $team->members()->first()->id)
+            ->and($view->ip)->toBe('127.0.0.1');
+    }
+})->with(['regulated' => true, 'not regulated' => false]);
+
+test('an agent source read names the agent address to the engine only when self-hosted', function (bool $selfHosted) {
+    config(['artfct.self_hosted' => $selfHosted, 'services.worker.base_url' => 'https://worker.test']);
+    $team = Team::factory()->create(['slug' => 'read-forward']);
+    Http::fake(['worker.test/*' => Http::response(['content' => 'x', 'version' => 1])]);
+
+    $this->withToken(remoteMcpToken($team))->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'tools/call',
+        'params' => ['name' => 'read_artifact', 'arguments' => ['id' => 'abc123def4567', 'format' => 'source']],
+    ])->assertOk()->assertJsonPath('result.isError', false);
+
+    Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/source')
+        && $request->header('X-Forwarded-For') === ($selfHosted ? ['127.0.0.1'] : []));
+})->with(['self-hosted' => true, 'hosted' => false]);
+
+test('settings pushed in regulated mode carry the stored public sharing value', function () {
+    config([
+        'artfct.regulated_mode' => true,
+        'services.worker.base_url' => 'https://worker.test',
+        'services.worker.limits_write_secret' => 'secret',
+    ]);
+    $allowed = Team::factory()->create(['slug' => 'push-allowed', 'public_sharing_allowed' => true]);
+    $refused = Team::factory()->create(['slug' => 'push-refused', 'public_sharing_allowed' => false]);
+    Http::fake(['worker.test/*' => Http::response(['org' => 'x'])]);
+
+    foreach ([$allowed, $refused] as $team) {
+        OrgSettingsWriter::default()->pushArtifactDb($team, true);
+        OrgSettingsWriter::default()->pushExternalOrigins($team, false);
+    }
+
+    expect(Http::recorded()->map(fn (array $pair): array => [$pair[0]['org'], $pair[0]['public_sharing_allowed']])->all())->toBe([
+        ['push-allowed', true],
+        ['push-allowed', true],
+        ['push-refused', false],
+        ['push-refused', false],
+    ]);
 });

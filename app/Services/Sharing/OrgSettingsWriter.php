@@ -36,7 +36,7 @@ final class OrgSettingsWriter
     /**
      * Push whether the artifact database is released to the team. The Worker's
      * settings endpoint always carries `public_sharing_allowed`, so the team's
-     * current value is sent along unchanged: this call can never flip it.
+     * stored value is sent along unchanged: this call can never flip it.
      */
     public function pushArtifactDb(Team $team, bool $enabled): bool
     {
@@ -48,7 +48,7 @@ final class OrgSettingsWriter
             $response = Http::withToken($this->secret)
                 ->post(rtrim($this->baseUrl, '/').'/v1/internal/org-settings', [
                     'org' => $team->slug,
-                    'public_sharing_allowed' => $team->allowsPublicSharing(),
+                    'public_sharing_allowed' => $this->storedPublicSharing($team),
                     'artifact_db_enabled' => $enabled,
                 ]);
         } catch (Throwable $exception) {
@@ -76,7 +76,7 @@ final class OrgSettingsWriter
             $response = Http::withToken($this->secret)
                 ->post(rtrim($this->baseUrl, '/').'/v1/internal/org-settings', [
                     'org' => $team->slug,
-                    'public_sharing_allowed' => $team->allowsPublicSharing(),
+                    'public_sharing_allowed' => $this->storedPublicSharing($team),
                     'external_origins_allowed' => $allowed,
                 ]);
         } catch (Throwable $exception) {
@@ -92,6 +92,17 @@ final class OrgSettingsWriter
         }
 
         return true;
+    }
+
+    /**
+     * The team's own setting, not whether public links work right now. Regulated
+     * Mode turns them off without changing the setting, and the engine reads
+     * `false` as the team's decision: it makes every public artifact team-only
+     * for good.
+     */
+    private function storedPublicSharing(Team $team): bool
+    {
+        return (bool) ($team->public_sharing_allowed ?? true);
     }
 
     /**

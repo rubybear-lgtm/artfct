@@ -58,19 +58,18 @@ use artifact_routes::{
 };
 use auth::{
     authorization_matches, check_and_increment_rate_limit, require_org_scope, resolve_tenant_org,
-    Jwks,
+    Jwks, OrgCredential,
 };
 #[cfg(test)]
 use auth::{
     bearer_token, credential_has_scope, decode_org_jwt, extract_bearer_token, parse_jwks,
-    rate_limit_kv_key_for_token, resolve_org_credential, CredentialError, JwkKey, OrgCredential,
-    OrgJwtClaims,
+    rate_limit_kv_key_for_token, resolve_org_credential, CredentialError, JwkKey, OrgJwtClaims,
 };
 use edit_routes::{get_source, parse_edits_path, parse_source_path, post_edits};
 use entry_routes::{
     create_artifact, emit_artifact_created, emit_artifact_deleted, emit_artifact_sharing_changed,
-    emit_artifact_version_created, emit_artifact_viewed, resolve_artifact, PermanentHashRow,
-    PresenceRow,
+    emit_artifact_version_created, emit_artifact_viewed, record_content_read, resolve_artifact,
+    PermanentHashRow, PresenceRow,
 };
 use governance_routes::governance_route;
 use org_admin::{
