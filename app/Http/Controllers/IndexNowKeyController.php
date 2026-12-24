@@ -10,11 +10,17 @@ use Illuminate\Http\Response;
 /**
  * Serves the IndexNow ownership key at `GET /{key}.txt`. The path must match
  * the configured key so `INDEXNOW_KEY` overrides work without editing files.
+ * Disabled (`INDEXNOW_ENABLED=false`) fails closed with 404 so engines and the
+ * post-release live probe both see the host as not participating.
  */
 final class IndexNowKeyController extends Controller
 {
     public function __invoke(string $key): Response
     {
+        if (! (bool) config('services.indexnow.enabled')) {
+            abort(404);
+        }
+
         $configured = IndexNowKey::configured();
 
         if ($configured === '' || ! hash_equals($configured, $key)) {

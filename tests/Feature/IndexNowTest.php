@@ -57,6 +57,14 @@ test('an invalid INDEXNOW_KEY format is not served', function () {
     $this->get('/has_underscore_chars.txt')->assertNotFound();
 });
 
+test('the indexnow key file returns 404 when IndexNow is disabled', function () {
+    $key = '50d96f4c059cd7c2cc3a3478915e491e';
+
+    config(['services.indexnow.enabled' => false]);
+
+    $this->get('/'.$key.'.txt')->assertNotFound();
+});
+
 test('indexnow ping --force submits the sitemap payload and accepts 200 and 202', function () {
     $key = 'EdD8dkmd-NLlx-REi2-LkhJ-jYOH2kyQbJqM';
     config(['services.indexnow.key' => $key]);

@@ -149,7 +149,7 @@ jobs:
             fi
 
             if (( SECONDS >= deadline )); then
-              echo "::warning::IndexNow key file not reachable at $url after 600s of polling (Railway may still be switching traffic). Skipping immediate ping; the daily scheduler will retry."
+              echo "::warning::IndexNow key file not reachable at $url after 600s of polling (Railway may still be switching traffic, IndexNow may be disabled on the live host, or INDEXNOW_KEY may differ from Railway). Skipping immediate ping; the daily scheduler will retry when the live host serves this key."
               echo "ready=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
