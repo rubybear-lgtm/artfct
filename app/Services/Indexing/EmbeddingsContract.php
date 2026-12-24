@@ -3,7 +3,8 @@
 namespace App\Services\Indexing;
 
 /**
- * Workers AI embeddings (spec 12).
+ * Text embeddings (spec 12). An implementation without a model answers with
+ * empty vectors.
  */
 interface EmbeddingsContract
 {

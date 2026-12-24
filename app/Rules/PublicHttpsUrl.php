@@ -2,6 +2,7 @@
 
 namespace App\Rules;
 
+use App\Support\SelfHosted;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 
@@ -34,8 +35,9 @@ class PublicHttpsUrl implements ValidationRule
      *                                                             list resolver for
      *                                                             tests. Defaults to
      *                                                             DNS A/AAAA lookup.
+     * @param  list<string>  $allowedHosts  Lowercase hosts that may be private, see {@see SelfHosted::privateIdpHosts()}.
      */
-    public function __construct(private readonly ?Closure $resolveHost = null) {}
+    public function __construct(private readonly ?Closure $resolveHost = null, private readonly array $allowedHosts = []) {}
 
     /**
      * @param  Closure(string, string|null=): mixed  $fail
@@ -67,6 +69,10 @@ class PublicHttpsUrl implements ValidationRule
         // IPv6 literals arrive as "[::1]"; strip brackets for IP checks.
         if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
             $host = substr($host, 1, -1);
+        }
+
+        if (in_array($host, $this->allowedHosts, true)) {
+            return;
         }
 
         if ($host === 'localhost' || $this->hasBlockedSuffix($host)) {

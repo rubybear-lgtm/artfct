@@ -13,7 +13,7 @@ use Illuminate\Support\Carbon;
  * @property int $team_id
  * @property string $artifact_id
  * @property string $text
- * @property array<int, float> $embedding
+ * @property array<int, float>|null $embedding null when indexed without an embedding model
  * @property string|null $agent
  * @property string|null $repo_url
  * @property string|null $commit_sha

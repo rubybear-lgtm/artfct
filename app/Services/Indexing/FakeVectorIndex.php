@@ -30,7 +30,7 @@ final class FakeVectorIndex implements VectorIndexContract
                 $chunk,
                 CosineSimilarity::between($queryVector, $chunk->vector),
             ),
-            $this->allVectorsForOrg($orgId),
+            array_values(array_filter($this->allVectorsForOrg($orgId), fn (VectorChunk $chunk): bool => $chunk->vector !== [])),
         );
 
         usort($matches, fn (VectorMatch $a, VectorMatch $b): int => $b->similarity <=> $a->similarity);

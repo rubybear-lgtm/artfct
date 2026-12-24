@@ -22,9 +22,14 @@ final class IndexNowKey
     /**
      * Configured key when it matches the IndexNow charset and length; otherwise
      * empty so callers fail closed instead of advertising an unreachable file.
+     * A self-hosted deployment has none, because its host name is private.
      */
     public static function configured(): string
     {
+        if (SelfHosted::isSelfHosted()) {
+            return '';
+        }
+
         $key = trim((string) config('services.indexnow.key'));
 
         return self::isValid($key) ? $key : '';

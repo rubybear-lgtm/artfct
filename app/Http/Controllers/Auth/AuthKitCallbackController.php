@@ -9,6 +9,7 @@ use App\Services\Analytics\ProductAnalytics;
 use App\Services\AuthKit\AuthKitClientContract;
 use App\Services\AuthKit\FakeAuthKitClient;
 use App\Services\Identity\IdentityResolver;
+use App\Support\SelfHosted;
 use App\Support\TeamSignIn;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
@@ -25,9 +26,16 @@ class AuthKitCallbackController extends Controller
      */
     public function __invoke(
         Request $request,
-        AuthKitClientContract $client,
         IdentityResolver $resolver,
     ): RedirectResponse {
+        abort_if(SelfHosted::usesLocalSignIn(), 404);
+
+        // Resolved only here, because without WorkOS settings it throws.
+        return $this->completeSignIn($request, $resolver, app(AuthKitClientContract::class));
+    }
+
+    private function completeSignIn(Request $request, IdentityResolver $resolver, AuthKitClientContract $client): RedirectResponse
+    {
         $code = $request->query('code');
 
         abort_if(! is_string($code) || $code === '', 400);

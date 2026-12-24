@@ -33,12 +33,17 @@ use App\Services\Governance\HttpArtifactGovernance;
 use App\Services\Identity\DnsResolverContract;
 use App\Services\Identity\FakeDnsResolver;
 use App\Services\Identity\RealDnsResolver;
+use App\Services\Indexing\DisabledEmbeddings;
+use App\Services\Indexing\DisabledReranker;
 use App\Services\Indexing\EmbeddingsContract;
 use App\Services\Indexing\FakeEmbeddings;
 use App\Services\Indexing\FakeRenderer;
 use App\Services\Indexing\FakeReranker;
 use App\Services\Indexing\FakeVectorIndex;
+use App\Services\Indexing\OpenAiCompatibleEmbeddings;
+use App\Services\Indexing\OpenAiCompatibleReranker;
 use App\Services\Indexing\PgVectorIndex;
+use App\Services\Indexing\PlaywrightRenderer;
 use App\Services\Indexing\RealEmbeddings;
 use App\Services\Indexing\RealRenderer;
 use App\Services\Indexing\RealReranker;
@@ -67,6 +72,7 @@ use App\Services\WorkerEvents\ArtifactVersionCreatedHandler;
 use App\Services\WorkerEvents\ArtifactViewedHandler;
 use App\Services\WorkerEvents\WorkerEventHandlers;
 use App\Support\ClientIp;
+use App\Support\SelfHosted;
 use App\Support\StaffAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Events\Login;
@@ -83,9 +89,11 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Inertia\ExceptionResponse;
 use Inertia\Inertia;
+use InvalidArgumentException;
 use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
@@ -155,11 +163,18 @@ class AppServiceProvider extends ServiceProvider
         );
         $this->app->singleton(
             RendererContract::class,
-            app()->environment('testing') ? FakeRenderer::class : RealRenderer::class,
+            app()->environment('testing') ? FakeRenderer::class : fn ($app): RendererContract => $app->make(self::indexingDriver('renderer', [
+                'cloudflare' => RealRenderer::class,
+                'playwright' => PlaywrightRenderer::class,
+            ])),
         );
         $this->app->singleton(
             EmbeddingsContract::class,
-            app()->environment('testing') ? FakeEmbeddings::class : RealEmbeddings::class,
+            app()->environment('testing') ? FakeEmbeddings::class : fn ($app): EmbeddingsContract => $app->make(self::indexingDriver('embeddings', [
+                'cloudflare' => RealEmbeddings::class,
+                'openai' => OpenAiCompatibleEmbeddings::class,
+                'disabled' => DisabledEmbeddings::class,
+            ])),
         );
         $this->app->singleton(
             VectorIndexContract::class,
@@ -167,7 +182,12 @@ class AppServiceProvider extends ServiceProvider
         );
         $this->app->singleton(
             RerankerContract::class,
-            app()->environment('testing') ? FakeReranker::class : RealReranker::class,
+            app()->environment('testing') ? FakeReranker::class : fn ($app): RerankerContract => $app->make(self::indexingDriver('reranker', [
+                'cloudflare' => RealReranker::class,
+                'tei' => OpenAiCompatibleReranker::class,
+                'cohere' => OpenAiCompatibleReranker::class,
+                'disabled' => DisabledReranker::class,
+            ])),
         );
         $this->app->singleton(
             UsageContract::class,
@@ -191,6 +211,25 @@ class AppServiceProvider extends ServiceProvider
             AnalyticsContract::class,
             app()->environment('testing') ? FakeAnalytics::class : PostHogAnalytics::class,
         );
+    }
+
+    /**
+     * The adapter an operator chose in config/indexing.php. A misspelled name
+     * stops here instead of sending artifact text to another service.
+     *
+     * @param  array<string, class-string>  $drivers
+     * @return class-string
+     */
+    public static function indexingDriver(string $service, array $drivers): string
+    {
+        $driver = config("indexing.{$service}.driver");
+
+        return $drivers[$driver] ?? throw new InvalidArgumentException(sprintf(
+            'Unknown indexing %s driver [%s]. Use one of: %s.',
+            $service,
+            is_scalar($driver) ? (string) $driver : gettype($driver),
+            implode(', ', array_keys($drivers)),
+        ));
     }
 
     /**
@@ -384,6 +423,10 @@ class AppServiceProvider extends ServiceProvider
 
             return $limits;
         });
+        // The account under attack, whatever address the guesses come from. The
+        // `auth` limit on the same route covers the address.
+        RateLimiter::for('password-login', fn (Request $request): Limit => Limit::perMinute(5)
+            ->by('password-login:'.hash('sha256', Str::lower(trim($request->string('email')->value())))));
         // Registration is open to anyone, so this only guards the endpoint
         // against bursts. The budget for creating new clients is spent in the
         // controller, where a repeat of an existing registration costs nothing.
@@ -405,10 +448,13 @@ class AppServiceProvider extends ServiceProvider
             $claims = $request->attributes->get('org_jwt_claims');
             $team = $request->attributes->get('org_jwt_team');
 
-            return [
-                Limit::perMinute($limit)->by('mcp-org:'.($team->slug ?? ClientIp::for($request))),
-                Limit::perMinute($limit)->by('mcp:'.($claims['jti'] ?? ClientIp::for($request))),
-            ];
+            $perConnection = Limit::perMinute($limit)->by('mcp:'.($claims['jti'] ?? ClientIp::for($request)));
+
+            // A self-hosted deployment is one organization, so a limit on the
+            // organization would let one busy AI tool stop everyone else's.
+            return SelfHosted::isSelfHosted()
+                ? [$perConnection]
+                : [Limit::perMinute($limit)->by('mcp-org:'.($team->slug ?? ClientIp::for($request))), $perConnection];
         });
 
         DB::prohibitDestructiveCommands(

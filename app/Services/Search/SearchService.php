@@ -16,6 +16,7 @@ use App\Services\Artifacts\ArtifactViewLink;
 use App\Services\Billing\PlanGate;
 use App\Services\Collections\UsageScorer;
 use App\Services\Governance\AuditLogger;
+use App\Services\Indexing\DisabledReranker;
 use App\Services\Indexing\EmbeddingsContract;
 use App\Services\Indexing\RerankerContract;
 use App\Services\Indexing\VectorIndexContract;
@@ -138,7 +139,9 @@ final class SearchService
         $filtered = array_slice($filtered, 0, max(20, $limit));
         $introductions = $this->vectorIndex->firstChunks($team->slug, array_map(fn (VectorMatch $match): string => $match->chunk->artifactId, $filtered), 2);
         $passages = SearchPassageSelection::expand($filtered, $introductions, [...$vectorCandidates, ...$lexicalCandidates], $query, $titles);
-        $filtered = SearchPassageSelection::bestArtifacts($this->reranker->rerank($query, $passages), (float) config('indexing.minimum_search_relevance', 0.05), $query);
+        // Without a reranker there is no relevance score to hold against a minimum.
+        $minimumRelevance = $this->reranker instanceof DisabledReranker ? 0.0 : (float) config('indexing.minimum_search_relevance', 0.05);
+        $filtered = SearchPassageSelection::bestArtifacts($this->reranker->rerank($query, $passages), $minimumRelevance, $query);
 
         $usageScores = $this->usageScoresFor($team, $filtered);
         $canonicalArtifactIds = $this->canonicalArtifactIdsFor($team);
@@ -295,6 +298,9 @@ final class SearchService
     {
         try {
             $queryVector = $this->embeddings->embedQuery($query);
+            if ($queryVector === []) {
+                return [];
+            }
 
             return $this->vectorIndex->queryArtifacts($orgId, $queryVector, $candidateLimit, $scopeIds);
         } catch (\Throwable $exception) {

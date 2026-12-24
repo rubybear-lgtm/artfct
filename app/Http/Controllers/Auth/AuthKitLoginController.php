@@ -2,9 +2,13 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\Enums\AuthMode;
 use App\Http\Controllers\Controller;
+use App\Models\Team;
 use App\Services\AuthKit\AuthKitClientContract;
 use App\Services\AuthKit\FakeAuthKitClient;
+use App\Services\SelfHosted\FirstRunSetup;
+use App\Support\SelfHosted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -33,7 +37,17 @@ class AuthKitLoginController extends Controller
      * staff session, and the visitor lands on /ops afterwards. It does
      * nothing when no staff organization is configured.
      */
-    public function __invoke(Request $request, AuthKitClientContract $client): Response|SymfonyResponse
+    public function __invoke(Request $request, FirstRunSetup $setup): Response|SymfonyResponse
+    {
+        if (SelfHosted::usesLocalSignIn()) {
+            return $setup->isPending() ? redirect()->route('setup.show') : $this->localSignIn();
+        }
+
+        // Resolved only here, because without WorkOS settings it throws.
+        return $this->workosSignIn($request, app(AuthKitClientContract::class));
+    }
+
+    private function workosSignIn(Request $request, AuthKitClientContract $client): Response|SymfonyResponse
     {
         $screenHint = in_array($request->query('screen_hint'), ['sign-up', 'sign-in'], true) ? $request->query('screen_hint') : null;
         $loginHint = filter_var($request->query('login_hint'), FILTER_VALIDATE_EMAIL) ?: null;
@@ -76,5 +90,21 @@ class AuthKitLoginController extends Controller
         );
 
         return Inertia::location($url);
+    }
+
+    /**
+     * The self-hosted page: email and password, and one button for each
+     * organization that has turned SSO on.
+     */
+    private function localSignIn(): Response
+    {
+        return Inertia::render('auth/password-login', [
+            'ssoTeams' => Team::query()
+                ->where('is_personal', false)
+                ->whereIn('auth_mode', [AuthMode::Dual, AuthMode::Polis])
+                ->orderBy('name')
+                ->get(['name', 'slug'])
+                ->map(fn (Team $team): array => ['name' => $team->name, 'slug' => $team->slug]),
+        ]);
     }
 }

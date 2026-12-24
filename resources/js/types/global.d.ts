@@ -14,6 +14,7 @@ declare module '@inertiajs/core' {
                 type: 'success' | 'error' | 'info';
                 message: string;
             };
+            scimDirectory?: { endpoint: string; secret: string };
         };
         sharedPageProps: {
             name: string;

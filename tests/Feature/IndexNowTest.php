@@ -255,3 +255,18 @@ test('indexnow ping without --url submits the same locs as the sitemap', functio
         return $request->data()['urlList'] === $sitemapLocs;
     });
 });
+
+test('a self-hosted deployment never tells IndexNow about itself', function () {
+    $this->app->detectEnvironment(fn (): string => 'production');
+    Http::fake();
+
+    $this->artisan('indexnow:ping')->assertSuccessful();
+    Http::assertSentCount(1);
+
+    config(['artfct.self_hosted' => true]);
+
+    $this->artisan('indexnow:ping')->assertSuccessful();
+    $this->artisan('indexnow:ping', ['--force' => true])->assertSuccessful();
+    Http::assertSentCount(1);
+    $this->get('/50d96f4c059cd7c2cc3a3478915e491e.txt')->assertNotFound();
+});

@@ -86,6 +86,13 @@ return [
         'api_key' => env('POLIS_API_KEY'),
         'client_secret_verifier' => env('POLIS_CLIENT_SECRET_VERIFIER'),
         'webhook_secret' => env('POLIS_WEBHOOK_SECRET'),
+        // Self-hosted only: identity provider hosts, comma separated, that
+        // Polis may reach on a private network. Every other host must resolve
+        // to a public address (App\Rules\PublicHttpsUrl).
+        'private_idp_hosts' => array_values(array_filter(array_map(
+            fn (string $host): string => strtolower(trim($host)),
+            explode(',', (string) env('ARTFCT_PRIVATE_IDP_HOSTS', '')),
+        ))),
     ],
 
     'authkit' => [

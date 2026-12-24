@@ -3,6 +3,10 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import AuthenticationController from '@/actions/App/Http/Controllers/Teams/AuthenticationController';
+import {
+    DirectoryCard,
+    SelfHostedConnectionForm,
+} from '@/components/self-hosted-identity';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -43,6 +47,8 @@ interface Props {
     }[];
     previews: Record<Mode, Preview>;
     connections: { type: string; name: string }[] | null;
+    selfHosted: boolean;
+    directories: { name: string; endpoint: string }[] | null;
 }
 
 const MODE_LABELS: Record<Mode, string> = {
@@ -58,6 +64,8 @@ export default function Authentication({
     domains,
     previews,
     connections,
+    selfHosted,
+    directories,
 }: Props) {
     const domainForm = useForm({ domain: '' });
     const connectionForm = useForm({ metadata_url: '' });
@@ -118,7 +126,13 @@ export default function Authentication({
                 description={`How people sign in to ${team.name}.`}
             />
 
-            {!isEnterprise && (
+            {!isEnterprise && selfHosted && (
+                <Alert>
+                    Single sign-on and directory sync need a valid Enterprise
+                    license. Password sign-in stays available.
+                </Alert>
+            )}
+            {!isEnterprise && !selfHosted && (
                 <Alert>
                     Single sign-on is an Enterprise feature.{' '}
                     <Link
@@ -312,9 +326,9 @@ export default function Authentication({
                     <CardHeader>
                         <CardTitle>SSO connection</CardTitle>
                         <CardDescription>
-                            Connect your identity provider (SAML) with its
-                            metadata URL, then test a sign-in before enforcing
-                            it.
+                            {selfHosted
+                                ? 'Connect your identity provider, then test a sign-in before enforcing it.'
+                                : 'Connect your identity provider (SAML) with its metadata URL, then test a sign-in before enforcing it.'}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="flex flex-col gap-4">
@@ -339,7 +353,10 @@ export default function Authentication({
                                 ))}
                             </ul>
                         )}
-                        {isEnterprise && (
+                        {isEnterprise && selfHosted && (
+                            <SelfHostedConnectionForm team={team.slug} />
+                        )}
+                        {isEnterprise && !selfHosted && (
                             <form
                                 onSubmit={addConnection}
                                 className="flex min-w-0 flex-wrap gap-2"
@@ -361,7 +378,7 @@ export default function Authentication({
                                 </Button>
                             </form>
                         )}
-                        {connectionForm.errors.metadata_url && (
+                        {!selfHosted && connectionForm.errors.metadata_url && (
                             <p className="text-sm text-destructive">
                                 {connectionForm.errors.metadata_url}
                             </p>
@@ -405,6 +422,14 @@ export default function Authentication({
                         )}
                     </CardContent>
                 </Card>
+
+                {selfHosted && (
+                    <DirectoryCard
+                        team={team.slug}
+                        directories={directories}
+                        canCreate={isEnterprise}
+                    />
+                )}
             </div>
 
             <ConfirmDialog

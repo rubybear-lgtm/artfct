@@ -14,6 +14,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | First-Run Setup Token
+    |--------------------------------------------------------------------------
+    |
+    | A self-hosted deployment without WorkOS asks for this value on `/setup`
+    | before it creates the first admin. It needs at least 16 characters and
+    | does nothing after setup.
+    |
+    */
+    'setup_token' => (string) env('ARTFCT_SETUP_TOKEN', ''),
+
+    /*
+    |--------------------------------------------------------------------------
     | Regulated / HIPAA Mode
     |--------------------------------------------------------------------------
     |

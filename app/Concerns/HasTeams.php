@@ -110,6 +110,24 @@ trait HasTeams
     }
 
     /**
+     * Move off a team the user is losing. People who joined through their
+     * organization have no personal team, so there may be nowhere to go.
+     */
+    public function switchToPersonalTeam(): void
+    {
+        $personalTeam = $this->personalTeam();
+
+        if ($personalTeam === null) {
+            $this->update(['current_team_id' => null]);
+            $this->setRelation('currentTeam', null);
+
+            return;
+        }
+
+        $this->switchTeam($personalTeam);
+    }
+
+    /**
      * Determine if the user is an admin of the given team.
      */
     public function isAdminOf(Team $team): bool

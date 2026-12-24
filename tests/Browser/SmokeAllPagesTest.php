@@ -41,6 +41,7 @@ function coveredElsewhere(): array
         'invitations.show' => 'InvitationBrowserTest',
         'onboarding.team.show' => 'OnboardingTest (redirects to the dashboard)',
         'welcome.show' => 'OneTrialPerPersonTest (the signup question)',
+        'setup.show' => 'LocalSignInTest and SelfHostedSignInBrowserTest (self-hosted only)',
         'terms.accept.show' => 'TeamLifecycleBrowserTest (consent)',
         'console.open' => 'ConsoleOpenLinkBrowserTest (control) and ConsoleTest (signed redirect)',
         'console.versions' => 'ArtifactVersionsBrowserTest (needs a seeded permanent artifact id)',

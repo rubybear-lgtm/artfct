@@ -1,0 +1,12 @@
+{
+    "name": "artfct-renderer",
+    "private": true,
+    "type": "module",
+    "description": "Renders artifacts for self-hosted search indexing.",
+    "scripts": {
+        "start": "node server.mjs"
+    },
+    "dependencies": {
+        "playwright-core": "1.60.0"
+    }
+}
