@@ -156,11 +156,14 @@ chart_test() (
         -v "$PWD/scripts/self-hosted/test/localhost.mjs:/localhost.mjs:ro" -v "$PWD/scripts/self-hosted/test:/renderer/test:ro" \
         -v "$STATE/journey:/state" artfct-runner-browser:local node test/cluster.mjs
     cluster_network
+    cluster_check "artifact data is off by default" false kube exec -n artfct deploy/artfct-web -c web -- printenv ARTFCT_ARTIFACT_DB_ENABLED
 
     echo "==> Upgrading the release"
-    install_chart --set regulatedMode=true,queue.replicas=0
+    install_chart --set regulatedMode=true,artifactData=true,queue.replicas=0
     kube wait -n artfct --for=condition=complete job/artfct-setup-2 --timeout=0s >/dev/null
     cluster_check "the upgrade suspends queue workers" 0 kube get -n artfct deploy/artfct-queue -o 'jsonpath={.spec.replicas}'
     cluster_check "the upgrade reaches the engine" true kube exec -n artfct deploy/artfct-web -c web -- printenv ARTFCT_REGULATED_MODE
+    cluster_check "the upgrade turns on artifact data in the app" true kube exec -n artfct deploy/artfct-web -c web -- printenv ARTFCT_ARTIFACT_DB_ENABLED
+    cluster_check "and in the engine" true kube get -n artfct deploy/artfct-engine -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="ARTFCT_ARTIFACT_DB_ENABLED")].value}'
     exit "$CLUSTER_FAILED"
 )

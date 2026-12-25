@@ -168,6 +168,20 @@ can reach only the engine. The sandbox needs two things from each node:
 If you cannot do this, turn the sandbox off as `values.yaml` describes, and run
 the renderer under gVisor. `examples/gke.yaml` does that.
 
+## Artifact data
+
+An artifact can keep shared data, such as the cards on a board. Its page and
+your AI tools read and write that data. This is off until you turn it on.
+
+- **Kubernetes:** set `artifactData: true`.
+- **Without the chart:** set `ARTFCT_ARTIFACT_DB_ENABLED=true` on the engine and
+  on every app container.
+
+It applies to every organization on the deployment. AI tools list the new
+`db_*` tools when they next connect. If one answers `insufficient_scope`, connect
+it again and approve reading and changing data. If you turn artifact data off,
+the data stays in the database but nobody can read it until you turn it back on.
+
 ## Regulated Mode
 
 Set `regulatedMode: true` to do the following:

@@ -36,6 +36,10 @@ tls:
 
 regulatedMode: false
 
+# Lets an artifact keep shared data, such as the cards on a board, that its page
+# and AI tools read and write. Applies to every organization on the deployment.
+artifactData: false
+
 database:
     host: ''
     port: 5432
