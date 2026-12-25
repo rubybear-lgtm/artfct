@@ -74,9 +74,33 @@
                         "type": ["string", "null"]
                     },
                     "base_version": {
-                        "description": "Optional. With `artifact_id`: the version your change is built on (from get_artifact or read_artifact). When omitted, the publish overwrites without a conflict check and the response sets base_version_checked to false. When given and the artifact has moved on, nothing is published and a stale_base error returns live_version so you can read it, merge and publish again. A base_version ahead of the live version is rejected as invalid_request.",
+                        "description": "Required with `artifact_id`: the version your change is built on (from get_artifact or read_artifact). Enforced atomically by the Worker; if the artifact moved on, nothing is published and stale_base returns live_version.",
                         "minimum": 1,
                         "type": ["integer", "null"]
+                    },
+                    "expected_sharing": {
+                        "description": "With `artifact_id`: required (`\"public\"`) when overwriting a live `public` artifact so public edits are explicitly confirmed.",
+                        "enum": ["private", "team", "public"],
+                        "type": ["string", "null"]
+                    },
+                    "expected_title": {
+                        "description": "Optional with `artifact_id` and `expected_sharing: \"public\"`: confirms the live public artifact title matches before overwriting.",
+                        "maxLength": 200,
+                        "type": ["string", "null"]
+                    },
+                    "mode": {
+                        "description": "With `artifact_id`: `replace` (default) replaces the whole bundle; `patch` carries over unchanged files and only adds/overwrites `files` and deletes paths in `remove`.",
+                        "enum": ["replace", "patch"],
+                        "type": ["string", "null"]
+                    },
+                    "remove": {
+                        "description": "With `artifact_id` and `mode: \"patch\"`: relative file paths to remove from the bundle (cannot remove the entrypoint without replacing it).",
+                        "items": {
+                            "maxLength": 255,
+                            "type": "string"
+                        },
+                        "maxItems": 500,
+                        "type": ["array", "null"]
                     },
                     "sharing": {
                         "description": "Who can open it: team (default, everyone on your team), private (only you and team admins) or public (anyone with the link). A version published with `artifact_id` never changes sharing.",

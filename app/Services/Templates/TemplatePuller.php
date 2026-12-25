@@ -38,7 +38,7 @@ final class TemplatePuller
     ) {}
 
     /**
-     * @return array{id: string, template_key: string, template_version: int, title: string, sharing: string, created: bool}
+     * @return array{id: string, template_key: string, template_version: int, title: string, sharing: string, content_kept_in: string|array{files?: list<string>, database?: list<string>}, created: bool}
      *
      * @throws PullFailedException
      */

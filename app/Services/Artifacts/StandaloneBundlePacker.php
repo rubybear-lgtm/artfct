@@ -191,6 +191,12 @@ final class StandaloneBundlePacker
         $rel = strtolower(trim($link->getAttribute('rel')));
         $href = $link->getAttribute('href');
 
+        if (str_contains($rel, 'stylesheet') && str_starts_with(trim($href), '/__artfct/fonts/')) {
+            $link->parentNode?->removeChild($link);
+
+            return;
+        }
+
         if ($rel === '' || ! $link->hasAttribute('href') || ! $this->isLocal($href)) {
             return;
         }

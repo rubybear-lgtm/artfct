@@ -1,2 +1,8 @@
 resources/js/components/ui/*
 resources/views/mail/*
+resources/templates/doc-starter/files/
+resources/templates/one-pager-starter/files/
+resources/templates/deck-starter/files/
+resources/templates/flier-starter/files/
+resources/templates/email-template/files/
+resources/templates/post-starter/files/

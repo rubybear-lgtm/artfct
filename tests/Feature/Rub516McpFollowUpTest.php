@@ -16,7 +16,6 @@
 use App\Models\Team;
 use App\Services\Billing\FakeUsage;
 use App\Services\Billing\UsageContract;
-use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 
@@ -46,12 +45,13 @@ test('rub516_item1_stale_base_error_exposes_structuredContent_code_and_versions'
     $id = STABLE_ARTIFACT_ID;
     config(['services.worker.base_url' => 'https://worker.test']);
     Http::fake([
-        'worker.test/v1/artifacts/'.$id => Http::response([
-            'id' => $id,
-            'version' => 2,
-            'updated_at' => '2026-11-01T00:00:00Z',
-        ], 200),
-        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response(['id' => $id, 'version' => 3], 201),
+        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response([
+            'error' => [
+                'code' => 'stale_base',
+                'message' => 'Stale base.',
+                'details' => ['base_version' => 1, 'live_version' => 2],
+            ],
+        ], 409),
     ]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
@@ -67,8 +67,6 @@ test('rub516_item1_stale_base_error_exposes_structuredContent_code_and_versions'
         ->and($response->json('result.structuredContent.base_version'))->toBe(1)
         // Preserve the prior meta path so older clients keep working.
         ->and($response->json('result.content.0._meta.artfct.errorCode'))->toBe('stale_base');
-
-    Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/versions'));
 });
 
 test('rub516_item1_base_version_ahead_of_live_is_not_stale_base', function () {
@@ -79,12 +77,13 @@ test('rub516_item1_base_version_ahead_of_live_is_not_stale_base', function () {
     $id = STABLE_ARTIFACT_ID;
     config(['services.worker.base_url' => 'https://worker.test']);
     Http::fake([
-        'worker.test/v1/artifacts/'.$id => Http::response([
-            'id' => $id,
-            'version' => 2,
-            'updated_at' => '2026-11-01T00:00:00Z',
-        ], 200),
-        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response(['id' => $id, 'version' => 3], 201),
+        'worker.test/v1/artifacts/'.$id.'/versions' => Http::response([
+            'error' => [
+                'code' => 'stale_base',
+                'message' => 'Stale base.',
+                'details' => ['base_version' => 99, 'live_version' => 2],
+            ],
+        ], 409),
     ]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
@@ -98,8 +97,6 @@ test('rub516_item1_base_version_ahead_of_live_is_not_stale_base', function () {
         ->and($response->json('result.structuredContent.code'))->toBe('invalid_request')
         ->and($response->json('result.structuredContent.live_version'))->toBe(2)
         ->and($response->json('result.structuredContent.base_version'))->toBe(99);
-
-    Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/versions'));
 });
 
 test('rub516_item2_new_artifact_created_true_version_publish_created_false', function () {
@@ -184,6 +181,7 @@ test('rub516_item2_version_publish_reports_created_false_even_if_worker_sends_le
     $response = rub516CallDeploy($token, rub516DeployArgs([
         'html' => '<p>v2 legacy worker</p>',
         'artifact_id' => $id,
+        'base_version' => 1,
     ]))->assertOk();
 
     expect($response->json('result.structuredContent.created'))->toBeFalse()

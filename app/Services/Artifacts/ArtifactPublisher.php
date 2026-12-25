@@ -141,7 +141,7 @@ final class ArtifactPublisher
                 if ($command->mode === 'patch') {
                     $payload['mode'] = 'patch';
                     if ($command->remove !== []) {
-                        $payload['remove'] = array_values($command->remove);
+                        $payload['remove'] = $command->remove;
                     }
                 }
             }

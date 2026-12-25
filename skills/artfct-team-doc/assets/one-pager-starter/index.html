@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en">
-    <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="artfct-starter" content="one-pager@1" />
-        <title>One-pager title</title>
-        <!--
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="artfct-starter" content="one-pager@1">
+  <title>One-pager title</title>
+  <!--
     Artfct one-pager starter (one-pager@1). Fill the content slots and nothing else:
       title   <header class="doc-title"> heading and kicker
       byline  <p class="doc-byline"> author, date
@@ -16,28 +17,23 @@
     reader sees with JavaScript off.
     Upgrade rule: replace doc.css and tweaks.js and tweaks.json only, never this file.
   -->
-        <link rel="stylesheet" href="doc.css" />
-    </head>
-    <body>
-        <main class="sheet sheet--fixed">
-            <header class="doc-title">
-                <p class="doc-kicker">
-                    For <span data-tweak="customer_name">Customer name</span>
-                </p>
-                <h1>One-pager title</h1>
-                <div class="doc-logo" data-tweak="logo_path">Customer logo</div>
-            </header>
-            <p class="doc-byline">
-                Tier: <span data-tweak="tier">Tier one</span>
-            </p>
-            <article class="doc-body">
-                <p>
-                    Write the one-pager here. Keep it to what fits one sheet and
-                    say what the reader should do next.
-                </p>
-            </article>
-            <footer class="doc-footer">Source or contact line</footer>
-        </main>
-        <script src="tweaks.js" defer></script>
-    </body>
+  <link rel="stylesheet" href="/__artfct/fonts/instrument-sans.css">
+  <link rel="stylesheet" href="/__artfct/fonts/newsreader.css">
+  <link rel="stylesheet" href="doc.css">
+</head>
+<body>
+  <main class="sheet sheet--fixed">
+    <header class="doc-title">
+      <p class="doc-kicker">For <span data-tweak="customer_name">Customer name</span></p>
+      <h1>One-pager title</h1>
+      <div class="doc-logo" data-tweak="logo_path">Customer logo</div>
+    </header>
+    <p class="doc-byline">Tier: <span data-tweak="tier">Tier one</span></p>
+    <article class="doc-body">
+      <p>Write the one-pager here. Keep it to what fits one sheet and say what the reader should do next.</p>
+    </article>
+    <footer class="doc-footer">Source or contact line</footer>
+  </main>
+  <script src="tweaks.js" defer></script>
+</body>
 </html>

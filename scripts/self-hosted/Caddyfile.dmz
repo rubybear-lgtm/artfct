@@ -50,6 +50,17 @@ https://{$ARTFCT_ARTIFACT_HOST} {
 		}
 	}
 
+	@first_party_assets {
+		method GET HEAD
+		path /__artfct/fonts/* /__artfct/runtime.js
+	}
+	handle @first_party_assets {
+		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
+			header_up -Authorization
+			header_up -Cookie
+		}
+	}
+
 	@data_session {
 		method GET
 		path /__artfct/db/session
