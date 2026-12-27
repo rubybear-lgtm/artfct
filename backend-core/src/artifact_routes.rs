@@ -1522,6 +1522,12 @@ async fn existing_permanent_by_content<D: SqlDb, B: BlobStore>(
 }
 
 /// The response for a live artifact with this content, or `None` to create one.
+///
+/// Hard delete and revoke do not wait for the locks create holds here, so the
+/// match can go away before its files are checked, and they then look like
+/// files the caller must upload. Hard delete removes all of an artifact's rows
+/// in one batch before it touches stored files, so if the match is still there
+/// after the check, the check saw a live artifact.
 pub(crate) async fn live_match_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
     storage: &store::DbBlobArtifactStore<'_, D, B>,
     env: &E,
@@ -1534,7 +1540,10 @@ pub(crate) async fn live_match_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
         return Ok(None);
     };
     let response = existing_artifact_response(storage, env, org, &existing).await?;
-    Ok(Some(response))
+    let still_live = existing_permanent_by_content(storage, org, bundle_hash, viewer)
+        .await?
+        .is_some_and(|row| row.id == existing.id);
+    Ok(still_live.then_some(response))
 }
 
 pub(crate) async fn existing_permanent_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
