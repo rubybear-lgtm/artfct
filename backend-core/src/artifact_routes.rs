@@ -1521,6 +1521,22 @@ async fn existing_permanent_by_content<D: SqlDb, B: BlobStore>(
         .map_err(Into::into)
 }
 
+/// The response for a live artifact with this content, or `None` to create one.
+pub(crate) async fn live_match_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
+    env: &E,
+    org: &str,
+    bundle_hash: &str,
+    viewer: &Viewer<'_>,
+) -> EngineResult<Option<EngineResponse>> {
+    let Some(existing) = existing_permanent_by_content(storage, org, bundle_hash, viewer).await?
+    else {
+        return Ok(None);
+    };
+    let response = existing_artifact_response(storage, env, org, &existing).await?;
+    Ok(Some(response))
+}
+
 pub(crate) async fn existing_permanent_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
     storage: &store::DbBlobArtifactStore<'_, D, B>,
     env: &E,
@@ -1905,8 +1921,9 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
     let existing_lookup = if manifest.db.is_some() {
         Ok(None)
     } else {
-        existing_permanent_by_content(
+        live_match_response(
             &storage,
+            env,
             &org,
             content_hash,
             &Viewer::from_credential(&credential),
@@ -1914,15 +1931,13 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
         .await
     };
     match existing_lookup {
-        Ok(Some(existing)) => {
-            let response = existing_artifact_response(&storage, env, &org, &existing).await;
+        Ok(Some(response)) => {
             let release = storage
                 .release_content_lock(&bundle_lock.0, &bundle_lock.1)
                 .await;
             let org_release = storage
                 .release_content_lock(&org_key, &org_lock_owner)
                 .await;
-            let response = response?;
             release.map_err(|error| EngineError::new(error.to_string()))?;
             org_release.map_err(|error| EngineError::new(error.to_string()))?;
             return Ok(response);
