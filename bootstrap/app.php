@@ -13,7 +13,6 @@ use App\Http\Middleware\NoIndexPrivateSurfaces;
 use App\Http\Middleware\PinRequestScheme;
 use App\Http\Middleware\RequireOrgScope;
 use App\Http\Middleware\SetTeamUrlDefaults;
-use App\Services\Analytics\FirstTouchAttribution;
 use App\Support\StaffAccess;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -51,13 +50,6 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(PinRequestScheme::class);
 
         $middleware->preventRequestForgery(except: ['internal/worker-events', 'webhooks/stripe', 'webhooks/polis', 'oauth/register', 'oauth/token', 'oauth/revoke']);
-
-        // First-touch attribution cookie is non-sensitive (landing path / UTMs /
-        // referrer) and must survive APP_KEY rotation the same way a plain
-        // marketing cookie would.
-        $middleware->encryptCookies(except: [
-            FirstTouchAttribution::COOKIE_KEY,
-        ]);
 
         // Agents asking for text/markdown get the Markdown version of a public
         // page before the session and Inertia run (RUB-503).

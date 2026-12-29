@@ -35,7 +35,7 @@ test('first-touch capture sets a first-party cookie alongside the session', func
         ->and($first['utm_campaign'])->toBe('pstack-launch')
         ->and($first['landing_path'])->toBe('/blog/artfct-pstack');
 
-    $cookie = $response->getCookie(FirstTouchAttribution::COOKIE_KEY, decrypt: false);
+    $cookie = $response->getCookie(FirstTouchAttribution::COOKIE_KEY);
     expect($cookie)->not->toBeNull()
         ->and($cookie->isHttpOnly())->toBeTrue()
         ->and($cookie->getSameSite())->toBe('lax');
@@ -50,14 +50,12 @@ test('first-touch cookie restores attribution after the Laravel session is clear
         ->assertOk()
         ->assertCookie(FirstTouchAttribution::COOKIE_KEY);
 
-    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY, decrypt: false)?->getValue();
+    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY)?->getValue();
     expect($cookieValue)->not->toBe('');
 
     // Simulate the 120-minute session expiring while the 30-day cookie remains.
-    // artfct_ft is excluded from EncryptCookies, so tests must send it unencrypted
-    // (withCookie would encrypt it and the middleware would not decrypt it).
     test()->flushSession()
-        ->withUnencryptedCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
+        ->withCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
         ->get('/docs')
         ->assertOk();
 
@@ -72,11 +70,49 @@ test('first-touch cookie restores attribution after the Laravel session is clear
         ->and(app(FirstTouchAttribution::class)->get()['landing_path'])->toBe('/blog/pstack-without-cursor');
 });
 
+test('first post-expiry request with new UTMs keeps the cookie first touch', function () {
+    $response = test()->get('/blog/artfct-pstack?utm_source=linkedin&utm_medium=social&utm_campaign=pstack-launch')
+        ->assertOk()
+        ->assertCookie(FirstTouchAttribution::COOKIE_KEY);
+
+    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY)?->getValue();
+
+    test()->flushSession()
+        ->withCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
+        ->get('/?utm_source=should-not-win&utm_medium=paid')
+        ->assertOk();
+
+    $restored = app(FirstTouchAttribution::class)->get();
+    expect($restored['utm_source'])->toBe('linkedin')
+        ->and($restored['utm_campaign'])->toBe('pstack-launch')
+        ->and($restored['landing_path'])->toBe('/blog/artfct-pstack');
+});
+
+test('a forged plaintext first-touch cookie is ignored after session expiry', function () {
+    $forged = json_encode([
+        'utm_source' => 'forged',
+        'utm_medium' => 'paid',
+        'utm_campaign' => 'spoof',
+        'utm_content' => null,
+        'referrer' => null,
+        'landing_path' => '/forged',
+    ], JSON_THROW_ON_ERROR);
+
+    test()->flushSession()
+        ->withUnencryptedCookie(FirstTouchAttribution::COOKIE_KEY, $forged)
+        ->get('/docs')
+        ->assertOk();
+
+    $touch = app(FirstTouchAttribution::class)->get();
+    expect($touch['utm_source'] ?? null)->toBeNull()
+        ->and($touch['landing_path'] ?? null)->toBe('/docs');
+});
+
 test('signup after session expiry still attributes from the first-touch cookie', function () {
     $response = test()->get('/blog/where-pstack-artifacts-live?utm_source=linkedin&utm_medium=social&utm_campaign=pstack-launch')
         ->assertOk();
 
-    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY, decrypt: false)?->getValue();
+    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY)?->getValue();
 
     test()->flushSession();
 
@@ -90,7 +126,7 @@ test('signup after session expiry still attributes from the first-touch cookie',
         null,
     ));
 
-    test()->withUnencryptedCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
+    test()->withCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
         ->get(route('authenticate', ['code' => $code]))
         ->assertRedirect();
 

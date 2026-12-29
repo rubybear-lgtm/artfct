@@ -36,19 +36,7 @@ final class FirstTouchAttribution
      */
     public function get(): ?array
     {
-        $value = Session::get(self::SESSION_KEY);
-        if (is_array($value)) {
-            return $this->normalize($value);
-        }
-
-        $fromCookie = $this->fromCookie(request());
-        if ($fromCookie !== null) {
-            Session::put(self::SESSION_KEY, $fromCookie);
-
-            return $fromCookie;
-        }
-
-        return null;
+        return $this->sessionTouch() ?? $this->hydrateFromCookie(request());
     }
 
     /**
@@ -57,7 +45,7 @@ final class FirstTouchAttribution
      */
     public function captureFromRequest(Request $request): void
     {
-        if ($this->get() !== null) {
+        if ($this->sessionTouch() !== null || $this->hydrateFromCookie($request) !== null) {
             return;
         }
 
@@ -129,6 +117,45 @@ final class FirstTouchAttribution
             $map,
             static fn (mixed $value): bool => is_string($value) && trim($value) !== '',
         );
+    }
+
+    /**
+     * @return array{
+     *     utm_source: ?string,
+     *     utm_medium: ?string,
+     *     utm_campaign: ?string,
+     *     utm_content: ?string,
+     *     referrer: ?string,
+     *     landing_path: ?string
+     * }|null
+     */
+    private function sessionTouch(): ?array
+    {
+        $value = Session::get(self::SESSION_KEY);
+
+        return is_array($value) ? $this->normalize($value) : null;
+    }
+
+    /**
+     * @return array{
+     *     utm_source: ?string,
+     *     utm_medium: ?string,
+     *     utm_campaign: ?string,
+     *     utm_content: ?string,
+     *     referrer: ?string,
+     *     landing_path: ?string
+     * }|null
+     */
+    private function hydrateFromCookie(Request $request): ?array
+    {
+        $fromCookie = $this->fromCookie($request);
+        if ($fromCookie === null) {
+            return null;
+        }
+
+        Session::put(self::SESSION_KEY, $fromCookie);
+
+        return $fromCookie;
     }
 
     /**
