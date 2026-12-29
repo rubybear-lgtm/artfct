@@ -3,6 +3,7 @@
 namespace App\Services\Artifacts;
 
 use App\Enums\AuditEventType;
+use App\Models\ArtifactTypeAssignment;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Analytics\ProductAnalytics;
@@ -58,6 +59,12 @@ final class PublishAccounting
         string $ip,
         string $userAgent,
     ): void {
+        // Workspace-scoped: type assignments are written after this method, so
+        // an empty set here means this create is the team's first artifact.
+        $isFirstArtifact = $created && ! ArtifactTypeAssignment::query()
+            ->where('team_id', $team->id)
+            ->exists();
+
         $this->audit->record(
             AuditEventType::ArtifactDeployed,
             $team,
@@ -70,7 +77,18 @@ final class PublishAccounting
         );
 
         $actorUser = ctype_digit($actor) ? User::query()->find((int) $actor) : null;
-        $this->analytics->artifactShared($actorUser ?? $actor, $team, $source, [
+        $actorKey = $actorUser ?? $actor;
+
+        if ($created) {
+            $this->analytics->artifactCreated($actorKey, $team, $source, [
+                'artifact_id' => $artifactId,
+                'version' => $version,
+                'is_first_artifact' => $isFirstArtifact,
+                'mcp_client_name' => $clientName,
+            ]);
+        }
+
+        $this->analytics->artifactShared($actorKey, $team, $source, [
             'artifact_id' => $artifactId,
             'version' => $version,
             'created' => $created,

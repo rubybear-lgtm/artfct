@@ -15,7 +15,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
     $expectedContracts = [
         'deploy_artifact' => [
             'scopes' => ['artifacts:deploy'],
-            'toolVersion' => '1.2.1',
+            'toolVersion' => '1.2.2',
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => false,
@@ -330,9 +330,16 @@ test('deploy_artifact advertises bundle input and does not require html', functi
         ->first(fn ($tool): bool => $tool->name() === 'deploy_artifact')
         ->toArray()['inputSchema'];
 
-    expect($schema['properties'])->toHaveKeys(['html', 'files', 'entrypoint', 'collection'])
+    $sourceEnum = $schema['properties']['source']['enum']
+        ?? collect($schema['properties']['source']['anyOf'] ?? [])
+            ->flatMap(fn (array $option): array => $option['enum'] ?? [])
+            ->all();
+
+    expect($schema['properties'])->toHaveKeys(['html', 'files', 'entrypoint', 'collection', 'source'])
         ->and($schema['properties']['files']['type'])->toContain('array')
         ->and($schema['properties']['files']['items']['required'])->toBe(['path', 'content'])
+        ->and($sourceEnum)->toContain('artfct-pstack')
         ->and($schema['required'] ?? [])->not->toContain('html')
-        ->and($schema['required'] ?? [])->not->toContain('collection');
+        ->and($schema['required'] ?? [])->not->toContain('collection')
+        ->and($schema['required'] ?? [])->not->toContain('source');
 });

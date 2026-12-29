@@ -17,6 +17,8 @@ use Throwable;
  */
 final class ProductAnalytics
 {
+    public const ARTIFACT_CREATED = 'artifact_created';
+
     public const ARTIFACT_SHARED = 'artifact_shared';
 
     public const ARTIFACT_SEARCHED = 'artifact_searched';
@@ -49,6 +51,17 @@ final class ProductAnalytics
         private AnalyticsContract $analytics,
         private FirstTouchAttribution $firstTouch,
     ) {}
+
+    /**
+     * Fired only for brand-new artifacts (not version publishes). `source` is
+     * the creation path: `mcp`, `web`, `artfct-pstack`, etc.
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function artifactCreated(User|string|null $actor, Team $team, string $source, array $properties = []): void
+    {
+        $this->captureTeamEvent(self::ARTIFACT_CREATED, $actor, $team, $source, $properties);
+    }
 
     /**
      * @param  array<string, mixed>  $properties

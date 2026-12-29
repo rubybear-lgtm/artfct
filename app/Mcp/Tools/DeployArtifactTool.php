@@ -52,7 +52,7 @@ final class DeployArtifactTool extends Tool
         'artfct' => [
             'contractVersion' => '1.0.0',
             'guidanceVersion' => '1.19.0',
-            'toolVersion' => '1.2.1',
+            'toolVersion' => '1.2.2',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
             'compatibility' => 'stable',
@@ -113,6 +113,9 @@ final class DeployArtifactTool extends Tool
             'description' => ['nullable', 'string', 'max:1000'],
             'model' => ['nullable', 'string', 'max:100'],
             'collection' => ['nullable', 'string', 'max:100'],
+            // Optional analytics path marker. Only allowlisted values override
+            // the default `mcp` source; artfct-pstack does not yet send this.
+            'source' => ['nullable', 'string', 'in:artfct-pstack'],
             'db' => ['nullable', 'array'],
             'db.collections' => ['required_with:db', 'array', 'min:1', 'max:16'],
             'db.collections.*' => ['nullable', 'array'],
@@ -303,7 +306,7 @@ final class DeployArtifactTool extends Tool
                 collection: $targetCollection,
                 provenance: PublishProvenance::for('deploy_artifact', $validated['model'] ?? null),
                 declaredType: isset($validated['artifact_type']) ? ArtifactType::from($validated['artifact_type']) : null,
-                source: 'mcp',
+                source: $validated['source'] ?? 'mcp',
                 tool: 'deploy_artifact',
                 ip: ClientIp::for($httpRequest),
                 userAgent: $httpRequest->userAgent() ?? 'unknown',
@@ -419,6 +422,7 @@ final class DeployArtifactTool extends Tool
             'description' => $schema->string()->max(1000)->description('Optional summary used in search results. On a version publish, omit to keep the previous description.')->nullable(),
             'model' => $schema->string()->max(100)->description('Optional model name for provenance.')->nullable(),
             'collection' => $schema->string()->max(100)->description('Optional workspace collection name or numeric id. On a new publish, adds the artifact to that collection (requires collections:write). Ignored when publishing a new version with `artifact_id` (membership is kept).')->nullable(),
+            'source' => $schema->string()->enum(['artfct-pstack'])->description('Optional. Set to `artfct-pstack` when the artfct-pstack add-on publishes the artifact, so analytics can tell that path apart from other MCP clients. Omit otherwise.')->nullable(),
             'db' => $schema->object([
                 'collections' => $schema->object()->description('Map of collection name to {index: field name}, e.g. {"cards": {"index": "column"}}. `index` is the one field db_list can filter on.')->required(),
                 'seed' => $schema->array()->items($schema->object([
