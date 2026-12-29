@@ -55,7 +55,7 @@ dataset('blog articles', [
     'share-claude-code-codex-output-with-team' => [
         'share-claude-code-codex-output-with-team',
         'Share Claude Code or Codex output with your team',
-        'match the method to the output',
+        'share the finished output—not a live co-driven session',
     ],
     'share-github-copilot-output-with-team' => [
         'share-github-copilot-output-with-team',

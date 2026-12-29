@@ -11,7 +11,7 @@ register: glean-formal
 target: share claude code output with team
 ---
 
-To share Claude Code or Codex outputs with your team, share the finished output—not a live session. A session stays tied to one person's local tool. Put code in a pull request, export or use the vendor's session-share link when teammates need the transcript, and publish finished reports, specs, or mockups to a shared library such as Artfct so people and agents in other tools can open and search them.
+To share Claude Code or Codex outputs with your team, share the finished output—not a live co-driven session. A live local terminal session stays with the person who started it; when Claude Code offers a cloud or Remote Control share link, teammates get read-only access to that conversation, within plan and organization limits. Put code in a pull request, export or use the vendor's session-share link when teammates need the transcript, and publish finished reports, specs, or mockups to a shared library such as Artfct so people and agents in other tools can open and search them.
 
 ## Which option fits what Claude Code or Codex made?
 
