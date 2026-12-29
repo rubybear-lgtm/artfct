@@ -38,6 +38,8 @@ final class ArtifactPublish
         public array $provenance = [],
         public ?ArtifactType $declaredType = null,
         public string $source = 'mcp',
+        /** Optional add-on marker (e.g. artfct-pstack) for artifact_created only. */
+        public ?string $publisher = null,
         public string $tool = 'deploy_artifact',
         public string $ip = '127.0.0.1',
         public string $userAgent = 'unknown',

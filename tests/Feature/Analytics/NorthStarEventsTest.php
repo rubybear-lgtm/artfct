@@ -296,9 +296,46 @@ test('artifact_created uses artfct-pstack source when deploy_artifact passes the
 
     expect($created)->toHaveCount(1)
         ->and($created[0]['properties']['source'])->toBe('artfct-pstack')
+        ->and($created[0]['properties']['publisher'])->toBe('artfct-pstack')
         ->and($created[0]['properties']['is_first_artifact'])->toBeTrue()
         ->and($shared)->toHaveCount(1)
-        ->and($shared[0]['properties']['source'])->toBe('artfct-pstack');
+        ->and($shared[0]['properties']['source'])->toBe('mcp')
+        ->and($shared[0]['properties']['publisher'])->toBe('artfct-pstack');
+});
+
+test('identical-content create (Worker 200) does not emit artifact_created', function () {
+    configureArtifactLinks();
+
+    $team = Team::factory()->create(['plan' => Plan::Team, 'slug' => 'identical-create']);
+    $token = remoteMcpToken($team);
+    $html = '<!doctype html><title>Same</title><p>Hi</p>';
+    config(['services.worker.base_url' => 'https://worker.test']);
+    Http::fake([
+        'worker.test/v1/orgs/*/usage' => Http::response(['storage_bytes' => 0, 'artifacts_this_period' => 0], 200),
+        'worker.test/v1/artifacts' => Http::response([
+            'id' => ARTIFACT_LINK_ID,
+            'url' => 'https://worker.test/p/'.ARTIFACT_LINK_ID,
+            'tier' => 'secure',
+            'version' => 1,
+            'missing_files' => [],
+            'sharing' => 'team',
+        ], 200),
+    ]);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => $html]],
+    ])->assertOk()->assertJsonPath('result.structuredContent.created', true);
+
+    /** @var FakeAnalytics $analytics */
+    $analytics = app(AnalyticsContract::class);
+
+    expect($analytics->eventsNamed(ProductAnalytics::ARTIFACT_CREATED))->toBeEmpty()
+        ->and($analytics->eventsNamed(ProductAnalytics::ARTIFACT_SHARED))->toHaveCount(1)
+        ->and($analytics->eventsNamed(ProductAnalytics::ARTIFACT_SHARED)[0]['properties']['source'])->toBe('mcp');
 });
 
 test('version publish does not emit artifact_created', function () {

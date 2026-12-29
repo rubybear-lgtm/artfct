@@ -14,7 +14,9 @@ use App\Services\Billing\QuotaService;
 use App\Services\Governance\AuditLogger;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * What every publish owes the workspace, whether it sends a whole bundle or
@@ -52,19 +54,15 @@ final class PublishAccounting
         string $artifactId,
         int $version,
         bool $created,
+        bool $inserted,
         array $files,
         bool $countsTowardDaily,
         string $source,
+        ?string $publisher,
         ?string $clientName,
         string $ip,
         string $userAgent,
     ): void {
-        // Workspace-scoped: type assignments are written after this method, so
-        // an empty set here means this create is the team's first artifact.
-        $isFirstArtifact = $created && ! ArtifactTypeAssignment::query()
-            ->where('team_id', $team->id)
-            ->exists();
-
         $this->audit->record(
             AuditEventType::ArtifactDeployed,
             $team,
@@ -79,12 +77,16 @@ final class PublishAccounting
         $actorUser = ctype_digit($actor) ? User::query()->find((int) $actor) : null;
         $actorKey = $actorUser ?? $actor;
 
-        if ($created) {
-            $this->analytics->artifactCreated($actorKey, $team, $source, [
+        // Channel (`mcp` / `web` / …) stays on shared events. The optional
+        // add-on marker only overrides artifact_created.source so existing
+        // source=mcp dashboards keep counting MCP publishes.
+        if ($inserted) {
+            $this->analytics->artifactCreated($actorKey, $team, $publisher ?? $source, [
                 'artifact_id' => $artifactId,
                 'version' => $version,
-                'is_first_artifact' => $isFirstArtifact,
+                'is_first_artifact' => $this->isFirstArtifactForTeam($team),
                 'mcp_client_name' => $clientName,
+                'publisher' => $publisher,
             ]);
         }
 
@@ -93,9 +95,32 @@ final class PublishAccounting
             'version' => $version,
             'created' => $created,
             'mcp_client_name' => $clientName,
+            'publisher' => $publisher,
         ]);
 
         $this->daily->recordPublish($team, $actor, $this->fingerprint($files), $countsTowardDaily);
+    }
+
+    /**
+     * Workspace-scoped first create. Type assignments are written after this
+     * method, so an empty set means this insert is the team's first typed
+     * artifact. Failures default to false so analytics never breaks publish.
+     */
+    private function isFirstArtifactForTeam(Team $team): bool
+    {
+        try {
+            return ! ArtifactTypeAssignment::query()
+                ->where('team_id', $team->id)
+                ->exists();
+        } catch (Throwable $exception) {
+            Log::warning('is_first_artifact lookup failed.', [
+                'team_id' => $team->id,
+                'exception' => $exception->getMessage(),
+            ]);
+            report($exception);
+
+            return false;
+        }
     }
 
     /**
