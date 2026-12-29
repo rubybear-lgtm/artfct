@@ -113,8 +113,8 @@ final class DeployArtifactTool extends Tool
             'description' => ['nullable', 'string', 'max:1000'],
             'model' => ['nullable', 'string', 'max:100'],
             'collection' => ['nullable', 'string', 'max:100'],
-            // Optional analytics path marker. Only allowlisted values override
-            // the default `mcp` source; artfct-pstack does not yet send this.
+            // Optional analytics add-on marker. Channel source stays `mcp`;
+            // artfct-pstack does not yet send this.
             'source' => ['nullable', 'string', 'in:artfct-pstack'],
             'db' => ['nullable', 'array'],
             'db.collections' => ['required_with:db', 'array', 'min:1', 'max:16'],

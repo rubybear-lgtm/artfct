@@ -104,7 +104,6 @@ final class ArtifactEditor
                 artifactId: $artifactId,
                 version: $version,
                 created: false,
-                inserted: false,
                 files: $files,
                 countsTowardDaily: true,
                 source: 'mcp',

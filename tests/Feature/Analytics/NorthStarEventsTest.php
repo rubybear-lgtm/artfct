@@ -303,23 +303,34 @@ test('artifact_created uses artfct-pstack source when deploy_artifact passes the
         ->and($shared[0]['properties']['publisher'])->toBe('artfct-pstack');
 });
 
-test('identical-content create (Worker 200) does not emit artifact_created', function () {
+test('identical-content create (Worker 201 twice, same id) emits artifact_created once', function () {
     configureArtifactLinks();
 
     $team = Team::factory()->create(['plan' => Plan::Team, 'slug' => 'identical-create']);
     $token = remoteMcpToken($team);
     $html = '<!doctype html><title>Same</title><p>Hi</p>';
+    $sha = hash('sha256', $html);
     config(['services.worker.base_url' => 'https://worker.test']);
     Http::fake([
         'worker.test/v1/orgs/*/usage' => Http::response(['storage_bytes' => 0, 'artifacts_this_period' => 0], 200),
-        'worker.test/v1/artifacts' => Http::response([
-            'id' => ARTIFACT_LINK_ID,
-            'url' => 'https://worker.test/p/'.ARTIFACT_LINK_ID,
-            'tier' => 'secure',
-            'version' => 1,
-            'missing_files' => [],
-            'sharing' => 'team',
-        ], 200),
+        'worker.test/v1/artifacts' => Http::sequence()
+            ->push([
+                'id' => ARTIFACT_LINK_ID,
+                'url' => 'https://worker.test/p/'.ARTIFACT_LINK_ID,
+                'tier' => 'secure',
+                'version' => 1,
+                'missing_files' => [$sha],
+                'sharing' => 'team',
+            ], 201)
+            ->push([
+                'id' => ARTIFACT_LINK_ID,
+                'url' => 'https://worker.test/p/'.ARTIFACT_LINK_ID,
+                'tier' => 'secure',
+                'version' => 1,
+                'missing_files' => [],
+                'sharing' => 'team',
+            ], 201),
+        'worker.test/v1/artifacts/'.ARTIFACT_LINK_ID.'/files/*' => Http::response('', 204),
     ]);
     app()->bind(UsageContract::class, FakeUsage::class);
 
@@ -330,12 +341,23 @@ test('identical-content create (Worker 200) does not emit artifact_created', fun
         'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => $html]],
     ])->assertOk()->assertJsonPath('result.structuredContent.created', true);
 
+    test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => ['html' => $html]],
+    ])->assertOk()->assertJsonPath('result.structuredContent.created', true);
+
     /** @var FakeAnalytics $analytics */
     $analytics = app(AnalyticsContract::class);
+    $created = $analytics->eventsNamed(ProductAnalytics::ARTIFACT_CREATED);
+    $shared = $analytics->eventsNamed(ProductAnalytics::ARTIFACT_SHARED);
 
-    expect($analytics->eventsNamed(ProductAnalytics::ARTIFACT_CREATED))->toBeEmpty()
-        ->and($analytics->eventsNamed(ProductAnalytics::ARTIFACT_SHARED))->toHaveCount(1)
-        ->and($analytics->eventsNamed(ProductAnalytics::ARTIFACT_SHARED)[0]['properties']['source'])->toBe('mcp');
+    expect($created)->toHaveCount(1)
+        ->and($created[0]['properties']['artifact_id'])->toBe(ARTIFACT_LINK_ID)
+        ->and($shared)->toHaveCount(2)
+        ->and($shared[0]['properties']['source'])->toBe('mcp')
+        ->and($shared[1]['properties']['source'])->toBe('mcp');
 });
 
 test('version publish does not emit artifact_created', function () {

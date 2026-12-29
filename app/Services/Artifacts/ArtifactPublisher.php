@@ -284,9 +284,8 @@ final class ArtifactPublisher
         $accountingFiles = $command->mode === 'patch' && $created->status() === 201
             ? [['path' => '__patch_version__', 'sha256' => hash('sha256', "patch:{$artifactId}:v{$version}")]]
             : array_values($files);
-        // Identical-content create returns 200 with the existing id; only a
-        // Worker 201 means a new artifact row was inserted.
-        $inserted = ! $versionPublish && $created->status() === 201;
+        // Worker create (including identical-content republish) returns 201,
+        // so artifact_created is decided in accounting from artifact_types.
 
         $this->accounting->record(
             team: $team,
@@ -294,7 +293,6 @@ final class ArtifactPublisher
             artifactId: $artifactId,
             version: $version,
             created: $wasCreated,
-            inserted: $inserted,
             files: $accountingFiles,
             countsTowardDaily: ! $versionPublish || $created->status() === 201,
             source: $command->source,

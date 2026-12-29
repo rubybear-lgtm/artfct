@@ -54,7 +54,6 @@ final class PublishAccounting
         string $artifactId,
         int $version,
         bool $created,
-        bool $inserted,
         array $files,
         bool $countsTowardDaily,
         string $source,
@@ -78,9 +77,12 @@ final class PublishAccounting
         $actorKey = $actorUser ?? $actor;
 
         // Channel (`mcp` / `web` / …) stays on shared events. The optional
-        // add-on marker only overrides artifact_created.source so existing
+        // add-on marker only sets artifact_created.source so existing
         // source=mcp dashboards keep counting MCP publishes.
-        if ($inserted) {
+        // Worker create always returns 201, including identical-content
+        // republish. Type assignment is written after this method, so a
+        // missing row for this artifact_id means the team has not recorded it.
+        if ($created && $this->isNewArtifactForTeam($team, $artifactId)) {
             $this->analytics->artifactCreated($actorKey, $team, $publisher ?? $source, [
                 'artifact_id' => $artifactId,
                 'version' => $version,
@@ -99,6 +101,29 @@ final class PublishAccounting
         ]);
 
         $this->daily->recordPublish($team, $actor, $this->fingerprint($files), $countsTowardDaily);
+    }
+
+    /**
+     * True when this team has not yet recorded a type for this artifact id.
+     * Failures default to false so analytics never breaks publish.
+     */
+    private function isNewArtifactForTeam(Team $team, string $artifactId): bool
+    {
+        try {
+            return ! ArtifactTypeAssignment::query()
+                ->where('team_id', $team->id)
+                ->where('artifact_id', $artifactId)
+                ->exists();
+        } catch (Throwable $exception) {
+            Log::warning('artifact_created insert lookup failed.', [
+                'team_id' => $team->id,
+                'artifact_id' => $artifactId,
+                'exception' => $exception->getMessage(),
+            ]);
+            report($exception);
+
+            return false;
+        }
     }
 
     /**
