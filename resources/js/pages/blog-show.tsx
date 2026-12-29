@@ -1,4 +1,5 @@
 import { Link } from '@inertiajs/react';
+import { useEffect } from 'react';
 import type { ComponentType } from 'react';
 
 import { BreakFigure, LoopFigure } from '@/components/contradicting-figures';
@@ -9,6 +10,7 @@ import {
     PstackPyramidFigure,
 } from '@/components/launch-figures';
 import { SitePage } from '@/components/site-chrome';
+import { bindContentCtaTracking } from '@/lib/analytics';
 import { formatCalendarDay } from '@/lib/local-date';
 import { blog, docs } from '@/routes';
 import blogRoutes from '@/routes/blog';
@@ -80,6 +82,8 @@ function ArticleBody({ blocks, slug }: { blocks: Block[]; slug: string }) {
 }
 
 export default function BlogShow({ post, relatedPosts = [] }: BlogShowProps) {
+    useEffect(() => bindContentCtaTracking(), []);
+
     return (
         <SitePage active="blog">
             <main className="mx-auto max-w-[680px] px-5 py-14">
