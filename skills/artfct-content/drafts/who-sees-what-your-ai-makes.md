@@ -34,7 +34,7 @@ Sharing and editing are separate decisions. An artifact can be visible to the wh
 
 The distinction matters for the artifacts a team maintains rather than reads once. A dashboard with a standing link is a small commitment, and someone other than its author eventually needs to refresh it.
 
-Updates and the history behind them are described in [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
+Updates and the history behind them are described in [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history). For deciding what to keep, updating outputs and finding earlier work, see this [AI artifact management](https://artfct.dev/blog/ai-artifact-management) guide.
 
 ## What can an administrator see, and undo?
 

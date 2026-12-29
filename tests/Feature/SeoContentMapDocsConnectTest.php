@@ -170,7 +170,8 @@ test('connect hub exposes crawlable guide links for all agents including newly s
 
     expect($indexSource)
         ->toContain('href={connectRoutes.show(guide.id).url}')
-        ->toContain("blogRoutes.show('artfct-plugin-v1-5').url");
+        ->toContain("blogRoutes.show('artfct-plugin-v1-5').url")
+        ->toContain("blogRoutes.show('ai-artifact-management')");
 });
 
 test('llms.txt and llms-full.txt include artfct-pstack with upstream provenance', function () {
@@ -185,7 +186,9 @@ test('llms.txt and llms-full.txt include artfct-pstack with upstream provenance'
         ->toContain('artfct-pstack')
         ->toContain('(https://artfct.dev/blog/artfct-pstack)')
         ->toContain('upstream pstack')
-        ->toContain('not official pstack');
+        ->toContain('not official pstack')
+        ->toContain('AI artifact management')
+        ->toContain('(https://artfct.dev/blog/ai-artifact-management)');
 
     $llmsFull = $this->get('/llms-full.txt')
         ->assertOk()
@@ -198,5 +201,7 @@ test('llms.txt and llms-full.txt include artfct-pstack with upstream provenance'
         ->toContain('https://github.com/artfct-dev/artfct-pstack')
         ->toContain('https://github.com/cursor/plugins/tree/main/pstack')
         ->toContain('Lauren Tan')
-        ->toContain('not official pstack');
+        ->toContain('not official pstack')
+        ->toContain('### AI artifact management')
+        ->toContain('https://artfct.dev/blog/ai-artifact-management');
 });
