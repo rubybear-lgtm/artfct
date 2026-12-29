@@ -3,6 +3,7 @@ slug: share-claude-code-codex-output-with-team
 title: Share Claude Code or Codex output with your team
 description: Claude Code and Codex can export or share a session. Here is when that is enough, and how to share finished output so any teammate or agent can open it.
 date: 2026-12-17
+updated: 2026-12-29
 tag: workflows
 published: true
 surface: feature-showcase
@@ -10,7 +11,7 @@ register: glean-formal
 target: share claude code output with team
 ---
 
-To share Claude Code or Codex output with a team, match the method to the output: open a pull request for code, export or share the session for a transcript, and publish finished reports, specs or mockups to a link the team can open. A shared library such as Artfct also lets teammates' agents in other tools search that finished work.
+To share Claude Code or Codex outputs with your team, share the finished output—not a live session. A session stays tied to one person's local tool. Put code in a pull request, export or use the vendor's session-share link when teammates need the transcript, and publish finished reports, specs, or mockups to a shared library such as Artfct so people and agents in other tools can open and search them.
 
 ## Which option fits what Claude Code or Codex made?
 
@@ -87,6 +88,14 @@ For teams working across editor and autonomous coding agents, see [sharing GitHu
 - Team administrators can disable public links across the workspace, in which case requests for public sharing are refused.
 
 ## Questions
+
+### Can I share a Codex session with a teammate?
+
+Official Codex documentation does not describe a share link for a live Codex session with a teammate. You can export the conversation as Markdown with `/export` in the Codex terminal, or copy a session log from `~/.codex/sessions/` on the machine that ran it. In ChatGPT Enterprise, sharing a Codex Cloud environment shares the prepared setup, not another person's task or session. When teammates need a finished report, mockup, or spec rather than the transcript, publish that output to a shared library such as Artfct.
+
+### Can two people use the same Claude Code session?
+
+Claude Code lets you [share a cloud or Remote Control session](https://code.claude.com/docs/en/share-sessions) so teammates can read the conversation, within plan and organization limits. That is viewing a shared session link, not two people driving the same live terminal session together. The session still belongs to the person who started it. When teammates need the finished report, mockup, or decision rather than the transcript, publish that output and share its link.
 
 ### How do I share a Claude Code session with a teammate?
 
