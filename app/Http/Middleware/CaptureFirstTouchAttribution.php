@@ -8,9 +8,8 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Persist first-touch UTMs / referrer / landing path on the first marketing
- * or app page view. Session holds the live values; a first-party cookie
- * (`artfct_ft`, ~30 days) is the fallback after the session expires.
+ * Persist first-touch UTMs / referrer / landing path in the session on the
+ * first marketing or app page view. No new cookie — Laravel session only.
  */
 final class CaptureFirstTouchAttribution
 {

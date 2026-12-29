@@ -25,112 +25,45 @@ beforeEach(function () {
     $analytics->reset();
 });
 
-test('first-touch capture sets a first-party cookie alongside the session', function () {
+test('blog landing captures first-touch in the Laravel session without an attribution cookie', function () {
     $response = test()->get('/blog/artfct-pstack?utm_source=linkedin&utm_medium=social&utm_campaign=pstack-launch')
         ->assertOk()
-        ->assertCookie(FirstTouchAttribution::COOKIE_KEY);
+        ->assertCookieMissing('artfct_ft');
 
     $first = app(FirstTouchAttribution::class)->get();
     expect($first['utm_source'])->toBe('linkedin')
         ->and($first['utm_campaign'])->toBe('pstack-launch')
         ->and($first['landing_path'])->toBe('/blog/artfct-pstack');
 
-    $cookie = $response->getCookie(FirstTouchAttribution::COOKIE_KEY);
-    expect($cookie)->not->toBeNull()
-        ->and($cookie->isHttpOnly())->toBeTrue()
-        ->and($cookie->getSameSite())->toBe('lax');
+    expect(defined(FirstTouchAttribution::class.'::COOKIE_KEY'))->toBeFalse();
 
-    $decoded = json_decode((string) $cookie->getValue(), true);
-    expect($decoded['utm_source'])->toBe('linkedin')
-        ->and($decoded['landing_path'])->toBe('/blog/artfct-pstack');
-});
-
-test('first-touch cookie restores attribution after the Laravel session is cleared', function () {
-    $response = test()->get('/blog/pstack-without-cursor?utm_source=google&utm_medium=organic')
-        ->assertOk()
-        ->assertCookie(FirstTouchAttribution::COOKIE_KEY);
-
-    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY)?->getValue();
-    expect($cookieValue)->not->toBe('');
-
-    // Simulate the 120-minute session expiring while the 30-day cookie remains.
-    test()->flushSession()
-        ->withCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
-        ->get('/docs')
-        ->assertOk();
-
-    $restored = app(FirstTouchAttribution::class)->get();
-    expect($restored['utm_source'])->toBe('google')
-        ->and($restored['utm_medium'])->toBe('organic')
-        ->and($restored['landing_path'])->toBe('/blog/pstack-without-cursor');
-
-    // A later landing must not overwrite the restored first touch.
+    // Later visits must not overwrite the first touch while the session lives.
     test()->get('/?utm_source=should-not-win')->assertOk();
-    expect(app(FirstTouchAttribution::class)->get()['utm_source'])->toBe('google')
-        ->and(app(FirstTouchAttribution::class)->get()['landing_path'])->toBe('/blog/pstack-without-cursor');
+    expect(app(FirstTouchAttribution::class)->get()['utm_source'])->toBe('linkedin')
+        ->and(app(FirstTouchAttribution::class)->get()['landing_path'])->toBe('/blog/artfct-pstack');
+
+    // Response must not introduce any new first-party attribution cookie name.
+    $cookieNames = collect($response->headers->getCookies())->map->getName()->all();
+    expect($cookieNames)->not->toContain('artfct_ft');
 });
 
-test('first post-expiry request with new UTMs keeps the cookie first touch', function () {
-    $response = test()->get('/blog/artfct-pstack?utm_source=linkedin&utm_medium=social&utm_campaign=pstack-launch')
-        ->assertOk()
-        ->assertCookie(FirstTouchAttribution::COOKIE_KEY);
-
-    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY)?->getValue();
-
-    test()->flushSession()
-        ->withCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
-        ->get('/?utm_source=should-not-win&utm_medium=paid')
+test('signup while the session is alive attaches blog first-touch to the user and signup event', function () {
+    test()->get('/blog/where-pstack-artifacts-live?utm_source=linkedin&utm_medium=social&utm_campaign=pstack-launch')
         ->assertOk();
-
-    $restored = app(FirstTouchAttribution::class)->get();
-    expect($restored['utm_source'])->toBe('linkedin')
-        ->and($restored['utm_campaign'])->toBe('pstack-launch')
-        ->and($restored['landing_path'])->toBe('/blog/artfct-pstack');
-});
-
-test('a forged plaintext first-touch cookie is ignored after session expiry', function () {
-    $forged = json_encode([
-        'utm_source' => 'forged',
-        'utm_medium' => 'paid',
-        'utm_campaign' => 'spoof',
-        'utm_content' => null,
-        'referrer' => null,
-        'landing_path' => '/forged',
-    ], JSON_THROW_ON_ERROR);
-
-    test()->flushSession()
-        ->withUnencryptedCookie(FirstTouchAttribution::COOKIE_KEY, $forged)
-        ->get('/docs')
-        ->assertOk();
-
-    $touch = app(FirstTouchAttribution::class)->get();
-    expect($touch['utm_source'] ?? null)->toBeNull()
-        ->and($touch['landing_path'] ?? null)->toBe('/docs');
-});
-
-test('signup after session expiry still attributes from the first-touch cookie', function () {
-    $response = test()->get('/blog/where-pstack-artifacts-live?utm_source=linkedin&utm_medium=social&utm_campaign=pstack-launch')
-        ->assertOk();
-
-    $cookieValue = (string) $response->getCookie(FirstTouchAttribution::COOKIE_KEY)?->getValue();
-
-    test()->flushSession();
 
     $code = FakeAuthKitClient::codeFor(new AuthKitProfile(
-        'ext-ft-cookie-1',
+        'ext-ft-blog-1',
         'MagicAuth',
-        'ft-cookie@example.com',
+        'ft-blog@example.com',
         true,
-        'Cookie Attr',
+        'Blog Attr',
         null,
         null,
     ));
 
-    test()->withCookie(FirstTouchAttribution::COOKIE_KEY, $cookieValue)
-        ->get(route('authenticate', ['code' => $code]))
-        ->assertRedirect();
+    test()->get(route('authenticate', ['code' => $code]))->assertRedirect();
 
-    $user = User::query()->where('email', 'ft-cookie@example.com')->firstOrFail();
+    $user = User::query()->where('email', 'ft-blog@example.com')->firstOrFail();
     expect($user->acquisition['initial_utm_source'] ?? null)->toBe('linkedin')
         ->and($user->acquisition['initial_utm_campaign'] ?? null)->toBe('pstack-launch')
         ->and($user->acquisition['initial_landing_path'] ?? null)->toBe('/blog/where-pstack-artifacts-live');
@@ -140,6 +73,21 @@ test('signup after session expiry still attributes from the first-touch cookie',
     $signup = $analytics->eventsNamed(ProductAnalytics::USER_SIGNED_UP)[0];
     expect($signup['properties']['initial_landing_path'])->toBe('/blog/where-pstack-artifacts-live')
         ->and($signup['properties']['$set_once']['initial_utm_source'])->toBe('linkedin');
+});
+
+test('first-touch attribution is lost after the Laravel session expires', function () {
+    test()->get('/blog/pstack-without-cursor?utm_source=google&utm_medium=organic')
+        ->assertOk();
+
+    expect(app(FirstTouchAttribution::class)->get()['landing_path'])->toBe('/blog/pstack-without-cursor');
+
+    test()->flushSession()
+        ->get('/docs')
+        ->assertOk();
+
+    $afterExpiry = app(FirstTouchAttribution::class)->get();
+    expect($afterExpiry['utm_source'] ?? null)->toBeNull()
+        ->and($afterExpiry['landing_path'] ?? null)->toBe('/docs');
 });
 
 test('browser analytics keeps memory persistence and defines content_cta_clicked helpers', function () {
@@ -156,9 +104,16 @@ test('browser analytics keeps memory persistence and defines content_cta_clicked
         ->and($source)->toContain("path === '/login'")
         ->and($source)->toContain("host === 'github.com'")
         ->and($source)->not->toContain("persistence: 'localStorage'")
-        ->and($source)->not->toContain("persistence: 'cookie'");
+        ->and($source)->not->toContain("persistence: 'cookie'")
+        ->and($source)->not->toContain('artfct_ft')
+        ->and($source)->not->toContain('localStorage.setItem');
 
     $blogShow = File::get(base_path('resources/js/pages/blog-show.tsx'));
     expect($blogShow)->toContain('bindContentCtaTracking')
         ->and($blogShow)->toContain('useEffect(() => bindContentCtaTracking(), [])');
+
+    $firstTouch = File::get(base_path('app/Services/Analytics/FirstTouchAttribution.php'));
+    expect($firstTouch)->not->toContain('artfct_ft')
+        ->and($firstTouch)->not->toContain('Cookie::')
+        ->and($firstTouch)->toContain('Session::put');
 });
