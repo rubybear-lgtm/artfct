@@ -84,7 +84,7 @@ test('share-claude-code-codex-output-with-team renders tryartifacts disambiguati
         ->and($blogPosting['datePublished'] ?? null)->toBe('2026-12-17')
         ->and($blogPosting['dateModified'] ?? null)->toBe('2026-12-30')
         ->and($html)
-        ->toContain('read-only session link')
+        ->toContain('session link or an export')
         ->toContain('A read-only snapshot that later messages do not change')
         ->toContain('https://learn.chatgpt.com/docs/get-started-with-chatgpt')
         ->not->toContain('does not describe a share link')

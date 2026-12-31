@@ -11,7 +11,7 @@ register: glean-formal
 target: share Claude Code or Codex output with your team
 ---
 
-To share Claude Code or Codex output with your team, match the method to what was made. Code goes in a pull request. A conversation goes out as a read-only session link or an export, which both tools offer. A finished report, spec or mockup goes to a shared library such as Artfct, where teammates and their AI tools can open and search it.
+To share Claude Code or Codex output with your team, match the method to what was made. Code goes in a pull request. A conversation goes out as a session link or an export, and both tools offer each. A finished report, spec or mockup goes to a shared library such as Artfct, where teammates and their AI tools can open and search it.
 
 ## Which option fits what Claude Code or Codex made?
 
@@ -26,16 +26,16 @@ One afternoon with a coding agent can produce a diff, a debugging transcript, a 
 | What can be shared | A cloud or Remote Control session | A local thread, from the ChatGPT desktop app for macOS |
 | What the link shows | The conversation, including later messages until sharing stops | A read-only snapshot that later messages do not change |
 | Commands and tool output | Included | Left out, although file changes and diffs can appear |
-| Who can open it | On Team and Enterprise, members of the organization. On Pro, Max and Ultra, anyone with the link who is signed in to Claude | In a workspace, its signed-in members or invited people. On a personal account, anyone with the link |
+| Who can open it | On Team and Enterprise, members of the organization, who also need access to any private repository a cloud session used. On Pro, Max and Ultra, anyone with the link who is signed in to Claude | In a workspace, its signed-in members, or only invited people and groups. On a personal account, anyone with the link |
 | Source | [Claude Code documentation](https://code.claude.com/docs/en/share-sessions) | [Codex documentation](https://learn.chatgpt.com/docs/get-started-with-chatgpt) |
 
-Both can expose file contents or credentials that appeared along the way, so read the shared view before sending it.
+A Claude Code link can expose file contents and credentials that appeared along the way. Codex redacts known secret patterns, but messages, images and diffs can still hold sensitive details. In both cases, read the shared view before sending it.
 
 **An export** fits a session with no link, such as one that ran only in a terminal. `/export` saves the conversation as plain text in Claude Code and as [Markdown in Codex](https://learn.chatgpt.com/docs/developer-commands).
 
-**A Claude artifact** fits a team that works mainly in Claude. Claude Code can publish a page, update it at the same link, and [share it](https://code.claude.com/docs/en/artifacts) with the organization or, where allowed, publicly. The page stays in Claude's own library, outside any search that a teammate's Codex or Cursor can run (see [Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing)).
+**A Claude artifact** fits a team that works mainly in Claude. Claude Code can publish a page, update it at the same link, and [share it](https://code.claude.com/docs/en/artifacts) with the organization or, where allowed, publicly. The page stays in Claude's own library, which other vendors' tools do not index (see [Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing)).
 
-**A shared library** fits finished work that people need to open and other agents need to find. With [Artfct](https://artfct.dev), an agent in Claude Code, Codex, Cursor or ChatGPT publishes an HTML page or Markdown document to one team workspace. A revision keeps the same link.
+**A shared library** fits finished work that people need to open and other agents need to find. With [Artfct](https://artfct.dev), an agent in Claude Code or Codex publishes an HTML page or Markdown document to one team workspace. A revision keeps the same link.
 
 ## How do the options compare?
 
@@ -55,11 +55,11 @@ Sharing finished output across tools takes one install of [the Artfct plugin](ht
 1. **Connect Claude Code and Codex to the same workspace.** Follow the [Claude Code setup guide](https://artfct.dev/connect/connect-claude-code) and the [Codex setup guide](https://artfct.dev/connect/connect-codex). Each one installs a plugin and opens a browser sign-in.
 2. **Publish the finished output.** Ask Claude Code or Codex to publish the report, mockup, table, or decision brief to Artfct. The agent saves the deliverable and returns a team-scoped link that opens in any browser after sign-in.
 3. **Update in place when the work changes.** The owner, or a teammate who has been given edit access, publishes a revision to the same link. A link already pasted in Slack or a pull request then opens the latest version, and earlier versions stay in the history.
-4. **Let the next agent search and cite it.** A colleague in Codex, Claude Code, Cursor, or ChatGPT asks their agent to check what the team already published. The agent finds the link and reads the text directly, rather than rebuilding the same analysis from scratch or contradicting earlier team decisions ([stopping AI tools from contradicting each other](https://artfct.dev/blog/stop-ai-tools-contradicting-each-other)). Teams running verification workflows use the same pattern to keep proof attached to pull requests, as described in [artfct-pstack](https://artfct.dev/blog/artfct-pstack).
+4. **Let the next agent search and cite it.** A colleague in Codex, Claude Code, Cursor, or ChatGPT asks their agent to check what the team already published. The agent finds the link and reads the text directly, so it can build on that work instead of starting over ([stopping AI tools from contradicting each other](https://artfct.dev/blog/stop-ai-tools-contradicting-each-other)). Teams running verification workflows use the same pattern to keep proof attached to pull requests, as described in [artfct-pstack](https://artfct.dev/blog/artfct-pstack).
 
 ## What about teammates using Cursor, ChatGPT, Claude app, or VS Code?
 
-They can join the same workspace, so colleagues outside the terminal can open, search and cite what Claude Code or Codex published. There are setup guides for [Cursor](https://artfct.dev/connect/connect-cursor), [ChatGPT](https://artfct.dev/connect/connect-chatgpt), the [Claude app](https://artfct.dev/connect/connect-claude), [VS Code](https://artfct.dev/connect/connect-vscode) and [Antigravity](https://artfct.dev/connect/connect-antigravity), with the rest on the [setup hub](https://artfct.dev/connect).
+Anyone on the team can open a published page in a browser, whichever AI tool they use. To let their own tool search the library as well, they connect it to the same workspace. There are documented setup guides for [Cursor](https://artfct.dev/connect/connect-cursor), [ChatGPT](https://artfct.dev/connect/connect-chatgpt), the [Claude app](https://artfct.dev/connect/connect-claude), [VS Code](https://artfct.dev/connect/connect-vscode) and [Antigravity](https://artfct.dev/connect/connect-antigravity), with the rest on the [setup hub](https://artfct.dev/connect).
 
 ## Artfct vs. Artifacts (tryartifacts.com)
 
@@ -91,7 +91,7 @@ Yes, as a read-only snapshot. In the ChatGPT desktop app for macOS, open the loc
 
 ### How do I share a Claude Code session with a teammate?
 
-For a cloud or Remote Control session, select **Share** at the top of the session, choose **Team** or **Public**, and copy the link. For a session that ran only in a terminal, use `/export` to save the conversation, or `/copy` for the last response. Setting the session back to **Private** stops sharing.
+For a cloud or Remote Control session, select **Share** at the top of the session, choose **Team** or **Public**, whichever the plan offers, and copy the link. For a session that ran only in a terminal, use `/export` to save the conversation, or `/copy` for the last response. Setting the session back to **Private** stops sharing.
 
 ### Can two people use the same Claude Code session?
 
@@ -103,7 +103,7 @@ No. Opening a session link requires signing in to Claude. An exported transcript
 
 ### Can Claude Code read what Codex made, and the other way around?
 
-Not through a session link, which is made for people to open. Work committed to a shared repository is visible to both. For reports and other finished output, connect both tools to one Artfct workspace, and either agent can find and read what the other published.
+Partly. Codex can [import recent Claude Code chats](https://learn.chatgpt.com/docs/import) with `/import`, which suits one person moving between the two tools on their own machine. Work committed to a shared repository is visible to both. For reports and other finished output, connect both tools to one Artfct workspace, and either agent can find and read what the other published.
 
 ### Should I share the transcript or the result?
 
