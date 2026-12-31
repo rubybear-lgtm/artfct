@@ -258,6 +258,7 @@ struct UploadArtifactRow {
     manifest: String,
     version_id: Option<String>,
     version: Option<i64>,
+    expected_base_version: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -343,8 +344,8 @@ async fn find_upload_targets<D: SqlDb>(
     if let Some(version) = requested_version.filter(|version| *version > 1) {
         let exact_sql = pick_sql(
             dialect,
-            "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.version = ? LIMIT 1",
-            "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.version = ? LIMIT 1",
+            "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version, v.expected_base_version AS expected_base_version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.version = ? LIMIT 1",
+            "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version, v.expected_base_version AS expected_base_version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.version = ? LIMIT 1",
         );
         return Ok(database
             .query_first::<UploadArtifactRow>(
@@ -360,8 +361,8 @@ async fn find_upload_targets<D: SqlDb>(
     }
     let pending_sql = pick_sql(
         dialect,
-        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version ASC",
-        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version ASC",
+        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version, v.expected_base_version AS expected_base_version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version ASC",
+        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version, v.expected_base_version AS expected_base_version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version ASC",
     );
     let pending = database
         .query_all::<UploadArtifactRow>(
@@ -384,8 +385,8 @@ async fn find_upload_targets<D: SqlDb>(
     }
     let current_sql = pick_sql(
         dialect,
-        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, a.expires_at AS expires_at, a.manifest AS manifest, NULL AS version_id, NULL AS version FROM artifacts a, json_each(a.manifest, '$.files') mf JOIN blobs b ON b.content_hash = ? JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? LIMIT 1",
-        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, a.expires_at AS expires_at, a.manifest AS manifest, NULL AS version_id, NULL AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN blobs b ON b.content_hash = ? CROSS JOIN LATERAL jsonb_array_elements(a.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? LIMIT 1",
+        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, a.expires_at AS expires_at, a.manifest AS manifest, NULL AS version_id, NULL AS version, NULL AS expected_base_version FROM artifacts a, json_each(a.manifest, '$.files') mf JOIN blobs b ON b.content_hash = ? JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? LIMIT 1",
+        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, a.expires_at AS expires_at, a.manifest AS manifest, NULL AS version_id, NULL AS version, NULL AS expected_base_version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN blobs b ON b.content_hash = ? CROSS JOIN LATERAL jsonb_array_elements(a.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? LIMIT 1",
     );
     Ok(database
         .query_first::<UploadArtifactRow>(
@@ -485,6 +486,18 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             404,
         );
     };
+    if requested_version.is_none()
+        && targets.len() > 1
+        && targets
+            .iter()
+            .any(|target| target.expected_base_version.is_some())
+    {
+        return json_error(
+            ErrorCode::VersionConflict,
+            "Multiple pending versions expect this file; pass the ?version query parameter returned when creating the version.",
+            409,
+        );
+    }
     if targets.len() == 1 && first_row.version_id.is_some() && first_row.expires_at.is_none() {
         return EmptyResponseDefinition {
             status: 204,
