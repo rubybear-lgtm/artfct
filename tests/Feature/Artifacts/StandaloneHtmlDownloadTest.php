@@ -370,3 +370,28 @@ test('a bundle whose Worker does not list its files is refused with 503 and noth
         ->assertStatus(503)
         ->assertHeaderMissing('Content-Disposition');
 });
+
+test('first-party /__artfct/fonts/ stylesheets are inlined as data URIs in standalone downloads', function () {
+    [$team, $member] = standaloneMember();
+    seedStandaloneBundle($team, [
+        'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="/__artfct/fonts/manrope.css"></head><body><h1>Offline Font</h1></body></html>',
+    ]);
+
+    $html = test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')->assertOk()->getContent();
+
+    expect($html)->toContain('<style>@font-face')
+        ->and($html)->toContain("font-family: 'Manrope'")
+        ->and($html)->toContain('data:font/woff2;base64,')
+        ->and($html)->not->toContain('/__artfct/fonts/manrope.css');
+});
+
+test('an unknown /__artfct/fonts/ stylesheet is refused when packing standalone downloads', function () {
+    [$team, $member] = standaloneMember();
+    seedStandaloneBundle($team, [
+        'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="/__artfct/fonts/unknown.css"></head><body><h1>Missing Font</h1></body></html>',
+    ]);
+
+    test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')
+        ->assertStatus(422)
+        ->assertHeaderMissing('Content-Disposition');
+});

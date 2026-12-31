@@ -11,6 +11,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /artfct-server /artfct-server
+COPY --from=build /src/THIRD_PARTY_NOTICES.md /usr/share/doc/artfct-engine/THIRD_PARTY_NOTICES.md
 ENV ARTFCT_BIND_ADDR=0.0.0.0:8080
 EXPOSE 8080
 ENTRYPOINT ["/artfct-server"]
