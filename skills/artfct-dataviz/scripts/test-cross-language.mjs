@@ -6,7 +6,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -65,4 +66,23 @@ for (const cli of cliCases) {
 	assert.equal(jsRun.status, cli.expectStatus, `JS CLI status mismatch for ${cli.name}: got ${jsRun.status}`);
 	assert.equal(pyRun.status, cli.expectStatus, `PY CLI status mismatch for ${cli.name}: got ${pyRun.status}`);
 	console.log(`PASS CLI ${cli.name} (JS == PY == ${cli.expectStatus})`);
+}
+
+// Symlinked invocation check: invoking via a symlinked directory or file must still run CLI logic.
+const linkDir = mkdtempSync(join(tmpdir(), "artfct-palette-link-"));
+
+try {
+	const linkedScriptsDir = join(linkDir, "scripts");
+	symlinkSync(here, linkedScriptsDir, "dir");
+	const linkedJs = join(linkedScriptsDir, "validate-palette.mjs");
+	const linkedPy = join(linkedScriptsDir, "validate_palette.py");
+	const failArgs = ["--mode", "light", "--surface", "#fbfaf8", "--colors", "#9e5c24,#6e7226"];
+	const jsLinked = spawnSync("node", [linkedJs, ...failArgs], { encoding: "utf8" });
+	const pyLinked = spawnSync("python3", [linkedPy, ...failArgs], { encoding: "utf8" });
+	assert.equal(jsLinked.status, 1, `Symlinked JS expected exit 1, got ${jsLinked.status}`);
+	assert.equal(pyLinked.status, 1, `Symlinked PY expected exit 1, got ${pyLinked.status}`);
+	assert.equal(JSON.parse(jsLinked.stdout).ok, false);
+	console.log("PASS CLI symlinked path invocation (JS == PY == 1)");
+} finally {
+	rmSync(linkDir, { recursive: true, force: true });
 }

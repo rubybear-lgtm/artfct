@@ -7,6 +7,7 @@
  *   node validate-palette.mjs --mode light --surface "#fbfaf8" --colors "#0f5ec4,#c84c09,..." [--all-pairs]
  */
 
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -246,7 +247,7 @@ export function validatePalette({ colors, mode = "light", surface, allPairs = fa
 	};
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
 	let values;
 
 	try {
