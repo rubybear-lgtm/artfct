@@ -831,7 +831,7 @@ async fn create_version<E: EngineEnv>(
     let require_public_confirmation = raw
         .get("require_public_confirmation")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        .unwrap_or(false);
     let content_hash = bundle_hash.as_str();
     let declared = quota::declared_bytes(manifest.files.iter().map(|file| file.size_bytes));
     let mut lock_keys: Vec<String> = manifest

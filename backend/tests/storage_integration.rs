@@ -6263,6 +6263,198 @@ async fn sharing_raced_with_public_sharing_off_never_stays_public() -> Result<()
     Ok(())
 }
 
+/// Concurrent uploads built on the same `base_version` cannot overwrite each
+/// other: whichever pending version finishes uploading first promotes, and the
+/// other gets 409 `stale_base` (in both v2-first and v3-first completion orders).
+/// Omitting `require_public_confirmation` also stays compatible with legacy
+/// callers on public artifacts.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result<(), Box<dyn Error>>
+{
+    let context = require_context()?;
+    let client = RetryingClient::new();
+
+    for upload_first_is_v2 in [true, false] {
+        let initial =
+            format!("<!doctype html><title>Race {upload_first_is_v2}</title>v1").into_bytes();
+        let id = create_and_upload_bundle(
+            &context,
+            &client,
+            &[("index.html", &initial, "text/html; charset=utf-8")],
+            "index.html",
+        )
+        .await?;
+
+        let v2_bytes = format!("<!doctype html><title>Race {upload_first_is_v2}</title>v2-winner")
+            .into_bytes();
+        let v3_bytes =
+            format!("<!doctype html><title>Race {upload_first_is_v2}</title>v3-other").into_bytes();
+
+        // POST both versions on base_version: 1 WITHOUT require_public_confirmation
+        // to prove legacy public callers remain accepted while uploads are held back.
+        let mut p2 = version_payload(&v2_bytes, json!({"agent": "test"}));
+        p2.as_object_mut().unwrap().remove("expected_sharing");
+        p2["base_version"] = json!(1);
+        let mut p3 = version_payload(&v3_bytes, json!({"agent": "test"}));
+        p3.as_object_mut().unwrap().remove("expected_sharing");
+        p3["base_version"] = json!(1);
+
+        let (s2, r2) = send_json(
+            client
+                .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+                .json(&p2),
+            &context.token,
+        )
+        .await?;
+        let (s3, r3) = send_json(
+            client
+                .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+                .json(&p3),
+            &context.token,
+        )
+        .await?;
+        assert_eq!(s2, reqwest::StatusCode::CREATED, "{r2}");
+        assert_eq!(s3, reqwest::StatusCode::CREATED, "{r3}");
+
+        let (first_hash, first_bytes, second_hash, second_bytes, expected_live_ver, expected_body) =
+            if upload_first_is_v2 {
+                (
+                    sha256(&v2_bytes),
+                    v2_bytes,
+                    sha256(&v3_bytes),
+                    v3_bytes,
+                    2,
+                    "v2-winner",
+                )
+            } else {
+                (
+                    sha256(&v3_bytes),
+                    v3_bytes,
+                    sha256(&v2_bytes),
+                    v2_bytes,
+                    3,
+                    "v3-other",
+                )
+            };
+
+        let first_put = client
+            .put(format!(
+                "{}/v1/artifacts/{id}/files/{first_hash}",
+                context.base
+            ))
+            .bearer_auth(&context.token)
+            .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(first_bytes)
+            .send()
+            .await?;
+        assert_eq!(first_put.status(), reqwest::StatusCode::NO_CONTENT);
+
+        let second_put = client
+            .put(format!(
+                "{}/v1/artifacts/{id}/files/{second_hash}",
+                context.base
+            ))
+            .bearer_auth(&context.token)
+            .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(second_bytes)
+            .send()
+            .await?;
+        assert_eq!(second_put.status(), reqwest::StatusCode::CONFLICT);
+        let conflict_body: Value = second_put.json().await?;
+        assert_eq!(
+            conflict_body["error"]["code"], "stale_base",
+            "{conflict_body}"
+        );
+        assert_eq!(conflict_body["error"]["details"]["base_version"], 1);
+        assert_eq!(
+            conflict_body["error"]["details"]["live_version"],
+            expected_live_ver
+        );
+
+        let (src_status, src) = get_source_as(&context, &client, &context.token, &id, "").await?;
+        assert_eq!(src_status, reqwest::StatusCode::OK, "{src}");
+        assert_eq!(src["version"], expected_live_ver);
+        assert!(
+            src["content"]
+                .as_str()
+                .unwrap_or("")
+                .contains(expected_body),
+            "winner content lost: {src}"
+        );
+    }
+
+    // A failed/abandoned pending upload must NOT block a subsequent patch.
+    let seed = b"<!doctype html><title>No Lockout</title>v1".to_vec();
+    let id = create_and_upload_bundle(
+        &context,
+        &client,
+        &[("index.html", &seed, "text/html; charset=utf-8")],
+        "index.html",
+    )
+    .await?;
+    let abandoned = b"<!doctype html><title>No Lockout</title>abandoned".to_vec();
+    let mut abandoned_payload = version_payload(&abandoned, json!({"agent": "test"}));
+    abandoned_payload["base_version"] = json!(1);
+    abandoned_payload["mode"] = json!("patch");
+    let (sa, ra) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&abandoned_payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(sa, reqwest::StatusCode::CREATED, "{ra}");
+
+    let next = b"<!doctype html><title>No Lockout</title>v2-after-abort".to_vec();
+    let mut next_payload = version_payload(&next, json!({"agent": "test"}));
+    next_payload["base_version"] = json!(1);
+    next_payload["mode"] = json!("patch");
+    let (sn, rn) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&next_payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(sn, reqwest::StatusCode::CREATED, "{rn}");
+    let next_hash = sha256(&next);
+    let next_put = client
+        .put(format!(
+            "{}/v1/artifacts/{id}/files/{next_hash}",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(next)
+        .send()
+        .await?;
+    assert_eq!(next_put.status(), reqwest::StatusCode::NO_CONTENT);
+
+    // Explicit require_public_confirmation: true still enforces expected_sharing: "public".
+    let guarded_bytes = b"<!doctype html><title>Guarded</title>v3".to_vec();
+    let mut guarded_payload = version_payload(&guarded_bytes, json!({"agent": "test"}));
+    guarded_payload
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_sharing");
+    guarded_payload["require_public_confirmation"] = json!(true);
+    let (sg, rg) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&guarded_payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(sg, reqwest::StatusCode::CONFLICT, "{rg}");
+    assert_eq!(
+        rg["error"]["details"]["reason"],
+        "public_overwrite_requires_confirmation"
+    );
+
+    Ok(())
+}
+
 /// Routing and authentication answer without waiting for the request body.
 /// Only the native server can show this over a socket: `wrangler dev` holds any
 /// early answer until the body arrives, even from a Worker that never reads it.

@@ -21,10 +21,6 @@ pub(crate) struct TextEdit {
     pub(crate) new_text: String,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Deserialize)]
 struct EditRequest {
     base_version: u32,
@@ -37,7 +33,7 @@ struct EditRequest {
     expected_sharing: Option<String>,
     #[serde(default)]
     expected_title: Option<String>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     require_public_confirmation: bool,
 }
 
