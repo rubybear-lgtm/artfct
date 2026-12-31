@@ -29,6 +29,12 @@ struct EditRequest {
     edits: Vec<TextEdit>,
     #[serde(default)]
     provenance: Option<Value>,
+    #[serde(default)]
+    expected_sharing: Option<String>,
+    #[serde(default)]
+    expected_title: Option<String>,
+    #[serde(default)]
+    require_public_confirmation: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -525,6 +531,16 @@ pub(crate) async fn post_edits<E: EngineEnv>(
         if live_version != base_version {
             return stale_base(base_version, live_version);
         }
+        let effective_tier = crate::sharing::honoured_tier(env, artifact.tier.clone());
+        if let Err((message, details)) = crate::version_routes::check_public_overwrite_guard(
+            Sharing::from_tier(&effective_tier),
+            artifact.title.as_deref(),
+            request.expected_sharing.as_deref(),
+            request.expected_title.as_deref(),
+            request.require_public_confirmation,
+        ) {
+            return error_with_details(ErrorCode::VersionConflict, &message, 409, details);
+        }
         if let Some(refusal) = quota_refusal(
             storage.database,
             env,
@@ -645,7 +661,26 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                     Some((live, _)) if live.current_version.max(1) as u32 != base_version => {
                         stale_base(base_version, live.current_version.max(1) as u32)
                     }
-                    Some(_) => retryable_contention_response(),
+                    Some((live, _)) => {
+                        let live_tier = crate::sharing::honoured_tier(env, live.tier.clone());
+                        if let Err((guard_message, details)) =
+                            crate::version_routes::check_public_overwrite_guard(
+                                Sharing::from_tier(&live_tier),
+                                live.title.as_deref(),
+                                request.expected_sharing.as_deref(),
+                                request.expected_title.as_deref(),
+                                request.require_public_confirmation,
+                            )
+                        {
+                            return error_with_details(
+                                ErrorCode::VersionConflict,
+                                &guard_message,
+                                409,
+                                details,
+                            );
+                        }
+                        retryable_contention_response()
+                    }
                 };
             }
             if is_version_conflict(&message) {

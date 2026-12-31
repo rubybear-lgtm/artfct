@@ -25,5 +25,10 @@ return [
             'description' => 'One sidebar, two zones: the global product nav up top and screen-contextual filters or anchors below, with the collections shelf above content rows. Applies to Home, Artifacts, Collections, AI tool connections and Admin.',
             'expose_to_browser' => true,
         ],
+        'strict-write-guards' => [
+            'name' => 'Strict write guards',
+            'description' => 'Requires base_version on deploy_artifact version updates and explicit expected_sharing: "public" confirmation on mutating writes to live public artifacts. Enable after MCP clients refresh the updated tool definitions.',
+            'self_hosted' => true,
+        ],
     ],
 ];

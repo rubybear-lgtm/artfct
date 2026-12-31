@@ -290,6 +290,18 @@
         "tags": ["Artifacts"],
         "summary": "Upload a missing permanent artifact file",
         "operationId": "uploadArtifactFile",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "description": "Pending version number returned by POST /v1/artifacts/{id}/versions. When supplied (version >= 2), scopes the upload strictly to that version so concurrent patches sharing identical bytes never cross over. Required whenever multiple concurrent pending versions or base_version/patch publishes share an uploaded file; otherwise returns 409 version_conflict.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
         "security": [
           { "orgToken": [] },
           { "sessionJwt": [] }
@@ -2055,7 +2067,13 @@
           "thumbnail": { "type": "string", "format": "uri" },
           "preview_blurred": { "type": "boolean" },
           "manifest": { "$ref": "#/components/schemas/Manifest" },
-          "provenance": { "$ref": "#/components/schemas/Provenance" }
+          "provenance": { "$ref": "#/components/schemas/Provenance" },
+          "base_version": { "type": "integer", "minimum": 1, "description": "Optional live version this publish was built on; checked atomically at commit and post-upload promotion." },
+          "mode": { "type": "string", "enum": ["replace", "patch"], "description": "Defaults to replace. Patch merges manifest files into the live version and deletes paths in remove." },
+          "remove": { "type": "array", "maxItems": 500, "items": { "type": "string", "maxLength": 255 }, "description": "Relative paths to remove when mode is patch." },
+          "expected_sharing": { "type": "string", "enum": ["private", "team", "public"], "description": "Required to match \"public\" when require_public_confirmation is true on a live public artifact." },
+          "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing when require_public_confirmation is true." },
+          "require_public_confirmation": { "type": "boolean", "default": false, "description": "When true, refuse overwriting a live public artifact unless expected_sharing is \"public\"." }
         }
       },
       "ArtifactSourceFile": {
@@ -2108,7 +2126,10 @@
               }
             }
           },
-          "provenance": { "type": "object" }
+          "provenance": { "type": "object" },
+          "expected_sharing": { "type": "string", "enum": ["private", "team", "public"], "description": "Required to match \"public\" when require_public_confirmation is true on a live public artifact." },
+          "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing when require_public_confirmation is true." },
+          "require_public_confirmation": { "type": "boolean", "default": false, "description": "When true, refuse editing a live public artifact unless expected_sharing is \"public\"." }
         }
       },
       "ArtifactEditResponse": {

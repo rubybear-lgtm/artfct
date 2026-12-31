@@ -37,7 +37,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks you to publish, share, preview or send a link to a decision, announcement, report, one-pager or other page the team should keep. get_guidance (topic publish) documents the formats and limits. Search first with search_artifacts for a page with the same title and update it with artifact_id and base_version instead of publishing a duplicate. To change part of a page, use edit_artifact instead of resending it, and read it with read_artifact format source first, because the default text has lost its formatting. On a version publish with artifact_id, omitted fields (title, description, sharing, edit_access, collection) keep their previous values. Give one self-contained HTML document in html, or a bundle in files with an entrypoint. Inline `<script>` blocks, `onclick=` handlers, `data:` images and resources from other sites do not load on the served page: put scripts, images and fonts in files. Publishing content that still has an inline `<script>`, `onclick=` or `data:image` returns a warnings array. For markdown, pass files with entrypoint set to a .md path such as README.md (the html parameter rejects markdown). Optional collection adds a newly created artifact to that collection in the same call and requires collections:write. `db: null` turns the database off. Omitting `db` keeps the existing database. The db_* tools and get_guidance topic data hold the data. Optional base_version with artifact_id checks for conflicts; omitting it overwrites without a conflict check (`base_version_checked: false`). Publishing identical content again returns the same artifact, except that a new artifact with a database is a fresh copy on each create. The returned view_url is where a person opens it; call get_artifact for a fresh one.')]
+#[Description('Use when the person asks you to publish, share, preview or send a link to a decision, announcement, report, one-pager or other page the team should keep. get_guidance (topic publish) documents the formats and limits. Search first with search_artifacts for a page with the same title and update it with artifact_id and base_version instead of publishing a duplicate. To change part of a page, use edit_artifact instead of resending it, and read it with read_artifact format source first, because the default text has lost its formatting. On a version publish with artifact_id, omitted fields (title, description, sharing, edit_access, collection) keep their previous values. Give one self-contained HTML document in html, or a bundle in files with an entrypoint. Inline `<script>` blocks, `onclick=` handlers, `data:` images and resources from other sites do not load on the served page: put scripts, images and fonts in files. Publishing content that still has an inline `<script>`, `onclick=` or `data:image` returns a warnings array. For markdown, pass files with entrypoint set to a .md path such as README.md (the html parameter rejects markdown). Optional collection adds a newly created artifact to that collection in the same call and requires collections:write. `db: null` turns the database off. Omitting `db` keeps the existing database. The db_* tools and get_guidance topic data hold the data. Always pass base_version with artifact_id (from get_artifact or read_artifact) so updates check for conflicts atomically; workspaces with strict write guards reject updates without base_version, and otherwise omitting it overwrites without a conflict check (`base_version_checked: false`). When overwriting a live public artifact, also pass expected_sharing: "public" (and optionally expected_title). Publishing identical content again returns the same artifact, except that a new artifact with a database is a fresh copy on each create. The returned view_url is where a person opens it; call get_artifact for a fresh one.')]
 #[Name('deploy_artifact')]
 #[Title('Publish artifact')]
 #[IsReadOnly(false)]
@@ -100,6 +100,8 @@ final class DeployArtifactTool extends Tool
             'entrypoint' => ['nullable', 'string', 'max:255'],
             'artifact_id' => ['nullable', 'string', 'max:128'],
             'base_version' => ['nullable', 'integer', 'min:1'],
+            'expected_sharing' => ['nullable', 'string', 'in:private,team,public'],
+            'expected_title' => ['nullable', 'string', 'max:200'],
             'mode' => ['nullable', 'string', 'in:replace,patch'],
             'remove' => ['nullable', 'array', 'max:'.self::MAX_BUNDLE_FILES],
             'remove.*' => ['required', 'string', 'max:255'],
@@ -137,7 +139,10 @@ final class DeployArtifactTool extends Tool
             $validated['db']['collections'] = $declared;
         }
 
-        if (isset($validated['db']) && ! app(FeatureFlags::class)->enabled(DatabaseTool::FEATURE, McpContext::team())) {
+        $team = McpContext::team();
+        $strictWriteGuards = app(FeatureFlags::class)->enabled('strict-write-guards', $team);
+
+        if (isset($validated['db']) && ! app(FeatureFlags::class)->enabled(DatabaseTool::FEATURE, $team)) {
             app(McpTelemetry::class)->record('deploy_artifact', 'feature_not_enabled', $startedAt);
 
             return McpErrorResponse::error(
@@ -154,6 +159,9 @@ final class DeployArtifactTool extends Tool
         $baseVersion = isset($validated['base_version']) ? (int) $validated['base_version'] : null;
         if ($baseVersion !== null && ! $versionPublish) {
             return McpErrorResponse::error('`base_version` only applies when `artifact_id` is given.', 'invalid_request');
+        }
+        if ($versionPublish && $baseVersion === null && $strictWriteGuards) {
+            return McpErrorResponse::error('Updating an existing artifact requires `base_version`. Call `get_artifact` to read the current version first.', 'invalid_request', false, 'get_artifact');
         }
 
         $mode = $validated['mode'] ?? 'replace';
@@ -258,7 +266,6 @@ final class DeployArtifactTool extends Tool
             return McpErrorResponse::error('The patch files exceed the 8 MB bundle limit.', 'payload_too_large');
         }
 
-        $team = McpContext::team();
         $actor = McpContext::actor();
         $httpRequest = McpContext::httpRequest();
         $titleProvided = array_key_exists('title', $validated) && ($mode !== 'patch' || $validated['title'] !== null);
@@ -305,6 +312,9 @@ final class DeployArtifactTool extends Tool
                 dbGiven: $dbGiven,
                 mode: $mode,
                 remove: $remove,
+                expectedSharing: $validated['expected_sharing'] ?? null,
+                expectedTitle: $validated['expected_title'] ?? null,
+                requirePublicConfirmation: $strictWriteGuards,
             ));
         } catch (PublishFailedException $exception) {
             return McpErrorResponse::error(
@@ -397,7 +407,9 @@ final class DeployArtifactTool extends Tool
             'entrypoint' => $schema->string()->max(255)->description('Path of the file people open first; defaults to `index.html`. Must be one of `files`. Use `README.md` (or another `.md`/`.markdown` path) to publish markdown.')->nullable(),
             'artifact_id' => $schema->string()->max(128)->description('To update an artifact you published before, pass its id; this publishes a new version with the same link instead of a new artifact. Omitted title, description, sharing, edit_access and collection keep their previous values.')->nullable(),
             'artifact_type' => $schema->string()->enum(ArtifactType::values())->description('What this is: report, table, document, mockup, slide_deck, dashboard, post, design_system or other. Optional; inferred from the content when omitted, and a later version keeps a type you declared.')->nullable(),
-            'base_version' => $schema->integer()->min(1)->description('Optional. With `artifact_id`: the version your change is built on (from get_artifact or read_artifact). When omitted, the publish overwrites without a conflict check and the response sets base_version_checked to false. When given and the artifact has moved on, nothing is published and a stale_base error returns live_version; read that version with read_artifact and format source, or use edit_artifact. A base_version ahead of the live version is rejected as invalid_request.')->nullable(),
+            'base_version' => $schema->integer()->min(1)->description('Pass with `artifact_id`: the version your change is built on (from get_artifact or read_artifact). Enforced atomically by the Worker; if the artifact moved on, nothing is published and stale_base returns live_version. Required when strict write guards are enabled.')->nullable(),
+            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('With `artifact_id`: pass `"public"` to confirm overwriting a live `public` artifact (required when strict write guards are enabled).')->nullable(),
+            'expected_title' => $schema->string()->max(200)->description('Optional with `artifact_id` and `expected_sharing: "public"`: confirms the live public artifact title matches before overwriting.')->nullable(),
             'mode' => $schema->string()->enum(['replace', 'patch'])->description('With `artifact_id`: `replace` (default) replaces the whole bundle; `patch` carries over unchanged files and only adds/overwrites `files` and deletes paths in `remove`.')->nullable(),
             'remove' => $schema->array()->items($schema->string()->max(255))->max(self::MAX_BUNDLE_FILES)->description('With `artifact_id` and `mode: "patch"`: relative file paths to remove from the bundle (cannot remove the entrypoint without replacing it).')->nullable(),
             'sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Who can open it: team (default, everyone on your team), private (only you and team admins) or public (anyone with the link). A version published with `artifact_id` never changes sharing.')->nullable(),
