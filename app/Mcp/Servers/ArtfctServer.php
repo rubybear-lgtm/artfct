@@ -27,9 +27,16 @@ use App\Mcp\Tools\GetArtifactTool;
 use App\Mcp\Tools\GetConnectionTool;
 use App\Mcp\Tools\GetGuidanceTool;
 use App\Mcp\Tools\GetUsageTool;
+use App\Mcp\Tools\HandoffClaimTool;
+use App\Mcp\Tools\HandoffCompleteTool;
+use App\Mcp\Tools\HandoffOpenTool;
+use App\Mcp\Tools\HandoffReleaseTool;
+use App\Mcp\Tools\HandoffRenewTool;
+use App\Mcp\Tools\HandoffTakeoverTool;
 use App\Mcp\Tools\ListArtifactCommentsTool;
 use App\Mcp\Tools\ListArtifactsTool;
 use App\Mcp\Tools\ListCollectionsTool;
+use App\Mcp\Tools\ListEventsTool;
 use App\Mcp\Tools\ListTemplatesTool;
 use App\Mcp\Tools\PullTemplateTool;
 use App\Mcp\Tools\ReadArtifactTool;
@@ -96,6 +103,7 @@ final class ArtfctServer extends Server
         ReadPluginSettingsTool::class,
         UpdatePluginSettingsTool::class,
         SearchArtifactMentionsTool::class,
+        ListEventsTool::class,
         // Released per team through the `artifact-db` feature; see DatabaseTool.
         DbSchemaTool::class,
         DbGetTool::class,
@@ -104,6 +112,13 @@ final class ArtfctServer extends Server
         DbUpdateTool::class,
         DbDeleteTool::class,
         DbBatchTool::class,
+        // Protected handoffs tools (RFC D2), gated on `artifact-db`.
+        HandoffOpenTool::class,
+        HandoffClaimTool::class,
+        HandoffRenewTool::class,
+        HandoffReleaseTool::class,
+        HandoffCompleteTool::class,
+        HandoffTakeoverTool::class,
     ];
 
     protected function boot(): void

@@ -166,9 +166,9 @@ pub(crate) async fn governance_route<E: EngineEnv>(
             .into_response()
         }
         (GovernanceRoute::DeleteArtifact { artifact_id, .. }, HttpMethod::Delete) => {
-            match hard_delete_permanent(&storage, org, artifact_id).await? {
+            match hard_delete_permanent(env, &storage, org, artifact_id, None).await? {
                 HardDeleteOutcome::Deleted => {
-                    emit_artifact_deleted(env, org, artifact_id);
+                    env.events().wake_outbox();
                     build_delete_response().into_response()
                 }
                 HardDeleteOutcome::NotFound => {

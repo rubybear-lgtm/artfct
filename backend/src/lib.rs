@@ -17,6 +17,7 @@ fn convert_method(method: worker::Method) -> artfct_backend_core::HttpMethod {
 
 #[cfg(target_arch = "wasm32")]
 mod worker_adapter {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use artfct_backend_core::{
@@ -238,11 +239,23 @@ mod worker_adapter {
         }
     }
 
-    struct WorkerEventSink<'a>(&'a worker::Context);
+    struct WorkerEventSink<'a> {
+        ctx: &'a worker::Context,
+        outbox_dirty: AtomicBool,
+    }
+
+    impl<'a> WorkerEventSink<'a> {
+        fn new(ctx: &'a worker::Context) -> Self {
+            Self {
+                ctx,
+                outbox_dirty: AtomicBool::new(false),
+            }
+        }
+    }
 
     impl EventSink for WorkerEventSink<'_> {
         fn emit(&self, url: String, _secret: String, event: events::SignedEvent) {
-            self.0.wait_until(async move {
+            self.ctx.wait_until(async move {
                 let result: worker::Result<()> = async {
                     let headers = Headers::new();
                     headers.set("Content-Type", "application/json")?;
@@ -265,6 +278,53 @@ mod worker_adapter {
 
         fn emit_audit_jsonl(&self, line: &str) {
             worker::console_log!("{line}");
+        }
+
+        fn wake_outbox(&self) {
+            self.outbox_dirty.store(true, Ordering::Relaxed);
+        }
+    }
+
+    async fn flush_worker_outbox(db: D1SqlDb, url: String, secret: String) {
+        let now_iso = events::now_utc_iso_millis();
+        let due = match events::fetch_due_outbox_events(&db, &now_iso, 50).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                worker::console_error!("worker outbox read failed: {error}");
+                return;
+            }
+        };
+        for row in due {
+            let signed = events::sign_unsigned_body(
+                &secret,
+                events::now_utc_timestamp(),
+                &row.unsigned_body,
+            );
+            let delivered = async {
+                let headers = Headers::new();
+                headers.set("Content-Type", "application/json")?;
+                headers.set("X-Artfct-Timestamp", &signed.timestamp.to_string())?;
+                headers.set("X-Artfct-Signature", &signed.signature)?;
+                let mut init = worker::RequestInit::new();
+                init.with_method(worker::Method::Post)
+                    .with_headers(headers)
+                    .with_body(Some(JsValue::from_str(&signed.body)));
+                let request = worker::Request::new_with_init(&url, &init)?;
+                let resp = worker::Fetch::Request(request).send().await?;
+                Ok::<bool, worker::Error>((200..300).contains(&resp.status_code()))
+            }
+            .await;
+
+            match delivered {
+                Ok(true) => {
+                    let _ = events::delete_outbox_event(&db, &row.event_id).await;
+                }
+                _ => {
+                    let delay = events::outbox_backoff_secs(row.attempts);
+                    let next_iso = events::utc_iso_millis_after_secs(delay);
+                    let _ = events::record_outbox_failure(&db, &row.event_id, &next_iso).await;
+                }
+            }
         }
     }
 
@@ -370,10 +430,38 @@ mod worker_adapter {
             db: D1SqlDb(env.d1("ARTIFACTS_DB")?),
             blobs: R2BlobStore(env.bucket("ARTIFACTS_BUCKET")?),
             auth: KvAuthStore(&env),
-            events: WorkerEventSink(&ctx),
+            events: WorkerEventSink::new(&ctx),
         };
         let response = artfct_backend_core::handle_request(engine_req, &worker_env).await;
+        if worker_env.events.outbox_dirty.load(Ordering::Relaxed) {
+            if let (Ok(url), Ok(secret), Ok(d1)) = (
+                env.var(events::EVENT_URL_ENV).map(|v| v.to_string()),
+                env.var(events::EVENT_SECRET_ENV).map(|v| v.to_string()),
+                env.d1("ARTIFACTS_DB"),
+            ) {
+                if !url.is_empty() && !secret.is_empty() {
+                    ctx.wait_until(flush_worker_outbox(D1SqlDb(d1), url, secret));
+                }
+            }
+        }
         from_engine_response(response)
+    }
+
+    #[event(scheduled)]
+    pub async fn scheduled(
+        _event: worker::ScheduledEvent,
+        env: Env,
+        _ctx: worker::ScheduleContext,
+    ) {
+        if let (Ok(url), Ok(secret), Ok(d1)) = (
+            env.var(events::EVENT_URL_ENV).map(|v| v.to_string()),
+            env.var(events::EVENT_SECRET_ENV).map(|v| v.to_string()),
+            env.d1("ARTIFACTS_DB"),
+        ) {
+            if !url.is_empty() && !secret.is_empty() {
+                flush_worker_outbox(D1SqlDb(d1), url, secret).await;
+            }
+        }
     }
 }
 

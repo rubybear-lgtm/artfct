@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use artfct_backend_core::events::SignedEvent;
+use artfct_backend_core::events::{self, SignedEvent};
 use artfct_backend_core::{
     BodyError, BodySource, EngineEnv, EngineRequest, EngineResponse, EventSink, HttpMethod,
     RequestBody,
@@ -15,7 +15,8 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use tokio::sync::RwLock;
+use chrono::{SecondsFormat, Utc};
+use tokio::sync::{Notify, RwLock};
 
 use crate::proxy::{TrustedProxies, TRUSTED_PROXIES_ENV};
 
@@ -47,6 +48,7 @@ impl BodySource for AxumBody {
 #[derive(Clone)]
 pub struct ReqwestEventSink {
     client: reqwest::Client,
+    outbox_notify: Arc<Notify>,
 }
 
 impl ReqwestEventSink {
@@ -55,7 +57,18 @@ impl ReqwestEventSink {
             .timeout(Duration::from_secs(5))
             .build()
             .expect("reqwest client builds");
-        Self { client }
+        Self {
+            client,
+            outbox_notify: Arc::new(Notify::new()),
+        }
+    }
+
+    pub fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
+    pub fn outbox_notify(&self) -> Arc<Notify> {
+        self.outbox_notify.clone()
     }
 }
 
@@ -88,6 +101,10 @@ impl EventSink for ReqwestEventSink {
         let mut handle = stdout.lock();
         let _ = writeln!(handle, "{line}");
         let _ = handle.flush();
+    }
+
+    fn wake_outbox(&self) {
+        self.outbox_notify.notify_one();
     }
 }
 
@@ -142,6 +159,86 @@ impl ServerEnv {
     /// Call it once the server has stopped accepting requests.
     pub async fn wait_until_idle(&self) {
         drop(self.in_flight.write().await);
+    }
+
+    /// Delivers due `event_outbox` rows, signing each attempt with a fresh
+    /// `X-Artfct-Timestamp`. Deletes an outbox row only on HTTP 2xx.
+    pub async fn flush_outbox_once(&self) -> usize {
+        let (Some(url), Some(secret)) = (
+            self.var(events::EVENT_URL_ENV).filter(|v| !v.is_empty()),
+            self.var(events::EVENT_SECRET_ENV).filter(|v| !v.is_empty()),
+        ) else {
+            return 0;
+        };
+
+        let now = Utc::now();
+        let now_iso = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let due = match events::fetch_due_outbox_events(&self.db, &now_iso, 50).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to read event_outbox");
+                return 0;
+            }
+        };
+
+        let mut delivered = 0usize;
+        for row in due {
+            let attempt_now = Utc::now();
+            let signed =
+                events::sign_unsigned_body(&secret, attempt_now.timestamp(), &row.unsigned_body);
+            let res = self
+                .events
+                .client()
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("X-Artfct-Timestamp", signed.timestamp.to_string())
+                .header("X-Artfct-Signature", signed.signature)
+                .body(signed.body)
+                .send()
+                .await;
+
+            match res {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Err(error) = events::delete_outbox_event(&self.db, &row.event_id).await {
+                        tracing::warn!(event_id = %row.event_id, error = %error, "failed to delete delivered outbox row");
+                    } else {
+                        delivered += 1;
+                    }
+                }
+                Ok(resp) => {
+                    let status = resp.status();
+                    let delay = events::outbox_backoff_secs(row.attempts);
+                    let next_iso = (Utc::now() + chrono::Duration::seconds(delay))
+                        .to_rfc3339_opts(SecondsFormat::Millis, true);
+                    tracing::warn!(event_id = %row.event_id, status = %status, retry_in_secs = delay, "outbox delivery non-2xx");
+                    let _ = events::record_outbox_failure(&self.db, &row.event_id, &next_iso).await;
+                }
+                Err(error) => {
+                    let delay = events::outbox_backoff_secs(row.attempts);
+                    let next_iso = (Utc::now() + chrono::Duration::seconds(delay))
+                        .to_rfc3339_opts(SecondsFormat::Millis, true);
+                    tracing::warn!(event_id = %row.event_id, error = %error, retry_in_secs = delay, "outbox delivery failed");
+                    let _ = events::record_outbox_failure(&self.db, &row.event_id, &next_iso).await;
+                }
+            }
+        }
+        delivered
+    }
+
+    /// Spawns a background task that drains `event_outbox` on wake-up and every
+    /// 2 seconds so failed deliveries recover automatically after outages.
+    pub fn spawn_outbox_worker(&self) -> tokio::task::JoinHandle<()> {
+        let env = self.clone();
+        let notify = self.events.outbox_notify();
+        tokio::spawn(async move {
+            loop {
+                let _ = env.flush_outbox_once().await;
+                tokio::select! {
+                    _ = notify.notified() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                }
+            }
+        })
     }
 }
 

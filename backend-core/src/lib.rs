@@ -20,6 +20,7 @@ mod edit_routes;
 mod entry_routes;
 mod fonts;
 mod governance_routes;
+mod handoff_routes;
 #[cfg(test)]
 mod live_match_tests;
 mod markdown;
@@ -71,9 +72,10 @@ use auth::{
 };
 use edit_routes::{get_source, parse_edits_path, parse_source_path, post_edits};
 use entry_routes::{
-    create_artifact, emit_artifact_created, emit_artifact_deleted, emit_artifact_sharing_changed,
-    emit_artifact_version_created, emit_artifact_viewed, record_content_read, resolve_artifact,
-    ArtifactView, PermanentHashRow, PresenceRow,
+    build_artifact_sharing_changed_outbox, create_artifact, emit_artifact_viewed,
+    outbox_artifact_created_statement, outbox_artifact_deleted_statement,
+    outbox_artifact_version_created_statement, record_content_read, resolve_artifact, ArtifactView,
+    PermanentHashRow, PresenceRow,
 };
 use governance_routes::governance_route;
 use org_admin::{
@@ -328,6 +330,10 @@ pub async fn handle_request<E: EngineEnv>(req: EngineRequest, env: &E) -> Engine
     }
 
     if let Some(response) = artifact_db_routes::artifact_db_route(&req, env).await {
+        return response.unwrap_or_else(|_| internal_error_response());
+    }
+
+    if let Some(response) = handoff_routes::handoff_route(&req, env).await {
         return response.unwrap_or_else(|_| internal_error_response());
     }
 
@@ -2895,6 +2901,7 @@ mod tests {
             scope: None,
             exp,
             issued_at: None,
+            actor_id: None,
             jti: "jti-1".to_string(),
         }
     }
@@ -2998,6 +3005,7 @@ mod tests {
             scope: None,
             token_id: "legacy".to_string(),
             issued_at: None,
+            actor_id: None,
         };
         assert!(credential_has_scope(&legacy_static, "artifacts:deploy"));
 
@@ -3172,6 +3180,7 @@ mod tests {
             scope: None,
             token_id: "jti-1".to_string(),
             issued_at: None,
+            actor_id: None,
         };
         let raw = serde_json::json!({ "org_id": "org-b", "tier": "public" });
 

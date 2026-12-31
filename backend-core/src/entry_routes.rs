@@ -23,96 +23,92 @@ pub(crate) async fn create_artifact<E: EngineEnv>(
     )
 }
 
-/// Queues `artifact.created` after the response is built. Best effort: the
-/// send runs in `waitUntil` and can never change the response. `org` is the
-/// verified credential's org.
-pub(crate) fn emit_artifact_created<E: EngineEnv>(
-    env: &E,
+/// Builds the transactional `event_outbox` insert for `artifact.created`.
+/// `org` is the verified credential's org.
+pub(crate) fn outbox_artifact_created_statement(
     org: &str,
     artifact_id: &str,
     tier: ArtifactTier,
-) {
-    let (Some(secret), Some(url)) = (
-        env.var(events::EVENT_SECRET_ENV),
-        env.var(events::EVENT_URL_ENV),
-    ) else {
-        return;
-    };
+    actor_id: Option<&str>,
+    occurred_at: &str,
+) -> SqlStatement {
     let tier = match tier {
         ArtifactTier::Public => "public",
         ArtifactTier::Secure => "secure",
         ArtifactTier::Private => "private",
     };
-    let now = Utc::now();
-    let event = events::build_event(
-        &secret,
+    let (event_id, unsigned_body) = events::build_unsigned_event(
         "artifact.created",
         org,
-        &now.to_rfc3339_opts(SecondsFormat::Secs, true),
-        now.timestamp(),
-        serde_json::json!({"artifact_id": artifact_id, "tier": tier}),
+        occurred_at,
+        serde_json::json!({
+            "artifact_id": artifact_id,
+            "tier": tier,
+            "actor_id": actor_id,
+        }),
     );
-    env.events().emit(url, secret, event);
+    events::insert_outbox_statement(
+        &event_id,
+        org,
+        "artifact.created",
+        &unsigned_body,
+        occurred_at,
+    )
 }
 
-/// Queues `artifact.version_created` after a version has been promoted to
-/// current. Emitted only on promotion, never when a version is still pending
-/// its uploads. Best effort: the send runs in `waitUntil` and can never change
-/// the response. `org` is the artifact's owning org and `editor_org` the
-/// credential's org, so Laravel can audit a cross-org Public + edit write;
-/// `created_by` is the publisher's user id.
+/// Builds the transactional `event_outbox` insert for `artifact.version_created`
+/// when a version is promoted to current. `org` is the artifact's owning org
+/// and `editor_org` the credential's org, so Laravel can audit a cross-org
+/// Public + edit write; `created_by` is the publisher's user id.
 #[allow(
     clippy::too_many_arguments,
     reason = "one named event builder; every field is part of the audit payload"
 )]
-pub(crate) fn emit_artifact_version_created<E: EngineEnv>(
-    env: &E,
+pub(crate) fn outbox_artifact_version_created_statement(
     org: &str,
     artifact_id: &str,
     version: u32,
     tier: ArtifactTier,
     editor_org: &str,
     created_by: &str,
-) {
-    let (Some(secret), Some(url)) = (
-        env.var(events::EVENT_SECRET_ENV),
-        env.var(events::EVENT_URL_ENV),
-    ) else {
-        return;
-    };
+    actor_id: Option<&str>,
+    occurred_at: &str,
+) -> SqlStatement {
     let tier = match tier {
         ArtifactTier::Public => "public",
         ArtifactTier::Secure => "secure",
         ArtifactTier::Private => "private",
     };
-    let now = Utc::now();
-    let event = events::build_event(
-        &secret,
+    let (event_id, unsigned_body) = events::build_unsigned_event(
         "artifact.version_created",
         org,
-        &now.to_rfc3339_opts(SecondsFormat::Secs, true),
-        now.timestamp(),
+        occurred_at,
         serde_json::json!({
             "artifact_id": artifact_id,
             "version": version,
             "tier": tier,
             "editor_org": editor_org,
             "created_by": created_by,
+            "actor_id": actor_id,
         }),
     );
-    env.events().emit(url, secret, event);
+    events::insert_outbox_statement(
+        &event_id,
+        org,
+        "artifact.version_created",
+        &unsigned_body,
+        occurred_at,
+    )
 }
 
-/// Queues `artifact.sharing_changed` after the sharing update is committed.
-/// Best effort, in `waitUntil`, so it never changes the response. `org` is the
-/// artifact's owning org; `actor_user_id` is the credential that changed it.
-/// `from`/`to` use the API sharing names (`private`/`team`/`public`).
+/// Builds the unsigned `(event_id, unsigned_body)` for `artifact.sharing_changed`.
+/// `org` is the artifact's owning org; `actor_user_id` is the credential that
+/// changed it. `from`/`to` use the API sharing names (`private`/`team`/`public`).
 #[allow(
     clippy::too_many_arguments,
     reason = "one named event builder; every field is part of the audit payload"
 )]
-pub(crate) fn emit_artifact_sharing_changed<E: EngineEnv>(
-    env: &E,
+pub(crate) fn build_artifact_sharing_changed_outbox(
     org: &str,
     artifact_id: &str,
     from: &str,
@@ -120,20 +116,13 @@ pub(crate) fn emit_artifact_sharing_changed<E: EngineEnv>(
     from_edit_access: &str,
     to_edit_access: &str,
     actor_user_id: &str,
-) {
-    let (Some(secret), Some(url)) = (
-        env.var(events::EVENT_SECRET_ENV),
-        env.var(events::EVENT_URL_ENV),
-    ) else {
-        return;
-    };
-    let now = Utc::now();
-    let event = events::build_event(
-        &secret,
+    actor_id: Option<&str>,
+    occurred_at: &str,
+) -> (String, String) {
+    events::build_unsigned_event(
         "artifact.sharing_changed",
         org,
-        &now.to_rfc3339_opts(SecondsFormat::Secs, true),
-        now.timestamp(),
+        occurred_at,
         serde_json::json!({
             "artifact_id": artifact_id,
             "from": from,
@@ -141,29 +130,40 @@ pub(crate) fn emit_artifact_sharing_changed<E: EngineEnv>(
             "from_edit_access": from_edit_access,
             "to_edit_access": to_edit_access,
             "actor_user_id": actor_user_id,
+            "actor_id": actor_id,
         }),
-    );
-    env.events().emit(url, secret, event);
+    )
 }
 
-/// Notifies Laravel after a permanent artifact has been hard-deleted so its
-/// derived search index can be removed without delaying the delete response.
-pub(crate) fn emit_artifact_deleted<E: EngineEnv>(env: &E, org: &str, artifact_id: &str) {
-    let (Some(secret), Some(url)) = (
-        env.var(events::EVENT_SECRET_ENV),
-        env.var(events::EVENT_URL_ENV),
-    ) else {
-        return;
-    };
-    let now = Utc::now();
-    let event = events::build_artifact_deleted_event(
-        &secret,
+/// Builds the transactional `event_outbox` insert for `artifact.deleted`,
+/// attaching `visibility_snapshot` (`private`/`team`/`public`) and
+/// `owner_user_id` so Laravel can authorize delete tombstones accurately.
+pub(crate) fn outbox_artifact_deleted_statement(
+    org: &str,
+    artifact_id: &str,
+    visibility_snapshot: &str,
+    owner_user_id: Option<&str>,
+    actor_id: Option<&str>,
+    occurred_at: &str,
+) -> SqlStatement {
+    let (event_id, unsigned_body) = events::build_unsigned_event(
+        "artifact.deleted",
         org,
-        artifact_id,
-        &now.to_rfc3339_opts(SecondsFormat::Secs, true),
-        now.timestamp(),
+        occurred_at,
+        serde_json::json!({
+            "artifact_id": artifact_id,
+            "visibility_snapshot": visibility_snapshot,
+            "owner_user_id": owner_user_id,
+            "actor_id": actor_id,
+        }),
     );
-    env.events().emit(url, secret, event);
+    events::insert_outbox_statement(
+        &event_id,
+        org,
+        "artifact.deleted",
+        &unsigned_body,
+        occurred_at,
+    )
 }
 
 pub(crate) struct ArtifactView<'a> {
@@ -328,6 +328,10 @@ pub(crate) fn split_version_segment(rest: &str) -> (Option<u32>, Option<&str>) {
 pub(crate) struct PermanentHashRow {
     #[serde(default)]
     pub(crate) legal_hold: i64,
+    #[serde(default)]
+    pub(crate) tier: String,
+    #[serde(default)]
+    pub(crate) user_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -363,5 +367,80 @@ mod tests {
             split_version_segment("v:99999999999999999999/"),
             (None, None)
         );
+    }
+
+    #[test]
+    fn lifecycle_outbox_builders_carry_required_fields_and_delete_tombstone_metadata() {
+        let created = outbox_artifact_created_statement(
+            "acme",
+            "art-1",
+            ArtifactTier::Secure,
+            Some("conn:42"),
+            "2026-12-31T00:00:00.000Z",
+        );
+        assert!(created.sql.contains("INSERT INTO event_outbox"));
+        let created_json: Value = match &created.params[3] {
+            runtime::SqlParam::Text(raw) => serde_json::from_str(raw).unwrap(),
+            other => panic!("expected text unsigned_body, got {other:?}"),
+        };
+        assert_eq!(created_json["type"], "artifact.created");
+        assert_eq!(created_json["org_id"], "acme");
+        assert_eq!(created_json["data"]["artifact_id"], "art-1");
+        assert_eq!(created_json["data"]["tier"], "secure");
+        assert_eq!(created_json["data"]["actor_id"], "conn:42");
+
+        let versioned = outbox_artifact_version_created_statement(
+            "acme",
+            "art-1",
+            2,
+            ArtifactTier::Public,
+            "acme",
+            "7",
+            Some("agent_token:9"),
+            "2026-12-31T00:00:01.000Z",
+        );
+        let versioned_json: Value = match &versioned.params[3] {
+            runtime::SqlParam::Text(raw) => serde_json::from_str(raw).unwrap(),
+            other => panic!("expected text unsigned_body, got {other:?}"),
+        };
+        assert_eq!(versioned_json["type"], "artifact.version_created");
+        assert_eq!(versioned_json["data"]["version"], 2);
+        assert_eq!(versioned_json["data"]["created_by"], "7");
+        assert_eq!(versioned_json["data"]["actor_id"], "agent_token:9");
+
+        let (_ev_id, sharing_body) = build_artifact_sharing_changed_outbox(
+            "acme",
+            "art-1",
+            "private",
+            "team",
+            "view",
+            "edit",
+            "7",
+            Some("conn:42"),
+            "2026-12-31T00:00:02.000Z",
+        );
+        let sharing_json: Value = serde_json::from_str(&sharing_body).unwrap();
+        assert_eq!(sharing_json["type"], "artifact.sharing_changed");
+        assert_eq!(sharing_json["data"]["from"], "private");
+        assert_eq!(sharing_json["data"]["to"], "team");
+        assert_eq!(sharing_json["data"]["actor_id"], "conn:42");
+
+        let deleted = outbox_artifact_deleted_statement(
+            "acme",
+            "art-1",
+            "team",
+            Some("7"),
+            Some("conn:42"),
+            "2026-12-31T00:00:03.000Z",
+        );
+        let deleted_json: Value = match &deleted.params[3] {
+            runtime::SqlParam::Text(raw) => serde_json::from_str(raw).unwrap(),
+            other => panic!("expected text unsigned_body, got {other:?}"),
+        };
+        assert_eq!(deleted_json["type"], "artifact.deleted");
+        assert_eq!(deleted_json["data"]["artifact_id"], "art-1");
+        assert_eq!(deleted_json["data"]["visibility_snapshot"], "team");
+        assert_eq!(deleted_json["data"]["owner_user_id"], "7");
+        assert_eq!(deleted_json["data"]["actor_id"], "conn:42");
     }
 }

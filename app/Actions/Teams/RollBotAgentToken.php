@@ -66,9 +66,9 @@ class RollBotAgentToken
         }
 
         $revokedAt = now();
-        $minted = OrgJwtService::default()->mint($team, $bot, TeamRole::Member, $ttlSeconds, $scopes);
+        $minted = null;
 
-        $orgToken = DB::transaction(function () use ($team, $bot, $scopes, $minted, $activeTokens, $revokedAt): OrgToken {
+        $orgToken = DB::transaction(function () use ($team, $bot, $scopes, $ttlSeconds, &$minted, $activeTokens, $revokedAt): OrgToken {
             foreach ($activeTokens as $token) {
                 $token->forceFill(['revoked_at' => $revokedAt])->save();
             }
@@ -85,13 +85,27 @@ class RollBotAgentToken
             $connection = new McpConnection;
             $connection->forceFill([
                 'public_id' => (string) Str::uuid(),
-                'credential_jti' => $minted['jti'],
+                'credential_jti' => (string) Str::uuid(),
                 'team_id' => $team->id,
                 'user_id' => $bot->id,
                 'name' => $bot->name,
                 'client_name' => $bot->name,
                 'transport' => 'streamable-http',
                 'scopes' => $scopes,
+                'expires_at' => now()->addSeconds($ttlSeconds),
+            ])->save();
+
+            $minted = OrgJwtService::default()->mint(
+                $team,
+                $bot,
+                TeamRole::Member,
+                $ttlSeconds,
+                $scopes,
+                actorId: "conn:{$connection->id}",
+            );
+
+            $connection->forceFill([
+                'credential_jti' => $minted['jti'],
                 'expires_at' => $minted['expires_at'],
             ])->save();
 

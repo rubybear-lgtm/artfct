@@ -57,7 +57,7 @@ final class OrgJwtService
      * @param  list<string>|null  $scopes  Optional least-privilege scope restriction.
      * @return array{token: string, jti: string, expires_at: Carbon}
      */
-    public function mint(Team $team, User $user, TeamRole $role, int $ttlSeconds = 300, ?array $scopes = null, ?string $resource = null): array
+    public function mint(Team $team, User $user, TeamRole $role, int $ttlSeconds = 300, ?array $scopes = null, ?string $resource = null, ?string $actorId = null): array
     {
         $jti = (string) Str::uuid();
         $expiresAt = Carbon::now()->addSeconds($ttlSeconds);
@@ -79,6 +79,10 @@ final class OrgJwtService
 
         if ($resource !== null) {
             $claims['resource'] = $resource;
+        }
+
+        if ($actorId !== null && $actorId !== '') {
+            $claims['actor_id'] = $actorId;
         }
 
         $token = JWT::encode(
@@ -108,7 +112,7 @@ final class OrgJwtService
      *                                org credential.
      * @return array{token: string, jti: string, expires_at: Carbon}
      */
-    public function mintFor(string $orgSlug, string $userId, TeamRole $role, int $ttlSeconds = 300, array $scopes = []): array
+    public function mintFor(string $orgSlug, string $userId, TeamRole $role, int $ttlSeconds = 300, array $scopes = [], ?string $actorId = null): array
     {
         $jti = (string) Str::uuid();
         $expiresAt = Carbon::now()->addSeconds($ttlSeconds);
@@ -126,6 +130,10 @@ final class OrgJwtService
 
         if ($scopes !== []) {
             $claims['scope'] = implode(' ', $scopes);
+        }
+
+        if ($actorId !== null && $actorId !== '') {
+            $claims['actor_id'] = $actorId;
         }
 
         $token = JWT::encode(
@@ -183,6 +191,10 @@ final class OrgJwtService
 
         if (isset($decoded->resource) && is_string($decoded->resource)) {
             $claims['resource'] = $decoded->resource;
+        }
+
+        if (isset($decoded->actor_id) && is_string($decoded->actor_id) && $decoded->actor_id !== '') {
+            $claims['actor_id'] = $decoded->actor_id;
         }
 
         return $claims;

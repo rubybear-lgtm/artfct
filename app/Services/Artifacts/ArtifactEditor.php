@@ -26,7 +26,8 @@ final class ArtifactEditor
     /**
      * @param  list<array{old_text: string, new_text: string}>  $edits
      * @param  array<string, mixed>  $provenance
-     * @return array{id: string, artifact_type: ?string, tier: ?string, sharing: ?string, version: int, changed: bool, title: ?string, path: string, content: string, content_type: string}
+     * @param  array{board_id: string, doc_id: string, claim_id: string, idempotency_key: string}|null  $handoffFence
+     * @return array{id: string, artifact_type: ?string, tier: ?string, sharing: ?string, version: int, changed: bool, title: ?string, path: string, content: string, content_type: string, handoff_version: ?int}
      *
      * @throws PublishFailedException
      */
@@ -45,6 +46,7 @@ final class ArtifactEditor
         ?string $expectedSharing = null,
         ?string $expectedTitle = null,
         bool $requirePublicConfirmation = true,
+        ?array $handoffFence = null,
     ): array {
         try {
             // The Worker knows the bundle's size and enforces its ceiling.
@@ -78,6 +80,7 @@ final class ArtifactEditor
                     'expected_sharing' => $expectedSharing,
                     'expected_title' => $expectedTitle,
                     'require_public_confirmation' => $requirePublicConfirmation,
+                    'handoff_fence' => $handoffFence,
                 ], fn (mixed $value): bool => $value !== null),
             );
         } catch (\Throwable $exception) {
@@ -124,6 +127,8 @@ final class ArtifactEditor
         $tier = $response->json('tier');
         $sharing = $response->json('sharing');
 
+        $handoffVersion = $response->json('handoff_version');
+
         return [
             'id' => $artifactId,
             'artifact_type' => $artifactType,
@@ -135,6 +140,7 @@ final class ArtifactEditor
             'path' => $editedPath,
             'content' => $content,
             'content_type' => (string) (array_column($files, 'content_type', 'path')[$editedPath] ?? ''),
+            'handoff_version' => is_numeric($handoffVersion) ? (int) $handoffVersion : null,
         ];
     }
 
@@ -153,6 +159,8 @@ final class ArtifactEditor
         $file = $path === null ? 'the entrypoint' : "[{$path}]";
 
         return match (true) {
+            $code === 'actor_id_required' => new PublishFailedException((string) ($response->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), 'actor_id_required', false, null, [], $artifactId),
+            $code === 'claim_fenced' => new PublishFailedException((string) ($response->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), 'claim_fenced', false, null, $details, $artifactId),
             $code === 'stale_base' => $this->staleBase($artifactId, $baseVersion, (int) ($details['live_version'] ?? 0)),
             $code === 'edit_no_match' => new PublishFailedException("{$which}: old_text was not found in {$file}. Nothing was published. Copy it exactly from read_artifact with format source, including whitespace and line breaks.", 'edit_no_match', false, 'read_artifact', $editDetails, $artifactId),
             $code === 'edit_ambiguous_match' => new PublishFailedException("{$which}: old_text occurs more than once in {$file}. Nothing was published. Include more of the surrounding text so that it matches one place.", 'edit_ambiguous_match', false, 'read_artifact', $editDetails, $artifactId),

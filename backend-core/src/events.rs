@@ -3,9 +3,9 @@
 //! `POST /internal/worker-events`. Best effort: a failed send is logged and
 //! dropped, never surfaced to the caller.
 
-use crate::runtime::{EngineEnv, EventSink};
+use crate::runtime::{DbError, EngineEnv, EventSink, SqlDb, SqlDbExt, SqlStatement};
 use crate::store::hmac_sha256;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -63,11 +63,187 @@ pub struct SignedEvent {
     pub signature: String,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct OutboxEvent {
+    pub event_id: String,
+    pub org_id: String,
+    pub event_type: String,
+    pub unsigned_body: String,
+    pub created_at: String,
+    pub attempts: i64,
+    pub next_attempt_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DbMutationEvent {
+    pub action: String,
+    pub collection: String,
+    pub doc_id: String,
+    pub version: u64,
+}
+
 pub fn sign(secret: &str, timestamp: i64, body: &str) -> String {
     hmac_sha256(secret.as_bytes(), format!("{timestamp}.{body}").as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// Build an unsigned event JSON body with a stable `event_id`. Never store a
+/// pre-signed header in `event_outbox`; call `sign_unsigned_body` with a fresh
+/// timestamp on every delivery attempt.
+pub fn build_unsigned_event(
+    event_type: &str,
+    org_id: &str,
+    occurred_at: &str,
+    data: Value,
+) -> (String, String) {
+    let event_id = Uuid::new_v4().to_string();
+    let body = json!({
+        "id": event_id,
+        "type": event_type,
+        "org_id": org_id,
+        "occurred_at": occurred_at,
+        "data": data,
+    })
+    .to_string();
+    (event_id, body)
+}
+
+/// Sign an already-persisted unsigned event body with a fresh `timestamp`.
+pub fn sign_unsigned_body(secret: &str, timestamp: i64, unsigned_body: &str) -> SignedEvent {
+    let signature = sign(secret, timestamp, unsigned_body);
+    SignedEvent {
+        body: unsigned_body.to_string(),
+        timestamp,
+        signature,
+    }
+}
+
+pub fn build_artifact_db_mutated_event(
+    org_id: &str,
+    artifact_id: &str,
+    actor_id: Option<&str>,
+    mutations: &[DbMutationEvent],
+    occurred_at: &str,
+) -> (String, String) {
+    build_unsigned_event(
+        "artifact_db.mutated",
+        org_id,
+        occurred_at,
+        json!({
+            "artifact_id": artifact_id,
+            "actor_id": actor_id,
+            "mutations": mutations,
+        }),
+    )
+}
+
+/// Normalizes an RFC 3339 timestamp to UTC millisecond precision (`...SSSZ`)
+/// so lexical `next_attempt_at <= now_iso` and `ORDER BY created_at ASC`
+/// comparisons against `now_utc_iso_millis()` never fail due to `'Z' > '.'`.
+pub fn normalize_outbox_timestamp(ts: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(ts)
+        .map(|dt| {
+            dt.with_timezone(&chrono::Utc)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        })
+        .unwrap_or_else(|_| ts.to_string())
+}
+
+pub fn insert_outbox_statement(
+    event_id: &str,
+    org_id: &str,
+    event_type: &str,
+    unsigned_body: &str,
+    created_at: &str,
+) -> SqlStatement {
+    let normalized = normalize_outbox_timestamp(created_at);
+    SqlStatement::new(
+        "INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+    )
+    .bind_str(event_id)
+    .bind_str(org_id)
+    .bind_str(event_type)
+    .bind_str(unsigned_body)
+    .bind_str(&normalized)
+    .bind_str(&normalized)
+}
+
+/// SQLite-only conditional outbox insert used inside a D1 `batch` right after a
+/// guarded DML statement: inserts into `event_outbox` only if `changes() > 0`.
+pub fn insert_outbox_if_changed_sqlite_statement(
+    event_id: &str,
+    org_id: &str,
+    event_type: &str,
+    unsigned_body: &str,
+    created_at: &str,
+) -> SqlStatement {
+    let normalized = normalize_outbox_timestamp(created_at);
+    SqlStatement::new(
+        "INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) SELECT ?, ?, ?, ?, ?, 0, ? WHERE changes() > 0",
+    )
+    .bind_str(event_id)
+    .bind_str(org_id)
+    .bind_str(event_type)
+    .bind_str(unsigned_body)
+    .bind_str(&normalized)
+    .bind_str(&normalized)
+}
+
+pub fn outbox_backoff_secs(attempts: i64) -> i64 {
+    let shift = attempts.clamp(0, 5) as u32;
+    (1i64 << shift).min(30)
+}
+
+pub fn now_utc_iso_millis() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub fn now_utc_timestamp() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+pub fn utc_iso_millis_after_secs(secs: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(secs))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub async fn fetch_due_outbox_events<D: SqlDb>(
+    db: &D,
+    now_iso: &str,
+    limit: i64,
+) -> Result<Vec<OutboxEvent>, DbError> {
+    db.query_all::<OutboxEvent>(
+        SqlStatement::new(
+            "SELECT event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at FROM event_outbox WHERE next_attempt_at <= ? ORDER BY created_at ASC LIMIT ?",
+        )
+        .bind_str(now_iso)
+        .bind_i64(limit.clamp(1, 100)),
+    )
+    .await
+}
+
+pub async fn delete_outbox_event<D: SqlDb>(db: &D, event_id: &str) -> Result<(), DbError> {
+    db.execute(SqlStatement::new("DELETE FROM event_outbox WHERE event_id = ?").bind_str(event_id))
+        .await?;
+    Ok(())
+}
+
+pub async fn record_outbox_failure<D: SqlDb>(
+    db: &D,
+    event_id: &str,
+    next_attempt_at: &str,
+) -> Result<(), DbError> {
+    db.execute(
+        SqlStatement::new(
+            "UPDATE event_outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE event_id = ?",
+        )
+        .bind_str(next_attempt_at)
+        .bind_str(event_id),
+    )
+    .await?;
+    Ok(())
 }
 
 /// `org_id` must be the verified credential's org, never a request field.
@@ -175,5 +351,53 @@ mod tests {
         assert_eq!(parsed["collection"], "cards");
         assert_eq!(parsed["doc_id"], "card-1");
         assert!(parsed.get("version").is_none());
+    }
+
+    #[test]
+    fn unsigned_outbox_event_resigns_with_fresh_timestamp_after_outage() {
+        let (event_id, unsigned_body) = build_artifact_db_mutated_event(
+            "acme",
+            "board12345678",
+            Some("conn:7"),
+            &[DbMutationEvent {
+                action: "put".to_string(),
+                collection: "handoffs".to_string(),
+                doc_id: "h-1".to_string(),
+                version: 1,
+            }],
+            "2026-12-31T00:00:00.000Z",
+        );
+        let parsed: Value = serde_json::from_str(&unsigned_body).unwrap();
+        assert_eq!(parsed["id"], event_id);
+        assert_eq!(parsed["type"], "artifact_db.mutated");
+        assert_eq!(parsed["data"]["actor_id"], "conn:7");
+
+        let attempt_1 = sign_unsigned_body("secret", 1_700_000_000, &unsigned_body);
+        let attempt_2 = sign_unsigned_body("secret", 1_700_000_360, &unsigned_body);
+        assert_eq!(attempt_1.body, attempt_2.body);
+        assert_ne!(attempt_1.signature, attempt_2.signature);
+        assert_eq!(
+            attempt_2.signature,
+            sign("secret", 1_700_000_360, &unsigned_body)
+        );
+    }
+
+    #[test]
+    fn outbox_insert_normalizes_second_precision_timestamps_to_millis() {
+        // Without normalization, ASCII 'Z' > '.' causes "2026-12-31T23:10:17Z" <= "2026-12-31T23:10:17.001Z" to be false.
+        let sec_ts = "2026-12-31T23:10:17Z";
+        let same_sec_millis = "2026-12-31T23:10:17.001Z";
+        assert!(sec_ts > same_sec_millis);
+
+        let stmt = insert_outbox_statement("ev-1", "acme", "artifact.created", "{}", sec_ts);
+        let crate::runtime::SqlParam::Text(created_at) = &stmt.params[4] else {
+            panic!("expected created_at text param");
+        };
+        let crate::runtime::SqlParam::Text(next_attempt_at) = &stmt.params[5] else {
+            panic!("expected next_attempt_at text param");
+        };
+        assert_eq!(created_at, "2026-12-31T23:10:17.000Z");
+        assert_eq!(next_attempt_at, "2026-12-31T23:10:17.000Z");
+        assert!(next_attempt_at.as_str() <= same_sec_millis);
     }
 }

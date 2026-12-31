@@ -19,6 +19,7 @@ use App\Services\Artifacts\HandoffPackBuilder;
 use App\Services\Artifacts\HandoffPackException;
 use App\Services\Artifacts\StandaloneBundlePacker;
 use App\Services\Artifacts\StandalonePackException;
+use App\Services\Events\ArtifactEventFeed;
 use App\Services\Governance\AuditLogger;
 use App\Services\Sharing\ArtifactVisibility;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -26,6 +27,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -504,14 +506,30 @@ final class ArtifactViewerController extends Controller
             $parentId = $parent->parent_id ?? $parent->id;
         }
 
-        ArtifactComment::query()->create([
-            'team_id' => $team->id,
-            'artifact_id' => $artifactId,
-            'parent_id' => $parentId,
-            'author_user_id' => (string) $user->id,
-            'author_name' => $user->name,
-            'body' => trim($validated['body']),
-        ]);
+        DB::transaction(function () use ($team, $artifactId, $parentId, $user, $validated): void {
+            $comment = ArtifactComment::query()->create([
+                'team_id' => $team->id,
+                'artifact_id' => $artifactId,
+                'parent_id' => $parentId,
+                'author_user_id' => (string) $user->id,
+                'author_name' => $user->name,
+                'body' => trim($validated['body']),
+            ]);
+
+            app(ArtifactEventFeed::class)->appendInCurrentTransaction(
+                team: $team,
+                eventId: (string) Str::uuid(),
+                eventType: 'comment.created',
+                artifactId: $artifactId,
+                actorId: "user:{$user->id}",
+                payload: [
+                    'artifact_id' => $artifactId,
+                    'comment_id' => $comment->id,
+                    'parent_id' => $comment->parent_id,
+                ],
+                occurredAt: $comment->created_at ?? now(),
+            );
+        });
 
         return redirect()->route('artifacts.show', ['artifactId' => $artifactId]);
     }
@@ -533,10 +551,28 @@ final class ArtifactViewerController extends Controller
         $root = $comment->parent_id !== null ? ArtifactComment::query()->where('team_id', $team->id)->where('artifact_id', $artifactId)->find($comment->parent_id) ?? $comment : $comment;
         $resolve = $request->boolean('resolved', true);
 
-        $root->forceFill([
-            'resolved_at' => $resolve ? now() : null,
-            'resolved_by' => $resolve ? (string) $user->id : null,
-        ])->save();
+        $alreadyResolved = $root->resolved_at !== null;
+        if ($resolve !== $alreadyResolved) {
+            DB::transaction(function () use ($root, $resolve, $user, $team, $artifactId): void {
+                $root->forceFill([
+                    'resolved_at' => $resolve ? now() : null,
+                    'resolved_by' => $resolve ? (string) $user->id : null,
+                ])->save();
+
+                app(ArtifactEventFeed::class)->appendInCurrentTransaction(
+                    team: $team,
+                    eventId: (string) Str::uuid(),
+                    eventType: 'comment.resolved',
+                    artifactId: $artifactId,
+                    actorId: "user:{$user->id}",
+                    payload: [
+                        'artifact_id' => $artifactId,
+                        'comment_id' => $root->id,
+                        'resolved' => $resolve,
+                    ],
+                );
+            });
+        }
 
         return redirect()->route('artifacts.show', ['artifactId' => $artifactId]);
     }

@@ -39,7 +39,7 @@ final class ArtifactPublisher
     ) {}
 
     /**
-     * @return array{id: string, artifact_type: string, tier: mixed, url: mixed, sharing: ?string, version: int, created: bool, title: ?string, organization: string, collection_id?: int, collection?: string}
+     * @return array{id: string, artifact_type: string, tier: mixed, url: mixed, sharing: ?string, version: int, created: bool, title: ?string, organization: string, collection_id?: int, collection?: string, handoff_version?: int}
      *
      * @throws PublishFailedException
      */
@@ -145,6 +145,9 @@ final class ArtifactPublisher
                         $payload['remove'] = $command->remove;
                     }
                 }
+                if ($command->handoffFence !== null) {
+                    $payload['handoff_fence'] = $command->handoffFence;
+                }
             }
 
             if (! $versionPublish) {
@@ -164,6 +167,7 @@ final class ArtifactPublisher
                 $payload,
             );
 
+            $uploadedHandoffVersion = null;
             if ($created->successful()) {
                 $uploaded = [];
                 foreach ((array) $created->json('missing_files', []) as $missing) {
@@ -183,10 +187,26 @@ final class ArtifactPublisher
                         ->withBody($file['bytes'], $file['content_type'])
                         ->put($uploadUrl);
 
+                    if ($upload->successful()) {
+                        $hvHeader = $upload->header('X-Artfct-Handoff-Version');
+                        $hvJson = $upload->json('handoff_version');
+                        if (is_numeric($hvHeader)) {
+                            $uploadedHandoffVersion = (int) $hvHeader;
+                        } elseif (is_numeric($hvJson)) {
+                            $uploadedHandoffVersion = (int) $hvJson;
+                        }
+                    }
+
                     if (! $upload->successful()) {
+                        if ($versionPublish && $upload->status() === 401 && $upload->json('error.code') === 'actor_id_required') {
+                            $this->fail($command, 'actor_id_required', (string) ($upload->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), false, null, [], $artifactIdInput);
+                        }
                         if ($versionPublish && $upload->status() === 409) {
                             $errorCode = $upload->json('error.code');
                             $details = is_array($upload->json('error.details')) ? $upload->json('error.details') : [];
+                            if ($errorCode === 'claim_fenced') {
+                                $this->fail($command, 'claim_fenced', (string) ($upload->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), false, null, $details, $artifactIdInput);
+                            }
                             if ($errorCode === 'stale_base') {
                                 $liveVersion = (int) ($details['live_version'] ?? 0);
                                 if ($command->baseVersion !== null) {
@@ -241,9 +261,20 @@ final class ArtifactPublisher
             $this->fail($command, 'artifact_not_found', 'That artifact was not found in the authenticated workspace.', false, null, [], $artifactIdInput);
         }
 
+        if ($versionPublish && $created->status() === 401 && $created->json('error.code') === 'actor_id_required') {
+            $this->fail($command, 'actor_id_required', (string) ($created->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), false, null, [], $artifactIdInput);
+        }
+
+        if ($versionPublish && $created->status() === 422 && $created->json('error.code') === 'immutable_collection_protection') {
+            $this->fail($command, 'immutable_collection_protection', (string) ($created->json('error.message') ?? 'A protected_handoffs collection cannot be removed or downgraded.'), false, null, [], $artifactIdInput);
+        }
+
         if ($versionPublish && $created->status() === 409) {
             $errorCode = $created->json('error.code');
             $details = is_array($created->json('error.details')) ? $created->json('error.details') : [];
+            if ($errorCode === 'claim_fenced') {
+                $this->fail($command, 'claim_fenced', (string) ($created->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), false, null, $details, $artifactIdInput);
+            }
             if ($errorCode === 'stale_base') {
                 $liveVersion = (int) ($details['live_version'] ?? 0);
                 $baseVersion = (int) ($command->baseVersion ?? 0);
@@ -321,6 +352,13 @@ final class ArtifactPublisher
             'title' => $this->publishedTitle($command, $created),
             'organization' => $team->slug,
         ];
+
+        $handoffVersion = $created->json('handoff_version');
+        if (is_numeric($handoffVersion)) {
+            $result['handoff_version'] = (int) $handoffVersion;
+        } elseif ($uploadedHandoffVersion !== null) {
+            $result['handoff_version'] = $uploadedHandoffVersion;
+        }
 
         if ($command->collection instanceof Collection) {
             try {

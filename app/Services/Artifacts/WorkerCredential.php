@@ -29,6 +29,6 @@ final class WorkerCredential
             throw new HttpResponseException(response()->json(['error' => 'Forbidden'], 403));
         }
 
-        return OrgJwtService::default()->mintFor($orgSlug, (string) $user->id, $role)['token'];
+        return OrgJwtService::default()->mintFor($orgSlug, (string) $user->id, $role, actorId: "user:{$user->id}")['token'];
     }
 }

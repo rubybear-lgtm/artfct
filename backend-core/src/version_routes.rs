@@ -15,6 +15,8 @@ pub(crate) struct ArtifactVersionResponse {
     pub(crate) tier: ArtifactTier,
     pub(crate) sharing: Sharing,
     pub(crate) title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) handoff_version: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,6 +156,7 @@ pub(crate) fn build_version_response(
         tier,
         sharing,
         title: title.map(str::to_string),
+        handoff_version: None,
     }
 }
 
@@ -783,13 +786,26 @@ async fn create_version<E: EngineEnv>(
         );
     }
     let db_key_in_request = raw.pointer("/manifest/db").is_some();
+    let previous_db =
+        crate::artifact_db_routes::current_db_manifest(storage.database, &artifact.row_id).await?;
     let (manifest, bundle_hash) = if db_key_in_request {
+        if let Err(collection) = crate::artifact_db::check_protected_handoffs_immutable(
+            previous_db.as_ref(),
+            manifest.db.as_ref(),
+        ) {
+            return EngineResponse::from_json(
+                &serde_json::json!({
+                    "error": {
+                        "code": "immutable_collection_protection",
+                        "message": format!("Collection `{collection}` has protected_handoffs enabled and cannot be removed or downgraded."),
+                    }
+                }),
+                422,
+            );
+        }
         (manifest, bundle_hash)
     } else {
-        let previous =
-            crate::artifact_db_routes::current_db_manifest(storage.database, &artifact.row_id)
-                .await?;
-        match crate::artifact_db::db_for_version(false, manifest.db.clone(), previous) {
+        match crate::artifact_db::db_for_version(false, manifest.db.clone(), previous_db) {
             Some(db) => {
                 let mut carried = manifest;
                 carried.db = Some(db);
@@ -799,6 +815,21 @@ async fn create_version<E: EngineEnv>(
             None => (manifest, bundle_hash),
         }
     };
+    let handoff_fence = match crate::handoff_routes::parse_handoff_fence(raw.get("handoff_fence")) {
+        Ok(fence) => fence,
+        Err(message) => {
+            return json_error(ErrorCode::ValidationFailed, message, 422);
+        }
+    };
+    if handoff_fence.is_some() {
+        if let Err(refusal) = crate::auth::require_actor_id(&credential)? {
+            return Ok(refusal);
+        }
+    }
+    let handoff_fence_json = handoff_fence
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
     // Omitted `base_version` remains allowed on direct Worker REST for
     // backwards compatibility; when supplied, it is enforced atomically inside
     // the artifact lock below, and the MCP layer requires it whenever
@@ -886,6 +917,13 @@ async fn create_version<E: EngineEnv>(
         let locked_tier = sharing::honoured_tier(env, locked_artifact.tier.clone());
         let locked_sharing = Sharing::from_tier(&locked_tier);
         let live_version = locked_artifact.current_version.max(1) as u32;
+        if let Some(fence) = handoff_fence.as_ref() {
+            if let Some(cached) =
+                crate::handoff_routes::check_fence_idempotency(env, &credential, fence).await?
+            {
+                return Ok(cached);
+            }
+        }
         let expected_base_version = requested_base_version.or(patch_base_version);
         if let Some(base_version) = requested_base_version {
             if base_version != live_version {
@@ -990,7 +1028,7 @@ async fn create_version<E: EngineEnv>(
                 .bind_str(&credential.user_id)
                 .bind_str(&now),
             SqlStatement::new(
-                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from, expected_base_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from, expected_base_version, handoff_fence_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
             )
             .bind_str(&version_id)
             .bind_str(&artifact.row_id)
@@ -1007,7 +1045,8 @@ async fn create_version<E: EngineEnv>(
             .bind_opt_str(commit_sha)
             .bind_str(&provenance_json)
             .bind_opt_str(expires_opt)
-            .bind_opt_i64(expected_base_version.map(|value| value as i64)),
+            .bind_opt_i64(expected_base_version.map(|value| value as i64))
+            .bind_opt_str(handoff_fence_json.as_deref()),
         ];
         if let Some(condition) = cross_org_write_guard(same_org) {
             statements.insert(0, cross_org_guard_statement(&artifact.row_id, &now, condition));
@@ -1038,6 +1077,43 @@ async fn create_version<E: EngineEnv>(
             }
         }
         let locked_response_tier = tier_from_database(&locked_tier);
+        let mut response_handoff_version: Option<u64> = None;
+        if let Some(ref fence) = handoff_fence {
+            let prep = crate::handoff_routes::prepare_fenced_commit(
+                env,
+                &credential,
+                fence,
+                artifact_id,
+                live_version,
+                version,
+                |handoff_version| {
+                    let mut body = build_version_response(
+                        artifact_id,
+                        &base_url,
+                        version,
+                        false,
+                        Vec::new(),
+                        locked_response_tier,
+                        locked_sharing,
+                        title.as_deref(),
+                    );
+                    body.handoff_version = Some(handoff_version);
+                    serde_json::to_value(body).unwrap_or(Value::Null)
+                },
+                Utc::now(),
+            )
+            .await?;
+            match prep {
+                crate::handoff_routes::FencePreparation::Cached(resp)
+                | crate::handoff_routes::FencePreparation::Refused(resp) => return Ok(resp),
+                crate::handoff_routes::FencePreparation::Ready(prepared) => {
+                    if missing_files.is_empty() {
+                        response_handoff_version = Some(prepared.handoff_version);
+                        statements.extend(prepared.statements);
+                    }
+                }
+            }
+        }
         if missing_files.is_empty() {
             statements.extend(promotion_statements(
                 &artifact.row_id,
@@ -1048,11 +1124,25 @@ async fn create_version<E: EngineEnv>(
                 !same_org,
                 expected_base_version,
             ));
+            let outbox_now = events::now_utc_iso_millis();
+            statements.push(outbox_artifact_version_created_statement(
+                &artifact_org,
+                artifact_id,
+                version,
+                locked_response_tier,
+                &credential.org_id,
+                &credential.user_id,
+                credential.actor_id.as_deref(),
+                &outbox_now,
+            ));
         }
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+            }
+            if crate::handoff_routes::is_handoff_fence_guard_violation(&message) {
+                return crate::handoff_routes::claim_fenced_error_response();
             }
             if let Some(expected) = expected_base_version {
                 if is_stale_base_guard_violation(&message) {
@@ -1082,30 +1172,20 @@ async fn create_version<E: EngineEnv>(
             return Err(EngineError::new(message));
         }
         if missing_files.is_empty() {
-            emit_artifact_version_created(
-                env,
-                &artifact_org,
-                artifact_id,
-                version,
-                locked_response_tier,
-                &credential.org_id,
-                &credential.user_id,
-            );
+            env.events().wake_outbox();
         }
-        JsonResponseDefinition::json(
-            build_version_response(
-                artifact_id,
-                &base_url,
-                version,
-                false,
-                missing_files,
-                locked_response_tier,
-                locked_sharing,
-                title.as_deref(),
-            ),
-            201,
-        )
-        .into_response()
+        let mut response_body = build_version_response(
+            artifact_id,
+            &base_url,
+            version,
+            false,
+            missing_files,
+            locked_response_tier,
+            locked_sharing,
+            title.as_deref(),
+        );
+        response_body.handoff_version = response_handoff_version;
+        JsonResponseDefinition::json(response_body, 201).into_response()
     }
     .await;
     let release_result = storage.release_content_locks(&locks).await;
@@ -1206,6 +1286,35 @@ async fn restore_version<E: EngineEnv>(
         else {
             return json_error(ErrorCode::VersionNotFound, "Version not found.", 404);
         };
+        #[derive(Deserialize)]
+        struct CurrentManifestRow {
+            manifest: String,
+        }
+        if let Some(current_row) = storage
+            .database
+            .query_first::<CurrentManifestRow>(
+                SqlStatement::new("SELECT manifest FROM artifacts WHERE row_id = ?")
+                    .bind_str(&artifact.row_id),
+            )
+            .await?
+        {
+            let current_db = crate::artifact_db::declared_db(&current_row.manifest);
+            let restored_db = crate::artifact_db::declared_db(&source.manifest);
+            if let Err(collection) = crate::artifact_db::check_protected_handoffs_immutable(
+                current_db.as_ref(),
+                restored_db.as_ref(),
+            ) {
+                return EngineResponse::from_json(
+                    &serde_json::json!({
+                        "error": {
+                            "code": "immutable_collection_protection",
+                            "message": format!("Collection `{collection}` has `protected_handoffs: true` and cannot be removed or downgraded by restoring an older version."),
+                        }
+                    }),
+                    422,
+                );
+            }
+        }
         if source.content_hash == artifact.content_hash {
             return JsonResponseDefinition::json(
                 build_version_response(
@@ -1283,6 +1392,17 @@ async fn restore_version<E: EngineEnv>(
             !same_org,
             None,
         ));
+        let outbox_now = events::now_utc_iso_millis();
+        statements.push(outbox_artifact_version_created_statement(
+            &artifact_org,
+            artifact_id,
+            version,
+            tier,
+            &credential.org_id,
+            &credential.user_id,
+            credential.actor_id.as_deref(),
+            &outbox_now,
+        ));
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
@@ -1297,15 +1417,7 @@ async fn restore_version<E: EngineEnv>(
             }
             return Err(EngineError::new(message));
         }
-        emit_artifact_version_created(
-            env,
-            &artifact_org,
-            artifact_id,
-            version,
-            tier,
-            &credential.org_id,
-            &credential.user_id,
-        );
+        env.events().wake_outbox();
         JsonResponseDefinition::json(
             build_version_response(
                 artifact_id,

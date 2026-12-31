@@ -81,6 +81,11 @@ final class EditArtifactTool extends Tool
             'model' => ['nullable', 'string', 'max:100'],
             'expected_sharing' => ['nullable', 'string', 'in:private,team,public'],
             'expected_title' => ['nullable', 'string', 'max:200'],
+            'handoff_fence' => ['nullable', 'array'],
+            'handoff_fence.board_id' => ['required_with:handoff_fence', 'string', 'max:128'],
+            'handoff_fence.doc_id' => ['required_with:handoff_fence', 'string', 'max:128'],
+            'handoff_fence.claim_id' => ['required_with:handoff_fence', 'string', 'max:128'],
+            'handoff_fence.idempotency_key' => ['required_with:handoff_fence', 'string', 'min:1', 'max:128'],
         ]);
 
         $artifactId = $validated['artifact_id'];
@@ -118,6 +123,12 @@ final class EditArtifactTool extends Tool
                 expectedSharing: $validated['expected_sharing'] ?? null,
                 expectedTitle: $validated['expected_title'] ?? null,
                 requirePublicConfirmation: $strictWriteGuards,
+                handoffFence: isset($validated['handoff_fence']) ? [
+                    'board_id' => (string) $validated['handoff_fence']['board_id'],
+                    'doc_id' => (string) $validated['handoff_fence']['doc_id'],
+                    'claim_id' => (string) $validated['handoff_fence']['claim_id'],
+                    'idempotency_key' => (string) $validated['handoff_fence']['idempotency_key'],
+                ] : null,
             );
         } catch (PublishFailedException $exception) {
             $telemetry->record('edit_artifact', $exception->errorCode, $startedAt, $exception->artifactId);
@@ -152,6 +163,10 @@ final class EditArtifactTool extends Tool
             'organization_name' => $team->name,
         ];
 
+        if (($edited['handoff_version'] ?? null) !== null) {
+            $result['handoff_version'] = $edited['handoff_version'];
+        }
+
         $warnings = ArtifactContentWarnings::for([[
             'path' => $edited['path'],
             'bytes' => $edited['content'],
@@ -182,6 +197,12 @@ final class EditArtifactTool extends Tool
             'model' => $schema->string()->max(100)->description('Optional model name for provenance.')->nullable(),
             'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Pass `"public"` to confirm editing a live `public` artifact (required when strict write guards are enabled).')->nullable(),
             'expected_title' => $schema->string()->max(200)->description('Optional with `expected_sharing: "public"`: confirms the live public artifact title matches before editing.')->nullable(),
+            'handoff_fence' => $schema->object([
+                'board_id' => $schema->string()->required(),
+                'doc_id' => $schema->string()->required(),
+                'claim_id' => $schema->string()->required(),
+                'idempotency_key' => $schema->string()->required(),
+            ])->description('Optional atomic handoff claim fence. Verifies your active claim and records result_version in the same transaction.')->nullable(),
         ];
     }
 }

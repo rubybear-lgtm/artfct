@@ -67,18 +67,30 @@ class CreateBotTeammate
                 return ['bot' => $bot, 'token' => null, 'org_token' => null, 'expires_at' => null];
             }
 
-            $minted = OrgJwtService::default()->mint($team, $bot, TeamRole::Member, $ttlSeconds, $scopes);
-
             $connection = new McpConnection;
             $connection->forceFill([
                 'public_id' => (string) Str::uuid(),
-                'credential_jti' => $minted['jti'],
+                'credential_jti' => (string) Str::uuid(),
                 'team_id' => $team->id,
                 'user_id' => $bot->id,
                 'name' => $name,
                 'client_name' => $name,
                 'transport' => 'streamable-http',
                 'scopes' => $scopes,
+                'expires_at' => now()->addSeconds($ttlSeconds),
+            ])->save();
+
+            $minted = OrgJwtService::default()->mint(
+                $team,
+                $bot,
+                TeamRole::Member,
+                $ttlSeconds,
+                $scopes,
+                actorId: "conn:{$connection->id}",
+            );
+
+            $connection->forceFill([
+                'credential_jti' => $minted['jti'],
                 'expires_at' => $minted['expires_at'],
             ])->save();
 

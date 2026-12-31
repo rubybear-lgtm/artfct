@@ -30,6 +30,7 @@ async fn main() {
     let db = PgSqlDb::new(pool.clone());
     let auth = PgAuthStore::new(pool);
     let env = ServerEnv::from_process_env(db, blobs, auth);
+    let _outbox_worker = env.spawn_outbox_worker();
     let app = build_router(env.clone());
 
     tracing::info!(addr = %bind_addr, "artfct-server listening");
