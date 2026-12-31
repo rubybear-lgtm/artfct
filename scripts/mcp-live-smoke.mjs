@@ -76,6 +76,7 @@ const supportedTools = new Set([
     'read_plugin_settings',
     'update_plugin_settings',
     'search_artifact_mentions',
+    'list_events',
 ]);
 
 // Set where the artifact-db feature is on for both organizations.
@@ -89,6 +90,12 @@ const databaseTools = new Set(
               'db_update',
               'db_delete',
               'db_batch',
+              'handoff_open',
+              'handoff_claim',
+              'handoff_renew',
+              'handoff_release',
+              'handoff_complete',
+              'handoff_takeover',
           ]
         : [],
 );

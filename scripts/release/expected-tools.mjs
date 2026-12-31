@@ -26,9 +26,9 @@ function readMcpToolNames(serverPath) {
         throw new Error(`Could not find $tools array in ${serverPath}`);
     }
 
-    const classNames = [...toolsBlock[1].matchAll(/([A-Za-z0-9_]+)::class/g)].map(
-        (match) => match[1],
-    );
+    const classNames = [
+        ...toolsBlock[1].matchAll(/([A-Za-z0-9_]+)::class/g),
+    ].map((match) => match[1]);
 
     if (classNames.length === 0) {
         throw new Error(`No tool classes found in ${serverPath}`);
@@ -48,9 +48,14 @@ function readMcpToolNames(serverPath) {
             throw new Error(`Missing #[Name('…')] on ${toolPath}`);
         }
 
-        // A feature-flagged tool (FeatureFlaggedTool, or DatabaseTool which
-        // extends it) is listed only for teams the feature is released to.
-        if (/extends\s+(FeatureFlaggedTool|DatabaseTool)\b/.test(toolSource)) {
+        // A feature-flagged tool (FeatureFlaggedTool, or DatabaseTool and
+        // HandoffTool which extend it) is listed only for teams the feature
+        // is released to.
+        if (
+            /extends\s+(FeatureFlaggedTool|DatabaseTool|HandoffTool)\b/.test(
+                toolSource,
+            )
+        ) {
             flagged.push(named[1]);
         } else {
             base.push(named[1]);
