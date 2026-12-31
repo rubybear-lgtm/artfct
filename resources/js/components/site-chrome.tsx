@@ -31,7 +31,7 @@ export function useAccountNav(): {
         return {
             isAuthenticated: false,
             accountLabel: 'Start your 90-day free trial',
-            accountUrl: login.url(),
+            accountUrl: login.url({ query: { screen_hint: 'sign-up' } }),
         };
     }
 
@@ -159,9 +159,6 @@ export function SiteHeader({ active }: { active?: SiteSection }) {
                     <Link
                         href={accountUrl}
                         data-testid="site-account-cta"
-                        data-content-cta={
-                            isAuthenticated ? undefined : 'signup'
-                        }
                         className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-all duration-150 hover:-translate-y-[1px] hover:bg-primary-deep hover:shadow-[0_8px_20px_color-mix(in_srgb,var(--accent)_22%,transparent)]"
                     >
                         {accountLabel}

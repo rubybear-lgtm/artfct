@@ -478,8 +478,6 @@ export function captureContentCtaClicked(properties: {
 
 /**
  * Capture content_cta_clicked for connect / signup / GitHub links under root.
- * The trial button shares its /login URL with "Sign in", so it is marked with
- * data-content-cta="signup" instead of being recognized by its address.
  * Returns an unsubscribe function.
  */
 export function bindContentCtaTracking(
@@ -505,10 +503,7 @@ export function bindContentCtaTracking(
             return;
         }
 
-        const kind =
-            anchor.dataset.contentCta === 'signup'
-                ? 'signup'
-                : classifyContentCtaHref(href, pageOrigin);
+        const kind = classifyContentCtaHref(href, pageOrigin);
 
         if (kind === null) {
             return;
