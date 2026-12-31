@@ -109,7 +109,7 @@ function renderStepText(text: string): ReactNode[] {
         index % 2 === 1 ? (
             <code
                 key={index}
-                className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.88em] text-foreground"
+                className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.88em] break-words text-foreground"
             >
                 {part}
             </code>
