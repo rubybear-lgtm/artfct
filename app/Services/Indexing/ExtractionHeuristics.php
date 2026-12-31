@@ -53,7 +53,7 @@ final class ExtractionHeuristics
             $title = self::titleFromMarkdown($html);
             $headings = self::headingsFromMarkdown($html);
         } else {
-            $text = self::visibleText($html);
+            $text = self::appendSearchMeta(self::visibleText($html), $html);
             $title = self::titleFromHtml($html);
             $headings = self::headingsFromHtml($html);
         }
@@ -97,6 +97,63 @@ final class ExtractionHeuristics
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Appends `<meta name="artfct:search">` text after extraction (and after
+     * `needsRender` has already been decided on real body text) so hydration
+     * shells still render and rendered pages retain search metadata.
+     */
+    public static function appendSearchMeta(string $text, string $html): string
+    {
+        $searchMeta = self::metaContent($html, 'artfct:search');
+        if ($searchMeta === null || str_contains($text, $searchMeta)) {
+            return $text;
+        }
+
+        return trim($text === '' ? $searchMeta : $text."\n".$searchMeta);
+    }
+
+    /**
+     * Extracts the `content` attribute of a `<meta name="$name" content="...">`
+     * tag regardless of attribute order. Strips comments/script/style first,
+     * skips Markdown documents, and parses attributes quote-aware so values
+     * containing `>` (such as `4% -> 2%`) are preserved.
+     */
+    public static function metaContent(string $html, string $name): ?string
+    {
+        if (self::looksLikeMarkdown($html)) {
+            return null;
+        }
+
+        $clean = self::withoutNonVisible($html);
+        if (preg_match_all('/<meta\b((?:"[^"]*"|\'[^\']*\'|[^>"\'])*)>/i', $clean, $matches) === 0) {
+            return null;
+        }
+
+        $target = strtolower($name);
+        foreach ($matches[1] as $attrs) {
+            if (preg_match('/\bname\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $attrs, $nameMatch) !== 1) {
+                continue;
+            }
+            $foundName = strtolower(trim($nameMatch[1] ?: ($nameMatch[2] ?: ($nameMatch[3] ?? ''))));
+            if ($foundName !== $target) {
+                continue;
+            }
+            if (preg_match('/\bcontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $attrs, $contentMatch) !== 1) {
+                continue;
+            }
+            $raw = $contentMatch[1] !== '' ? $contentMatch[1] : ($contentMatch[2] ?? '');
+            if (! mb_check_encoding($raw, 'UTF-8')) {
+                continue;
+            }
+            $decoded = trim(preg_replace('/\s+/', ' ', html_entity_decode($raw, ENT_QUOTES | ENT_HTML5)) ?? $raw);
+            if ($decoded !== '' && mb_check_encoding($decoded, 'UTF-8')) {
+                return $decoded;
+            }
+        }
+
+        return null;
     }
 
     /**

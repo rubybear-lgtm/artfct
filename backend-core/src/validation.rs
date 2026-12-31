@@ -49,6 +49,10 @@ pub(crate) fn normalized_content_type(value: &str) -> String {
             | "application/javascript"
             | "application/json"
             | "application/wasm"
+            | "text/csv"
+            | "text/csv; charset=utf-8"
+            | "text/plain"
+            | "text/plain; charset=utf-8"
             | "image/svg+xml"
             | "image/png"
             | "image/jpeg"
@@ -239,4 +243,29 @@ pub(crate) fn coalesce_clipped_text(
     previous: Option<&str>,
 ) -> Option<String> {
     clipped_text(request_value, max).or_else(|| previous.map(str::to_string))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized_content_type;
+
+    #[test]
+    fn normalized_content_type_preserves_csv_and_plain_text() {
+        for allowed in [
+            "text/csv",
+            "text/csv; charset=utf-8",
+            "text/plain",
+            "text/plain; charset=utf-8",
+        ] {
+            assert_eq!(normalized_content_type(allowed), allowed);
+        }
+        assert_eq!(
+            normalized_content_type("TEXT/CSV; CHARSET=UTF-8"),
+            "text/csv; charset=utf-8"
+        );
+        assert_eq!(
+            normalized_content_type("text/csv; charset=latin1"),
+            "application/octet-stream"
+        );
+    }
 }

@@ -72,6 +72,15 @@ pub(crate) fn manifest_with_file(
     Some(edited)
 }
 
+pub(crate) fn validate_edited_file_syntax(path: &str, content: &str) -> Result<(), String> {
+    if path.to_ascii_lowercase().ends_with(".json") {
+        let stripped = content.strip_prefix('\u{feff}').unwrap_or(content);
+        serde_json::from_str::<serde::de::IgnoredAny>(stripped)
+            .map_err(|error| format!("Edited JSON file `{path}` is not valid JSON: {error}"))?;
+    }
+    Ok(())
+}
+
 fn parse_suffixed_path<'a>(path: &'a str, suffix: &str) -> Option<&'a str> {
     let id = path.strip_prefix("/v1/artifacts/")?.strip_suffix(suffix)?;
     store::is_permanent_id(id).then_some(id)
@@ -438,6 +447,9 @@ pub(crate) async fn post_edits<E: EngineEnv>(
         Ok(edited) => edited,
         Err(failure) => return edit_failure_response(failure),
     };
+    if let Err(message) = validate_edited_file_syntax(&file.path, &edited) {
+        return json_error(ErrorCode::ValidationFailed, &message, 422);
+    }
     let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
     if edited == source {
         return JsonResponseDefinition::json(
@@ -795,5 +807,31 @@ mod tests {
         assert!(sqlite.contains("MAX(current_version, 1) = 2"));
         let pg = edit_write_guard(SqlDialect::Postgres, 2, "public", "edit");
         assert!(pg.contains("GREATEST(current_version, 1) = 2"));
+    }
+
+    #[test]
+    fn json_edits_fail_closed_when_result_is_malformed() {
+        assert!(validate_edited_file_syntax("data.json", r#"{"ok":true}"#).is_ok());
+        assert!(
+            validate_edited_file_syntax("data.json", "\u{feff}{\"status\":\"closed\"}").is_ok()
+        );
+        let deep = format!("{}{}", "[".repeat(130), "]".repeat(130));
+        assert!(
+            validate_edited_file_syntax("data.json", &deep).is_ok(),
+            "deeply nested JSON should be accepted without materialising Value"
+        );
+        assert!(
+            validate_edited_file_syntax("data.json", r#"{"s":"\ud83d"}"#).is_ok(),
+            "lone surrogate escape should be accepted like JSON.parse"
+        );
+        assert!(
+            validate_edited_file_syntax("data.json", r#"{"n":1e400}"#).is_ok(),
+            "large exponent number should be accepted like JSON.parse"
+        );
+        assert!(validate_edited_file_syntax("nested/DATA.JSON", r#"{"broken": }"#).is_err());
+        assert!(validate_edited_file_syntax("data.json", r#"[1,2"#).is_err());
+        assert!(validate_edited_file_syntax("data.json", r#"[1,2,]"#).is_err());
+        assert!(validate_edited_file_syntax("data.json", r#"{"a":1} trailing"#).is_err());
+        assert!(validate_edited_file_syntax("index.html", "<div>not json</div>").is_ok());
     }
 }
