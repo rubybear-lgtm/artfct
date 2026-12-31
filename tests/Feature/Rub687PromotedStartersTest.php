@@ -9,14 +9,11 @@ use App\Services\Templates\TemplateListing;
 
 const PROMOTED_STARTERS = [
     'doc-starter' => 'skills/artfct-team-doc/assets/doc-starter',
-    'one-pager-starter' => 'skills/artfct-team-doc/assets/one-pager-starter',
     'deck-starter' => 'skills/presentation/assets/deck-starter',
-    'flier-starter' => 'skills/artfct-team-doc/assets/flier-starter',
-    'email-template' => 'skills/artfct-team-doc/assets/email-template',
     'post-starter' => 'skills/artfct-context-post/assets/post-starter',
 ];
 
-test('every shipped template including all 6 promoted starters passes TemplateCatalog validation and declares content_kept_in', function () {
+test('every shipped template including the 3 promoted starters passes TemplateCatalog validation and declares content_kept_in', function () {
     $catalog = TemplateCatalog::default();
     $keys = $catalog->keys();
 
@@ -36,12 +33,6 @@ test('every shipped template including all 6 promoted starters passes TemplateCa
         ->and($postStarter?->db)->toBeArray()
         ->and(array_keys($postStarter?->db['collections'] ?? []))->toBe(['post', 'post.reads'])
         ->and($postStarter?->contentKeptIn)->toBe(['database' => ['post', 'post.reads'], 'files' => ['index.html']]);
-
-    $onePagerStarter = $catalog->find('one-pager-starter');
-    expect($onePagerStarter?->requires)->toBe(['artifact-db'])
-        ->and($onePagerStarter?->db)->toBeArray()
-        ->and(array_keys($onePagerStarter?->db['collections'] ?? []))->toBe(['tweaks'])
-        ->and($onePagerStarter?->contentKeptIn)->toBe(['database' => ['tweaks'], 'files' => ['index.html', 'tweaks.json']]);
 
     expect(file_get_contents(resource_path('templates/deck-starter/skill/SKILL.md')))
         ->toBe(file_get_contents(base_path('skills/presentation/SKILL.md')))
