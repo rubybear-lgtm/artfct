@@ -57,7 +57,7 @@ final class ArtifactPublisher
         foreach ($files as $file) {
             $totalBytes += strlen($file['bytes']);
         }
-        $entryBytes = $files[$entrypoint]['bytes'];
+        $entryBytes = $files[$entrypoint]['bytes'] ?? '';
         $typeSourceBytes = $entryBytes;
 
         if (! PlanGate::canPublish($team)) {
@@ -133,6 +133,13 @@ final class ArtifactPublisher
 
             // A new version keeps the artifact's existing sharing, so those
             // fields are deliberately absent from a version request.
+            if ($versionPublish && $command->mode === 'patch') {
+                $payload['mode'] = 'patch';
+                if ($command->remove !== []) {
+                    $payload['remove'] = $command->remove;
+                }
+            }
+
             if (! $versionPublish) {
                 $payload = [
                     'mode' => 'permanent',
@@ -159,11 +166,37 @@ final class ArtifactPublisher
                     }
                     $uploaded[$missing] = true;
 
+                    $uploadUrl = $baseUrl.'/v1/artifacts/'.$created->json('id').'/files/'.$missing;
+                    $createdVersion = (int) $created->json('version');
+                    if ($versionPublish && $createdVersion > 1) {
+                        $uploadUrl .= '?version='.$createdVersion;
+                    }
+
                     $upload = Http::withToken($token)
                         ->withBody($file['bytes'], $file['content_type'])
-                        ->put($baseUrl.'/v1/artifacts/'.$created->json('id').'/files/'.$missing);
+                        ->put($uploadUrl);
 
                     if (! $upload->successful()) {
+                        if ($versionPublish && $upload->status() === 409) {
+                            $errorCode = $upload->json('error.code');
+                            $details = is_array($upload->json('error.details')) ? $upload->json('error.details') : [];
+                            if ($errorCode === 'stale_base') {
+                                $liveVersion = (int) ($details['live_version'] ?? 0);
+                                if ($command->baseVersion !== null) {
+                                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                                        'artifact_id' => $artifactIdInput,
+                                        'base_version' => $command->baseVersion,
+                                        'live_version' => $liveVersion,
+                                        'current_version' => $liveVersion,
+                                    ], $artifactIdInput);
+                                }
+
+                                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, [], $artifactIdInput);
+                            }
+
+                            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $artifactIdInput);
+                        }
+
                         $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content.', true, null, [], (string) $created->json('id'));
                     }
                 }
@@ -220,14 +253,20 @@ final class ArtifactPublisher
         $this->telemetry($command, 'success', $artifactId);
         // Daily quota: new artifacts always count. Version publishes count only
         // when the Worker wrote a new version (HTTP 201); identical-content
-        // no-ops return 200 and must not burn the cap.
+        // no-ops return 200 and must not burn the cap. In patch mode the
+        // request only holds partial files (or none for remove-only patches),
+        // so fingerprint the resulting version id to prevent bypassing the cap.
+        $accountingFiles = $command->mode === 'patch' && $created->status() === 201
+            ? [['path' => '__patch_version__', 'sha256' => hash('sha256', "patch:{$artifactId}:v{$version}")]]
+            : array_values($files);
+
         $this->accounting->record(
             team: $team,
             actor: $actor,
             artifactId: $artifactId,
             version: $version,
             created: $wasCreated,
-            files: array_values($files),
+            files: $accountingFiles,
             countsTowardDaily: ! $versionPublish || $created->status() === 201,
             source: $command->source,
             clientName: $command->clientName,
@@ -235,7 +274,13 @@ final class ArtifactPublisher
             userAgent: $command->userAgent,
         );
 
-        $artifactType = $this->types->record($team, $artifactId, $typeSourceBytes, $command->declaredType);
+        $artifactType = $this->types->record(
+            $team,
+            $artifactId,
+            $typeSourceBytes,
+            $command->declaredType,
+            keepExistingWhenEmpty: $command->mode === 'patch',
+        );
 
         $result = [
             'id' => $artifactId,

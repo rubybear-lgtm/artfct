@@ -191,47 +191,69 @@ pub(crate) fn promotion_statements(
     current_version: u32,
     updated_at: &str,
     require_public_edit: bool,
+    expected_base_version: Option<u32>,
 ) -> Vec<SqlStatement> {
     let clear_expiry =
         SqlStatement::new("UPDATE artifact_versions SET expires_at = NULL WHERE id = ?")
             .bind_str(version_id);
-    if !should_promote(version, current_version) {
+    if expected_base_version.is_none() && !should_promote(version, current_version) {
         return vec![clear_expiry];
     }
-    let guard = if require_public_edit {
-        " AND tier = 'public' AND edit_access = 'edit'"
-    } else {
-        ""
-    };
+    let mut guard = String::new();
+    if require_public_edit {
+        guard.push_str(" AND tier = 'public' AND edit_access = 'edit'");
+    }
+    if expected_base_version.is_some() {
+        guard.push_str(" AND current_version = ?");
+    }
     let version_i64 = version as i64;
-    vec![
-        SqlStatement::new(format!(
+    let bind_expected = |stmt: SqlStatement| -> SqlStatement {
+        if let Some(expected) = expected_base_version {
+            stmt.bind_i64(expected as i64)
+        } else {
+            stmt
+        }
+    };
+    let mut statements = Vec::with_capacity(7);
+    if let Some(expected) = expected_base_version {
+        statements.push(stale_base_guard_statement(row_id, expected));
+    }
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "DELETE FROM files WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "INSERT INTO files (artifact_row_id, path, content_hash, content_type, size_bytes) SELECT ?, vf.path, vf.content_hash, vf.content_type, vf.size_bytes FROM version_files vf WHERE vf.version_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(version_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "DELETE FROM provenance WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "INSERT INTO provenance (artifact_row_id, agent, repo_url, commit_sha, payload) SELECT ?, v.agent, v.repo_url, v.commit_sha, v.provenance FROM artifact_versions v WHERE v.id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(version_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "UPDATE artifacts SET content_hash = (SELECT content_hash FROM artifact_versions WHERE id = ?), entrypoint = (SELECT entrypoint FROM artifact_versions WHERE id = ?), manifest = (SELECT manifest FROM artifact_versions WHERE id = ?), title = (SELECT title FROM artifact_versions WHERE id = ?), description = (SELECT description FROM artifact_versions WHERE id = ?), current_version = (SELECT version FROM artifact_versions WHERE id = ?), updated_at = ? WHERE row_id = ? AND current_version < ?{guard}"
         ))
         .bind_str(version_id)
@@ -242,9 +264,10 @@ pub(crate) fn promotion_statements(
         .bind_str(version_id)
         .bind_str(updated_at)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        clear_expiry,
-    ]
+        .bind_i64(version_i64)),
+    );
+    statements.push(clear_expiry);
+    statements
 }
 
 pub(crate) async fn live_artifact<E: EngineEnv>(
@@ -283,6 +306,22 @@ pub(crate) fn is_cross_org_guard_violation(message: &str) -> bool {
         && message.contains("artifact_versions.version"))
         || (message.contains("null value in column \"version\"")
             && message.contains("artifact_versions"))
+}
+
+pub(crate) fn is_stale_base_guard_violation(message: &str) -> bool {
+    (message.contains("NOT NULL constraint failed")
+        && message.contains("artifact_versions.created_at"))
+        || (message.contains("null value in column \"created_at\"")
+            && message.contains("artifact_versions"))
+}
+
+pub(crate) fn stale_base_guard_statement(row_id: &str, expected_base: u32) -> SqlStatement {
+    SqlStatement::new(
+        "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at) SELECT 'stale-base-guard', ?, -1, NULL WHERE NOT EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version = ?)",
+    )
+    .bind_str(row_id)
+    .bind_str(row_id)
+    .bind_i64(expected_base as i64)
 }
 
 pub(crate) fn cross_org_guard_statement(row_id: &str, now: &str, condition: &str) -> SqlStatement {
@@ -439,6 +478,78 @@ async fn get_one_version<D: SqlDb, B: BlobStore>(
     JsonResponseDefinition::json(build_artifact_version(&row, current_version), 200).into_response()
 }
 
+/// Merges a partial patch (`patch_files` + `remove` paths) onto an existing
+/// version's `PermanentManifest`, returning a validated `(PermanentManifest, bundle_hash)`
+/// by reusing `validate_permanent_manifest`. Untouched files retain their exact
+/// SHA-256 hashes and metadata.
+pub(crate) fn merge_patch_manifest(
+    base: &PermanentManifest,
+    patch_files: &[Value],
+    remove: &[String],
+    entrypoint_override: Option<&str>,
+    db_override: Option<Value>,
+) -> std::result::Result<(PermanentManifest, String), ErrorCode> {
+    let mut by_path: std::collections::BTreeMap<String, Value> = base
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.clone(),
+                serde_json::json!({
+                    "path": file.path,
+                    "sha256": file.sha256,
+                    "content_type": file.content_type,
+                    "size_bytes": file.size_bytes,
+                }),
+            )
+        })
+        .collect();
+
+    for path in remove {
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.contains('\\')
+            || path
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            || crate::artifact_db::is_reserved_bundle_path(path)
+        {
+            return Err(ErrorCode::ValidationFailed);
+        }
+        by_path.remove(path);
+    }
+
+    for entry in patch_files {
+        let Some(path) = entry.get("path").and_then(Value::as_str) else {
+            return Err(ErrorCode::ValidationFailed);
+        };
+        by_path.insert(path.to_string(), entry.clone());
+    }
+
+    let entrypoint = entrypoint_override
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&base.entrypoint);
+    if !by_path.contains_key(entrypoint) {
+        return Err(ErrorCode::ValidationFailed);
+    }
+
+    let mut manifest_obj = serde_json::json!({
+        "entrypoint": entrypoint,
+        "files": by_path.into_values().collect::<Vec<_>>(),
+        "external_origins": base.external_origins,
+        "unsafe_eval": base.unsafe_eval,
+    });
+    if let Some(db) = db_override {
+        if !db.is_null() {
+            manifest_obj["db"] = db;
+        }
+    } else if let Some(existing_db) = &base.db {
+        manifest_obj["db"] = serde_json::to_value(existing_db).unwrap_or(Value::Null);
+    }
+
+    validate_permanent_manifest(&serde_json::json!({ "manifest": manifest_obj }))
+}
+
 pub(crate) async fn post_version<E: EngineEnv>(
     path: &str,
     req: &EngineRequest,
@@ -505,21 +616,51 @@ async fn create_version<E: EngineEnv>(
             );
         }
     }
-    let (manifest, bundle_hash) = match validate_permanent_manifest(&raw) {
-        Ok(value) => value,
-        Err(code) => return manifest_error_response(code),
+    let mode = match raw.get("mode").and_then(Value::as_str) {
+        None | Some("replace") => "replace",
+        Some("patch") => "patch",
+        Some(_) => {
+            return json_error(
+                ErrorCode::ValidationFailed,
+                "mode must be `replace` or `patch`.",
+                422,
+            );
+        }
     };
-    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
-    let org = credential.org_id.clone();
-    if manifest.db.is_some()
-        && !crate::artifact_db_routes::db_enabled_for_org(storage.database, env, &org).await?
-    {
+    let remove: Vec<String> = match raw.get("remove") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(path) = item.as_str() else {
+                    return json_error(
+                        ErrorCode::ValidationFailed,
+                        "`remove` entries must be path strings.",
+                        422,
+                    );
+                };
+                out.push(path.to_string());
+            }
+            out
+        }
+        Some(_) => {
+            return json_error(
+                ErrorCode::ValidationFailed,
+                "`remove` must be an array of paths.",
+                422,
+            );
+        }
+    };
+    if !remove.is_empty() && mode != "patch" {
         return json_error(
-            ErrorCode::Forbidden,
-            "Artifact databases are not enabled for this team.",
-            403,
+            ErrorCode::ValidationFailed,
+            "`remove` is only valid when mode is `patch`.",
+            422,
         );
     }
+
+    let storage = store::DbBlobArtifactStore::new(env.db(), env.blobs());
+    let org = credential.org_id.clone();
     let viewer = Viewer::from_credential(&credential);
     let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await? else {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
@@ -538,6 +679,49 @@ async fn create_version<E: EngineEnv>(
         return json_error(
             ErrorCode::Forbidden,
             "You may not publish a new version of this artifact.",
+            403,
+        );
+    }
+
+    let (manifest, bundle_hash, patch_base_version) = if mode == "patch" {
+        let live_version = artifact.current_version.max(1) as u32;
+        let Some(current_row) =
+            load_version(storage.database, &artifact.row_id, live_version).await?
+        else {
+            return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+        };
+        let base_manifest: PermanentManifest = serde_json::from_str(&current_row.manifest)
+            .map_err(|error| EngineError::new(error.to_string()))?;
+        let patch_files = raw
+            .pointer("/manifest/files")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let entrypoint_override = raw.pointer("/manifest/entrypoint").and_then(Value::as_str);
+        let db_override = raw.pointer("/manifest/db").cloned();
+        match merge_patch_manifest(
+            &base_manifest,
+            &patch_files,
+            &remove,
+            entrypoint_override,
+            db_override,
+        ) {
+            Ok((m, h)) => (m, h, Some(live_version)),
+            Err(code) => return manifest_error_response(code),
+        }
+    } else {
+        match validate_permanent_manifest(&raw) {
+            Ok((m, h)) => (m, h, None),
+            Err(code) => return manifest_error_response(code),
+        }
+    };
+
+    if manifest.db.is_some()
+        && !crate::artifact_db_routes::db_enabled_for_org(storage.database, env, &org).await?
+    {
+        return json_error(
+            ErrorCode::Forbidden,
+            "Artifact databases are not enabled for this team.",
             403,
         );
     }
@@ -615,6 +799,21 @@ async fn create_version<E: EngineEnv>(
         "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id, path) DO UPDATE SET content_hash = EXCLUDED.content_hash, content_type = EXCLUDED.content_type, size_bytes = EXCLUDED.size_bytes",
     );
     let operation: EngineResult<EngineResponse> = async {
+        let expected_base_version = patch_base_version;
+        let mut live_version = artifact.current_version.max(1) as u32;
+        if let Some(merged_base) = patch_base_version {
+            let Some(locked_artifact) = live_artifact(env, &artifact_org, artifact_id).await? else {
+                return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+            };
+            live_version = locked_artifact.current_version.max(1) as u32;
+            if live_version != merged_base {
+                return json_error(
+                    ErrorCode::VersionConflict,
+                    "Another version was published while preparing this patch. Retry from the latest version.",
+                    409,
+                );
+            }
+        }
         let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
         if content_hash == artifact.content_hash {
             return JsonResponseDefinition::json(
@@ -684,7 +883,7 @@ async fn create_version<E: EngineEnv>(
                 .bind_str(&credential.user_id)
                 .bind_str(&now),
             SqlStatement::new(
-                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from, expected_base_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
             )
             .bind_str(&version_id)
             .bind_str(&artifact.row_id)
@@ -700,7 +899,8 @@ async fn create_version<E: EngineEnv>(
             .bind_opt_str(repo_url)
             .bind_opt_str(commit_sha)
             .bind_str(&provenance_json)
-            .bind_opt_str(expires_opt),
+            .bind_opt_str(expires_opt)
+            .bind_opt_i64(expected_base_version.map(|value| value as i64)),
         ];
         if let Some(condition) = cross_org_write_guard(same_org) {
             statements.insert(0, cross_org_guard_statement(&artifact.row_id, &now, condition));
@@ -735,15 +935,34 @@ async fn create_version<E: EngineEnv>(
                 &artifact.row_id,
                 &version_id,
                 version,
-                artifact.current_version.max(1) as u32,
+                live_version,
                 &now,
                 !same_org,
+                expected_base_version,
             ));
         }
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+            }
+            if let Some(expected) = expected_base_version {
+                if is_stale_base_guard_violation(&message) {
+                    let latest = live_artifact(env, &artifact_org, artifact_id)
+                        .await?
+                        .map(|row| row.current_version.max(1) as u32)
+                        .unwrap_or(live_version);
+                    let mut definition = build_error_response(
+                        ErrorCode::StaleBase,
+                        "The artifact is not at the version this publish was built on.",
+                        409,
+                    );
+                    definition.body["error"]["details"] = serde_json::json!({
+                        "base_version": expected,
+                        "live_version": latest,
+                    });
+                    return definition.into_response();
+                }
             }
             if is_version_conflict(&message) {
                 return json_error(
@@ -954,6 +1173,7 @@ async fn restore_version<E: EngineEnv>(
             artifact.current_version.max(1) as u32,
             &now,
             !same_org,
+            None,
         ));
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
@@ -1284,5 +1504,116 @@ mod tests {
             ),
             Some("New description".to_string())
         );
+    }
+
+    #[test]
+    fn merge_patch_manifest_updates_adds_removes_and_fails_closed_on_invalid_inputs() {
+        let base = PermanentManifest {
+            entrypoint: "index.html".to_string(),
+            files: vec![
+                PermanentManifestFile {
+                    path: "index.html".to_string(),
+                    sha256: "a".repeat(64),
+                    content_type: "text/html".to_string(),
+                    size_bytes: 120,
+                },
+                PermanentManifestFile {
+                    path: "app.js".to_string(),
+                    sha256: "b".repeat(64),
+                    content_type: "text/javascript".to_string(),
+                    size_bytes: 80,
+                },
+                PermanentManifestFile {
+                    path: "data.json".to_string(),
+                    sha256: "c".repeat(64),
+                    content_type: "application/json".to_string(),
+                    size_bytes: 40,
+                },
+            ],
+            external_origins: Vec::new(),
+            unsafe_eval: false,
+            db: None,
+        };
+
+        // Patching data.json + adding notes.csv preserves index.html and app.js hashes.
+        let (patched, _) = merge_patch_manifest(
+            &base,
+            &[
+                serde_json::json!({"path": "data.json", "sha256": "d".repeat(64), "content_type": "application/json", "size_bytes": 55}),
+                serde_json::json!({"path": "notes.csv", "sha256": "e".repeat(64), "content_type": "text/csv", "size_bytes": 25}),
+            ],
+            &[],
+            None,
+            None,
+        )
+        .expect("valid patch");
+        assert_eq!(patched.files.len(), 4);
+        assert_eq!(
+            patched
+                .files
+                .iter()
+                .find(|f| f.path == "index.html")
+                .unwrap()
+                .sha256,
+            "a".repeat(64)
+        );
+        assert_eq!(
+            patched
+                .files
+                .iter()
+                .find(|f| f.path == "app.js")
+                .unwrap()
+                .sha256,
+            "b".repeat(64)
+        );
+        assert_eq!(
+            patched
+                .files
+                .iter()
+                .find(|f| f.path == "data.json")
+                .unwrap()
+                .sha256,
+            "d".repeat(64)
+        );
+
+        // Removing notes.csv leaves 3 files.
+        let (removed, _) =
+            merge_patch_manifest(&patched, &[], &["notes.csv".to_string()], None, None)
+                .expect("valid removal");
+        assert_eq!(removed.files.len(), 3);
+
+        // Removing the entrypoint without replacing it fails closed.
+        assert!(merge_patch_manifest(&base, &[], &["index.html".to_string()], None, None).is_err());
+
+        // Traversal, leading slash, and reserved __artfct/* in remove fail closed.
+        for bad in ["../secret", "/index.html", "__artfct/db/cards"] {
+            assert!(
+                merge_patch_manifest(&base, &[], &[bad.to_string()], None, None).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn stale_base_guard_uses_created_at_not_null_distinct_from_cross_org_guard() {
+        assert!(is_stale_base_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.created_at"
+        ));
+        assert!(is_stale_base_guard_violation(
+            "null value in column \"created_at\" of relation \"artifact_versions\" violates not-null constraint"
+        ));
+        assert!(!is_stale_base_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.version"
+        ));
+        assert!(!is_cross_org_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.created_at"
+        ));
+
+        let stmts =
+            promotion_statements("row-1", "v2", 2, 1, "2026-12-31T00:00:00Z", false, Some(1));
+        assert_eq!(stmts.len(), 7);
+        assert!(stmts[0].sql.contains("stale-base-guard"));
+        assert!(stmts[0].sql.contains("current_version = ?"));
+        assert!(stmts[5].sql.contains("AND current_version = ?"));
     }
 }

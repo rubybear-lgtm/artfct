@@ -60,7 +60,7 @@ final class ArtifactTypeResolver
      * Records the type for a publish. A new version without a declared type
      * keeps an earlier declared type and otherwise re-infers.
      */
-    public function record(Team $team, string $artifactId, string $html, ?ArtifactType $declared): ArtifactType
+    public function record(Team $team, string $artifactId, string $html, ?ArtifactType $declared, bool $keepExistingWhenEmpty = false): ArtifactType
     {
         $existing = ArtifactTypeAssignment::query()
             ->where('team_id', $team->id)
@@ -70,7 +70,7 @@ final class ArtifactTypeResolver
         if ($declared !== null) {
             $type = $declared;
             $isDeclared = true;
-        } elseif ($existing !== null && $existing->declared) {
+        } elseif ($existing !== null && ($existing->declared || ($keepExistingWhenEmpty && $html === ''))) {
             return $existing->artifact_type;
         } else {
             $type = $this->infer($html);

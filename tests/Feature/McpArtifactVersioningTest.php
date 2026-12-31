@@ -71,7 +71,7 @@ test('deploy_artifact with artifact_id publishes a new version through the versi
         && ! array_key_exists('description', $request->data())
         && $request['manifest']['files'][0]['sha256'] === $sha);
     Http::assertSent(fn ($request): bool => $request->method() === 'PUT'
-        && str_ends_with((string) $request->url(), '/v1/artifacts/'.$id."/files/{$sha}")
+        && str_ends_with((string) $request->url(), '/v1/artifacts/'.$id."/files/{$sha}?version=2")
         && $request->body() === $html);
 
     // The audit names the version that was published, not only the artifact.
