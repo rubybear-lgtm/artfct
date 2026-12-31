@@ -31,7 +31,7 @@ test('guest sees the guest account controls on the landing page and shared heade
         ->assertNoJavaScriptErrors()
         ->assertSeeIn('@landing-account', 'Sign in')
         ->assertSeeIn('@landing-account', 'Start your 90-day free trial')
-        ->assertAttributeContains('@landing-account-cta', 'href', '/login')
+        ->assertAttributeContains('@landing-account-cta', 'href', '/login?screen_hint=sign-up')
         // The Free plan card goes to sign-up now that the free tool page is gone.
         ->assertSeeIn('@landing-free-plan', 'Use Free')
         ->assertSee(PublicPricing::freePlanSummary())
@@ -43,7 +43,8 @@ test('guest sees the guest account controls on the landing page and shared heade
         ->assertNoJavaScriptErrors()
         ->assertSeeIn('@site-account', 'Sign in')
         ->assertSeeIn('@site-account', 'Start your 90-day free trial')
-        ->assertAttributeContains('@site-account-cta', 'href', '/login');
+        ->assertAttributeContains('@site-account-cta', 'href', '/login?screen_hint=sign-up')
+        ->assertAttributeDoesntContain('@site-signin', 'href', 'screen_hint');
 });
 
 test('signed-in user with a current team sees open console everywhere', function () {
