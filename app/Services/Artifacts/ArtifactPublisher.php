@@ -166,9 +166,15 @@ final class ArtifactPublisher
                     }
                     $uploaded[$missing] = true;
 
+                    $uploadUrl = $baseUrl.'/v1/artifacts/'.$created->json('id').'/files/'.$missing;
+                    $createdVersion = (int) $created->json('version');
+                    if ($versionPublish && $createdVersion > 1) {
+                        $uploadUrl .= '?version='.$createdVersion;
+                    }
+
                     $upload = Http::withToken($token)
                         ->withBody($file['bytes'], $file['content_type'])
-                        ->put($baseUrl.'/v1/artifacts/'.$created->json('id').'/files/'.$missing);
+                        ->put($uploadUrl);
 
                     if (! $upload->successful()) {
                         if ($versionPublish && $upload->status() === 409) {

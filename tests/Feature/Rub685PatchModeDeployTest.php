@@ -223,4 +223,7 @@ test('deploy_artifact maps upload 409 stale_base to stale_base when base_version
 
     expect($withoutBase->json('result.content.0._meta.artfct.errorCode'))->toBe('version_conflict')
         ->and($withoutBase->json('result.structuredContent.retryable'))->toBeTrue();
+
+    Http::assertSent(fn (Request $req): bool => $req->method() === 'PUT'
+        && str_contains($req->url(), '/files/'.hash('sha256', '{"v":2}').'?version=2'));
 });
