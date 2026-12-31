@@ -75,7 +75,7 @@ pub(crate) fn manifest_with_file(
 pub(crate) fn validate_edited_file_syntax(path: &str, content: &str) -> Result<(), String> {
     if path.to_ascii_lowercase().ends_with(".json") {
         let stripped = content.strip_prefix('\u{feff}').unwrap_or(content);
-        serde_json::from_str::<Value>(stripped)
+        serde_json::from_str::<serde::de::IgnoredAny>(stripped)
             .map_err(|error| format!("Edited JSON file `{path}` is not valid JSON: {error}"))?;
     }
     Ok(())
@@ -815,7 +815,23 @@ mod tests {
         assert!(
             validate_edited_file_syntax("data.json", "\u{feff}{\"status\":\"closed\"}").is_ok()
         );
+        let deep = format!("{}{}", "[".repeat(130), "]".repeat(130));
+        assert!(
+            validate_edited_file_syntax("data.json", &deep).is_ok(),
+            "deeply nested JSON should be accepted without materialising Value"
+        );
+        assert!(
+            validate_edited_file_syntax("data.json", r#"{"s":"\ud83d"}"#).is_ok(),
+            "lone surrogate escape should be accepted like JSON.parse"
+        );
+        assert!(
+            validate_edited_file_syntax("data.json", r#"{"n":1e400}"#).is_ok(),
+            "large exponent number should be accepted like JSON.parse"
+        );
         assert!(validate_edited_file_syntax("nested/DATA.JSON", r#"{"broken": }"#).is_err());
+        assert!(validate_edited_file_syntax("data.json", r#"[1,2"#).is_err());
+        assert!(validate_edited_file_syntax("data.json", r#"[1,2,]"#).is_err());
+        assert!(validate_edited_file_syntax("data.json", r#"{"a":1} trailing"#).is_err());
         assert!(validate_edited_file_syntax("index.html", "<div>not json</div>").is_ok());
     }
 }

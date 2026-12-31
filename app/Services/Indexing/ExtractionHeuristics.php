@@ -144,8 +144,11 @@ final class ExtractionHeuristics
                 continue;
             }
             $raw = $contentMatch[1] !== '' ? $contentMatch[1] : ($contentMatch[2] ?? '');
+            if (! mb_check_encoding($raw, 'UTF-8')) {
+                continue;
+            }
             $decoded = trim(preg_replace('/\s+/', ' ', html_entity_decode($raw, ENT_QUOTES | ENT_HTML5)) ?? $raw);
-            if ($decoded !== '') {
+            if ($decoded !== '' && mb_check_encoding($decoded, 'UTF-8')) {
                 return $decoded;
             }
         }

@@ -114,3 +114,45 @@ test('edit_artifact surfaces validation_failed message when a JSON edit produces
         ->and($response->json('result.content.0.text'))->toContain('data.json')
         ->and($response->json('result.content.0.text'))->toContain('not valid JSON');
 });
+
+test('metaContent skips invalid UTF-8 values so non-UTF-8 pages still publish via deploy_artifact', function () {
+    $html = "<!doctype html><html><head><title>Q3 Summary</title><meta name=\"description\" content=\"R\xe9sum\xe9 of Q3\"></head><body><p>Body</p></body></html>";
+
+    expect(ExtractionHeuristics::metaContent($html, 'description'))->toBeNull();
+
+    $team = Team::factory()->create(['slug' => 'rub-683-latin1']);
+    $token = remoteMcpToken($team);
+    config(['services.worker.base_url' => 'https://worker.test']);
+    Http::fake([
+        'worker.test/v1/artifacts' => Http::response([
+            'id' => 'lat1n1def4567',
+            'version' => 1,
+            'tier' => 'public',
+            'sharing' => 'public',
+            'url' => 'https://artfct.dev/a/lat1n1def4567',
+            'missing_files' => [],
+        ], 201),
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => [
+            'name' => 'deploy_artifact',
+            'arguments' => [
+                'sharing' => 'public',
+                'files' => [
+                    [
+                        'path' => 'index.html',
+                        'encoding' => 'base64',
+                        'content' => base64_encode($html),
+                    ],
+                ],
+            ],
+        ],
+    ])->assertOk();
+
+    expect($response->json('result.isError'))->toBeFalsy($response->getContent());
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/v1/artifacts')
+        && $request['title'] === 'Q3 Summary'
+        && $request['description'] === 'Q3 Summary');
+});
