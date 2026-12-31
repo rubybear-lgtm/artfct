@@ -107,6 +107,7 @@ final class ArtifactEditor
                 files: $files,
                 countsTowardDaily: true,
                 source: 'mcp',
+                publisher: null,
                 clientName: $clientName,
                 ip: $ip,
                 userAgent: $userAgent,

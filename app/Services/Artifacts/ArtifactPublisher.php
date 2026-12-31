@@ -284,6 +284,8 @@ final class ArtifactPublisher
         $accountingFiles = $command->mode === 'patch' && $created->status() === 201
             ? [['path' => '__patch_version__', 'sha256' => hash('sha256', "patch:{$artifactId}:v{$version}")]]
             : array_values($files);
+        // Worker create (including identical-content republish) returns 201,
+        // so artifact_created is decided in accounting from artifact_types.
 
         $this->accounting->record(
             team: $team,
@@ -294,6 +296,7 @@ final class ArtifactPublisher
             files: $accountingFiles,
             countsTowardDaily: ! $versionPublish || $created->status() === 201,
             source: $command->source,
+            publisher: $command->publisher,
             clientName: $command->clientName,
             ip: $command->ip,
             userAgent: $command->userAgent,

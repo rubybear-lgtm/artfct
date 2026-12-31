@@ -27,7 +27,7 @@ currently name only `artifacts:deploy` + `artifacts:read`. Shipping **commenting
 means adding **`comments:write`** to both (an existing Artfct scope, not a new surface).
 Otherwise drop `artfct_add_artifact_comment` from v1 and keep two scopes.
 
-Two deploy arguments are **out of v1 without adding scopes**:
+Three deploy arguments are **out of v1**:
 
 - **`collection`** — a new publish that names a collection calls
   `McpContext::requireScope('collections:write', 'deploy_artifact')`
@@ -37,10 +37,12 @@ Two deploy arguments are **out of v1 without adding scopes**:
 - **`db`** — the artifact database is behind a workspace feature flag (`feature_not_enabled`)
   and the `db_*` tools are out of v1. `db` is removed from the deploy schema; there is no
   partial v1 surface for it.
+- **`source`** — an analytics-only add-on marker (`artfct-pstack`). Composio v1 omits it so
+  the closed schema does not advertise a field the toolkit does not send.
 
-The v1 input object is **closed** (`additionalProperties: false`), so `collection`, `db` and
-any other undeclared key are rejected by the schema and never reach the server. Only declared
-arguments are forwarded.
+The v1 input object is **closed** (`additionalProperties: false`), so `collection`, `db`,
+`source` and any other undeclared key are rejected by the schema and never reach the server.
+Only declared arguments are forwarded.
 
 `search_artifacts.collection` stays: it is a **read-only filter**.
 `SearchArtifactsTool` requires only `artifacts:read`, and an unknown collection returns
