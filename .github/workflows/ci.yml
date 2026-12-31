@@ -937,8 +937,11 @@ jobs:
         run: |
           gh release download --repo php/frankenphp \
             --pattern frankenphp-linux-x86_64-gnu --output frankenphp
+          gh attestation verify frankenphp --repo php/frankenphp
           chmod +x frankenphp
-          ./frankenphp version
+
+      - name: Check that FrankenPHP runs
+        run: ./frankenphp version
 
       - name: Run the tenant isolation suite against Octane
         env:
