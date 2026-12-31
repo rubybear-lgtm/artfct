@@ -64,15 +64,42 @@ test('share-claude-code-codex-output-with-team renders tryartifacts disambiguati
 
     $post = $response->viewData('page')['props']['post'];
     $html = renderedBlogHtml($response);
+    $faqQuestions = renderedBlogFaqQuestions($response);
+    $pageHtml = $response->getContent();
+
+    preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $pageHtml, $matches);
+    $schemas = collect($matches[1])
+        ->map(fn (string $json): array => json_decode($json, true, 512, JSON_THROW_ON_ERROR))
+        ->keyBy(fn (array $item): string => $item['@type'] ?? 'graph');
+
+    $blogPosting = $schemas['BlogPosting'] ?? null;
+    $faqNames = collect($schemas['FAQPage']['mainEntity'] ?? [])
+        ->pluck('name')
+        ->all();
 
     expect($post['title'])->toBe('Share Claude Code or Codex output with your team')
+        ->and($post['date'])->toBe('2026-12-17')
+        ->and($post['updated'])->toBe('2026-12-30')
+        ->and($blogPosting)->not->toBeNull()
+        ->and($blogPosting['datePublished'] ?? null)->toBe('2026-12-17')
+        ->and($blogPosting['dateModified'] ?? null)->toBe('2026-12-30')
         ->and($html)
+        ->toContain('session link or an export')
+        ->toContain('A read-only snapshot that later messages do not change')
+        ->toContain('https://learn.chatgpt.com/docs/get-started-with-chatgpt')
+        ->not->toContain('does not describe a share link')
         ->toContain('Artfct vs. Artifacts (tryartifacts.com)')
         ->toContain('tryartifacts.com')
         ->toContain('/blog/share-github-copilot-output-with-team')
         ->toContain('/blog/artfct-plugin-v1-5')
         ->toContain('/blog/artfct-vs-your-ai-tools-own-sharing')
-        ->toContain('/blog/stop-ai-tools-contradicting-each-other');
+        ->toContain('/blog/stop-ai-tools-contradicting-each-other')
+        ->and($faqQuestions)
+        ->toContain('Can I share a Codex session with a teammate?')
+        ->toContain('Can two people use the same Claude Code session?')
+        ->and($faqNames)
+        ->toContain('Can I share a Codex session with a teammate?')
+        ->toContain('Can two people use the same Claude Code session?');
 });
 
 test('share-github-copilot-output-with-team renders GitHub comparison table and required cross-links', function () {
