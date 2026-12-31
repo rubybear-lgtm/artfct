@@ -319,7 +319,8 @@ final class BlogRenderer
         }
 
         if (($parts['host'] ?? null) === 'artfct.dev') {
-            $suffix = isset($parts['fragment']) ? '#'.$parts['fragment'] : '';
+            $suffix = (isset($parts['query']) ? '?'.$parts['query'] : '')
+                .(isset($parts['fragment']) ? '#'.$parts['fragment'] : '');
             $link->setAttribute('href', url($parts['path'] ?? '/').$suffix);
 
             return;

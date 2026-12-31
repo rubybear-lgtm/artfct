@@ -1,6 +1,8 @@
 import { Head, Link } from '@inertiajs/react';
+import { useEffect } from 'react';
 
 import { SitePage } from '@/components/site-chrome';
+import { bindContentCtaTracking } from '@/lib/analytics';
 import { formatCalendarDay } from '@/lib/local-date';
 import blogRoutes from '@/routes/blog';
 
@@ -15,6 +17,10 @@ interface BlogPageProps {
 }
 
 export default function Blog({ posts }: BlogPageProps) {
+    useEffect(() => {
+        return bindContentCtaTracking();
+    }, []);
+
     return (
         <SitePage active="blog">
             <Head title="Blog" />
