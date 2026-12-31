@@ -2718,6 +2718,7 @@ fn version_payload(bytes: &[u8], provenance: Value) -> Value {
         "description": "Storage integration version",
         "thumbnail": "https://example.com/thumbnail.png",
         "preview_blurred": false,
+        "expected_sharing": "public",
         "manifest": {"entrypoint": "index.html", "external_origins": [], "files": [{
             "path": "index.html", "content_type": "text/html; charset=utf-8", "size_bytes": bytes.len(), "sha256": hash
         }]},
@@ -2990,6 +2991,7 @@ async fn publish_bundle_version(
             "description": "Storage integration bundle version",
             "thumbnail": "https://example.com/thumbnail.png",
             "preview_blurred": false,
+            "expected_sharing": "public",
             "manifest": {"entrypoint": entrypoint, "external_origins": [], "files": files.iter().map(|(path, bytes, content_type)| json!({"path": path, "content_type": content_type, "size_bytes": bytes.len(), "sha256": sha256(bytes)})).collect::<Vec<_>>()},
             "provenance": {}
         }))
@@ -5837,7 +5839,11 @@ async fn post_edit_as(
 }
 
 fn one_edit(base_version: u32, old_text: &str, new_text: &str) -> Value {
-    json!({"base_version": base_version, "edits": [{"old_text": old_text, "new_text": new_text}]})
+    json!({
+        "base_version": base_version,
+        "expected_sharing": "public",
+        "edits": [{"old_text": old_text, "new_text": new_text}],
+    })
 }
 
 /// The Markdown shape that lost its formatting in the original report, with
@@ -6003,11 +6009,17 @@ async fn a_refused_edit_publishes_nothing() -> Result<(), Box<dyn Error>> {
         ),
         (
             // The first edit matches; the list still lands whole or not at all.
-            json!({"base_version": 2, "edits": [
+            json!({"base_version": 2, "expected_sharing": "public", "edits": [
                 {"old_text": "one", "new_text": "1"}, {"old_text": "absent", "new_text": "x"}
             ]}),
             422,
             "edit_no_match",
+        ),
+        (
+            // Unconfirmed mutating edit to a live public artifact fails closed.
+            json!({"base_version": 2, "edits": [{"old_text": "one", "new_text": "1"}]}),
+            409,
+            "version_conflict",
         ),
     ] {
         let (actual, response) =

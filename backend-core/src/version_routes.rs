@@ -715,7 +715,6 @@ async fn create_version<E: EngineEnv>(
     };
     let artifact_org = artifact.org_id.clone();
     let sharing = Sharing::from_tier(&artifact.tier);
-    let tier = tier_from_database(&artifact.tier);
     let edit_access = EditAccess::from_stored(&artifact.edit_access);
     if !decide_version_publish(
         sharing,
@@ -800,6 +799,10 @@ async fn create_version<E: EngineEnv>(
             None => (manifest, bundle_hash),
         }
     };
+    // Omitted `base_version` remains allowed on direct Worker REST for
+    // backwards compatibility; when supplied, it is enforced atomically inside
+    // the artifact lock below, and the MCP layer requires it whenever
+    // `strict-write-guards` is enabled.
     let requested_base_version: Option<u32> = match raw.get("base_version") {
         None | Some(Value::Null) => None,
         Some(value) => match value
@@ -975,12 +978,12 @@ async fn create_version<E: EngineEnv>(
         let title = coalesce_clipped_text(
             raw.get("title"),
             crate::validation::MAX_TITLE_CHARS,
-            artifact.title.as_deref(),
+            locked_artifact.title.as_deref(),
         );
         let description = coalesce_clipped_text(
             raw.get("description"),
             crate::validation::MAX_DESCRIPTION_CHARS,
-            artifact.description.as_deref(),
+            locked_artifact.description.as_deref(),
         );
         let mut statements = vec![
             SqlStatement::new(insert_user)
@@ -1034,6 +1037,7 @@ async fn create_version<E: EngineEnv>(
                 );
             }
         }
+        let locked_response_tier = tier_from_database(&locked_tier);
         if missing_files.is_empty() {
             statements.extend(promotion_statements(
                 &artifact.row_id,
@@ -1083,7 +1087,7 @@ async fn create_version<E: EngineEnv>(
                 &artifact_org,
                 artifact_id,
                 version,
-                tier,
+                locked_response_tier,
                 &credential.org_id,
                 &credential.user_id,
             );
@@ -1095,8 +1099,8 @@ async fn create_version<E: EngineEnv>(
                 version,
                 false,
                 missing_files,
-                tier,
-                sharing,
+                locked_response_tier,
+                locked_sharing,
                 title.as_deref(),
             ),
             201,
