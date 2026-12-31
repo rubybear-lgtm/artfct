@@ -6016,8 +6016,8 @@ async fn a_refused_edit_publishes_nothing() -> Result<(), Box<dyn Error>> {
             "edit_no_match",
         ),
         (
-            // Unconfirmed mutating edit to a live public artifact fails closed.
-            json!({"base_version": 2, "edits": [{"old_text": "one", "new_text": "1"}]}),
+            // Unconfirmed mutating edit to a live public artifact fails closed when strict confirmation is requested.
+            json!({"base_version": 2, "require_public_confirmation": true, "edits": [{"old_text": "one", "new_text": "1"}]}),
             409,
             "version_conflict",
         ),
@@ -6644,6 +6644,137 @@ async fn duplicate_upload_and_identical_bytes_patches_stay_isolated() -> Result<
     assert!(
         !paths.contains(&"errors.json"),
         "errors.json leaked into v2: {paths:?}"
+    );
+
+    // 3. Two concurrent base_version publishes sharing an identical new file (style.css)
+    // uploaded WITHOUT ?version= attach the blob to both pending versions so the loser
+    // hits 409 stale_base instead of hanging at 204.
+    let sid = create_and_upload_bundle(
+        &context,
+        &client,
+        &[("index.html", &seed, "text/html; charset=utf-8")],
+        "index.html",
+    )
+    .await?;
+    let shared_css = b"body { color: #073642; }".to_vec();
+    let shared_css_hash = sha256(&shared_css);
+    let file_a = b"{\"writer\":\"a\"}".to_vec();
+    let file_a_hash = sha256(&file_a);
+    let file_b = b"{\"writer\":\"b\"}".to_vec();
+    let file_b_hash = sha256(&file_b);
+
+    let make_shared_patch = |path: &str, hash: &str, len: usize| {
+        json!({
+            "title": "Shared New File Race",
+            "description": "Shared New File Race",
+            "thumbnail": "https://example.com/thumbnail.png",
+            "preview_blurred": false,
+            "expected_sharing": "public",
+            "base_version": 1,
+            "mode": "patch",
+            "manifest": {
+                "entrypoint": "index.html",
+                "external_origins": [],
+                "files": [
+                    {
+                        "path": "style.css",
+                        "content_type": "text/css; charset=utf-8",
+                        "size_bytes": shared_css.len(),
+                        "sha256": shared_css_hash
+                    },
+                    {
+                        "path": path,
+                        "content_type": "application/json",
+                        "size_bytes": len,
+                        "sha256": hash
+                    }
+                ]
+            },
+            "provenance": {"agent": "test"}
+        })
+    };
+
+    let (sa, ra) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{sid}/versions", context.base))
+            .json(&make_shared_patch("a.json", &file_a_hash, file_a.len())),
+        &context.token,
+    )
+    .await?;
+    let (sb, rb) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{sid}/versions", context.base))
+            .json(&make_shared_patch("b.json", &file_b_hash, file_b.len())),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(sa, reqwest::StatusCode::CREATED, "{ra}");
+    assert_eq!(sb, reqwest::StatusCode::CREATED, "{rb}");
+    assert_eq!(ra["version"], 2);
+    assert_eq!(rb["version"], 3);
+
+    // Unversioned upload of the shared new file must attach to BOTH v2 and v3.
+    let up_shared = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{shared_css_hash}",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "text/css; charset=utf-8")
+        .body(shared_css)
+        .send()
+        .await?;
+    assert_eq!(up_shared.status(), reqwest::StatusCode::NO_CONTENT);
+
+    // Writer B finishes first and promotes v3.
+    let up_b = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{file_b_hash}",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(file_b)
+        .send()
+        .await?;
+    assert_eq!(up_b.status(), reqwest::StatusCode::NO_CONTENT);
+
+    // Writer A's final upload must reject with 409 stale_base (never silent 204).
+    let up_a = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{file_a_hash}",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(file_a)
+        .send()
+        .await?;
+    assert_eq!(up_a.status(), reqwest::StatusCode::CONFLICT);
+    let a_conflict: Value = up_a.json().await?;
+    assert_eq!(a_conflict["error"]["code"], "stale_base", "{a_conflict}");
+
+    let (final_status, final_live) =
+        get_source_as(&context, &client, &context.token, &sid, "").await?;
+    assert_eq!(final_status, reqwest::StatusCode::OK, "{final_live}");
+    assert_eq!(final_live["version"], 3);
+    let final_paths: Vec<&str> = final_live["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["path"].as_str())
+        .collect();
+    assert!(
+        final_paths.contains(&"style.css"),
+        "style.css missing: {final_paths:?}"
+    );
+    assert!(
+        final_paths.contains(&"b.json"),
+        "b.json missing: {final_paths:?}"
+    );
+    assert!(
+        !final_paths.contains(&"a.json"),
+        "a.json leaked into v3: {final_paths:?}"
     );
 
     Ok(())
