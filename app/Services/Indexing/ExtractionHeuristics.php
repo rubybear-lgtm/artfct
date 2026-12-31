@@ -53,7 +53,7 @@ final class ExtractionHeuristics
             $title = self::titleFromMarkdown($html);
             $headings = self::headingsFromMarkdown($html);
         } else {
-            $text = self::visibleText($html);
+            $text = self::appendSearchMeta(self::visibleText($html), $html);
             $title = self::titleFromHtml($html);
             $headings = self::headingsFromHtml($html);
         }
@@ -96,22 +96,38 @@ final class ExtractionHeuristics
             }
         }
 
-        $visible = implode("\n", $lines);
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Appends `<meta name="artfct:search">` text after extraction (and after
+     * `needsRender` has already been decided on real body text) so hydration
+     * shells still render and rendered pages retain search metadata.
+     */
+    public static function appendSearchMeta(string $text, string $html): string
+    {
         $searchMeta = self::metaContent($html, 'artfct:search');
-        if ($searchMeta !== null && ! str_contains($visible, $searchMeta)) {
-            return trim($visible === '' ? $searchMeta : $visible."\n".$searchMeta);
+        if ($searchMeta === null || str_contains($text, $searchMeta)) {
+            return $text;
         }
 
-        return $visible;
+        return trim($text === '' ? $searchMeta : $text."\n".$searchMeta);
     }
 
     /**
      * Extracts the `content` attribute of a `<meta name="$name" content="...">`
-     * tag regardless of attribute order. Returns null when absent or empty.
+     * tag regardless of attribute order. Strips comments/script/style first,
+     * skips Markdown documents, and parses attributes quote-aware so values
+     * containing `>` (such as `4% -> 2%`) are preserved.
      */
     public static function metaContent(string $html, string $name): ?string
     {
-        if (preg_match_all('/<meta\b([^>]*)>/i', $html, $matches) === 0) {
+        if (self::looksLikeMarkdown($html)) {
+            return null;
+        }
+
+        $clean = self::withoutNonVisible($html);
+        if (preg_match_all('/<meta\b((?:"[^"]*"|\'[^\']*\'|[^>"\'])*)>/i', $clean, $matches) === 0) {
             return null;
         }
 

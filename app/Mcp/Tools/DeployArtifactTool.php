@@ -205,7 +205,8 @@ final class DeployArtifactTool extends Tool
         $entryBytes = $files[$entrypoint]['bytes'];
         $dbGiven = array_key_exists('db', $validated);
         $dbFragment = $dbGiven && $validated['db'] !== null ? $this->databaseManifest($validated['db']) : null;
-        $warnings = ArtifactContentWarnings::for($files, $dbFragment !== null);
+        $hasKnownDatabase = ($versionPublish && ! $dbGiven) ? null : ($dbFragment !== null);
+        $warnings = ArtifactContentWarnings::for($files, $hasKnownDatabase);
 
         if ($totalBytes < 1 || $totalBytes > ($hasFiles ? self::MAX_BUNDLE_BYTES : self::MAX_HTML_BYTES)) {
             return McpErrorResponse::error($hasFiles ? 'The bundle must be between 1 byte and 8 MB in total.' : 'The HTML payload must be between 1 byte and 1 MB.', 'payload_too_large');

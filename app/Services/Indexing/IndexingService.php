@@ -34,7 +34,10 @@ final class IndexingService
         if ($extracted === null) {
             $rendered = true;
             $result = $this->renderer->render($team->slug, $artifactId, $html);
-            $text = ExtractionHeuristics::withoutLeadingTitle($result->text, $result->title);
+            $text = ExtractionHeuristics::appendSearchMeta(
+                ExtractionHeuristics::withoutLeadingTitle($result->text, $result->title),
+                $html,
+            );
             $title = $result->title;
             $headings = $result->headings;
         } else {

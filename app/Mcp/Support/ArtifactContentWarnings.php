@@ -10,9 +10,10 @@ final class ArtifactContentWarnings
 {
     /**
      * @param  array<int|string, array{path: string, bytes: string, content_type: string, ...}>  $files
+     * @param  ?bool  $hasDatabase  `true` when the bundle has a declared db, `false` when known absent for the whole artifact, `null` when unknown (e.g. partial edits or version publishes omitting `db`).
      * @return list<string>
      */
-    public static function for(array $files, bool $hasDatabase = false): array
+    public static function for(array $files, ?bool $hasDatabase = null): array
     {
         $warnings = [];
         $joined = implode("\n", array_map(fn (array $file): string => $file['bytes'], $files));
@@ -55,7 +56,7 @@ final class ArtifactContentWarnings
             }
         }
 
-        if ($hasRuntimeFetch && ! $hasDatabase && ! $hasDataFile) {
+        if ($hasRuntimeFetch && $hasDatabase === false && ! $hasDataFile) {
             $warnings[] = 'JavaScript in this bundle calls `fetch()` at runtime, but the bundle declares neither a `db` section nor sibling `.json`/`.csv` data files. Keep living data in `/__artfct/db/` or sibling `.json`/`.csv` files so agents can read and update it through the connector.';
         }
 

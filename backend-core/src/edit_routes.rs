@@ -74,7 +74,8 @@ pub(crate) fn manifest_with_file(
 
 pub(crate) fn validate_edited_file_syntax(path: &str, content: &str) -> Result<(), String> {
     if path.to_ascii_lowercase().ends_with(".json") {
-        serde_json::from_str::<Value>(content)
+        let stripped = content.strip_prefix('\u{feff}').unwrap_or(content);
+        serde_json::from_str::<Value>(stripped)
             .map_err(|error| format!("Edited JSON file `{path}` is not valid JSON: {error}"))?;
     }
     Ok(())
@@ -811,6 +812,9 @@ mod tests {
     #[test]
     fn json_edits_fail_closed_when_result_is_malformed() {
         assert!(validate_edited_file_syntax("data.json", r#"{"ok":true}"#).is_ok());
+        assert!(
+            validate_edited_file_syntax("data.json", "\u{feff}{\"status\":\"closed\"}").is_ok()
+        );
         assert!(validate_edited_file_syntax("nested/DATA.JSON", r#"{"broken": }"#).is_err());
         assert!(validate_edited_file_syntax("index.html", "<div>not json</div>").is_ok());
     }
