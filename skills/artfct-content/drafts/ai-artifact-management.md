@@ -15,13 +15,13 @@ AI artifact management is the process of deciding which finished AI outputs a te
 
 ## Why does finished AI work get hard to manage?
 
-An [AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact) is a finished output, such as a report, table, dashboard or mockup, that makes sense without the conversation behind it. (British readers may know it as an "AI artefact".) Producing one now takes minutes. Keeping track of it is the part that has not become easier.
+An [AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact) is a finished output, such as a report, table, dashboard or mockup, that makes sense without the conversation behind it. AI tools have made these quick to produce. They have not made them any easier to keep track of.
 
 Three things go wrong, usually in this order:
 
 - **The work stays where it was made.** A report written in one assistant sits in that person's account. A colleague's assistant, built by another vendor, has no view of it, for reasons covered in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work).
 - **Copies multiply.** Someone exports the report and pastes it into a chat. Next month's refresh becomes a second file, and nobody can say which one the plan was based on.
-- **Nothing expires.** An old comparison still looks finished. An AI tool that finds it will quote it with the same confidence as a current one.
+- **Nothing expires.** An old comparison still looks finished. An AI tool that finds it has no reason to treat it differently from a current one.
 
 A better prompt fixes none of these. Each needs a decision that the team makes once and then applies every time.
 
@@ -67,7 +67,7 @@ A changed question is different from a changed answer. New data for the same rep
 
 ### 4. Search for existing work before starting again
 
-The habit only holds if the AI tools have it too. A person may remember that a report exists, while an assistant starts every session without knowing. One line in the project instructions that each tool reads is usually enough:
+The habit only holds if the AI tools have it too. A person may remember that a report exists, while an assistant starts every session without knowing. A short rule in the project instructions that each tool reads puts the habit in writing:
 
 ```text
 Before writing a report, comparison or plan, search our shared library for
@@ -83,15 +83,15 @@ Stale work does more harm in a searchable library than in a forgotten folder, be
 - **Replace the content** when people still hold the link. Publish a short notice at the same address that says the work is superseded and points to the current page.
 - **Delete it** when nobody relies on the link and no policy requires the record.
 
-The artifact's owner should make the call, since they know what replaced it. A quarterly look at the most-opened items catches more than a full audit that never happens.
+The artifact's owner should make the call, since they know what replaced it. A quarterly review can stay short by starting with the pages people open most, because a stale page does the most damage there.
 
 ## What does this look like across several AI tools?
 
 The following example is hypothetical.
 
-1. **Monday.** A product manager asks ChatGPT for a comparison of four analytics vendors. It passes the keep test, so it is saved to the team library as "Analytics vendor comparison", with a note that prices were checked that day.
-2. **The next week.** An engineer working in Claude Code is asked to estimate the migration. The assistant searches the library first, finds the comparison, and builds the estimate on those four vendors instead of choosing its own.
-3. **A month later.** One vendor changes its pricing. The product manager publishes a new version at the same address. The link in the engineer's estimate now opens the current comparison, and the earlier version still shows what the estimate assumed.
+1. **Monday.** An analyst working in Claude Code asks for a comparison of four analytics vendors. It passes the keep test, so it is saved to the team library as "Analytics vendor comparison", with a note that prices were checked that day.
+2. **The next week.** An engineer working in Codex is asked to estimate the migration. The assistant searches the library first, finds the comparison, and builds the estimate on those four vendors instead of choosing its own.
+3. **A month later.** One vendor changes its pricing. The analyst publishes a new version at the same address. The link in the engineer's estimate now opens the current comparison, and the earlier version still shows what the estimate assumed.
 4. **After the contract is signed.** The comparison has done its job. The owner replaces it with two lines naming the chosen vendor and linking to the decision.
 
 Nobody in this sequence forwarded a file, and nobody had to know which AI tool a colleague uses.
@@ -100,12 +100,12 @@ Nobody in this sequence forwarded a file, and nobody had to know which AI tool a
 
 | Approach | Best for | Updates and versions | Can AI tools search it? | Main trade-off |
 | --- | --- | --- | --- | --- |
-| Shared drive | Files people edit in office applications | Good if everyone replaces the file and nobody uploads a copy | Often, through a connector each person turns on | Interactive pages are awkward to open, and titles depend on whoever saved the file |
+| Shared drive | Files people edit in office applications | Good if everyone replaces the file and nobody uploads a copy | Often, through a connector | Interactive pages are awkward to open, and titles depend on whoever saved the file |
 | Code repository | Documents that change along with the code | Excellent: full history and review | Yes, for coding agents with access to it | Out of reach for colleagues who do not use Git |
-| Wiki | Pages that people write and maintain by hand | Good, with page history in most products | Depends on the product and its connector | AI output has to be reworked to fit the page format |
-| Dedicated artifact library | Finished pages from several AI tools | New versions at one link | Yes, for each connected tool | One more place to set up, and it holds only what is published to it |
+| Wiki | Pages that people write and maintain by hand | Depends on the product | Depends on the product and its connector | AI output has to be reworked to fit the page format |
+| Dedicated artifact library | Finished pages from several AI tools | New versions at one link | Yes, for each tool that connects | One more place to set up, and it holds only what is published to it |
 
-A shared drive is a stronger option than it is often given credit for. Google Drive [keeps recent versions of a file](https://support.google.com/drive/answer/2409045), although older ones can be deleted unless they are marked to keep, and Claude can [search it through a connector](https://support.claude.com/en/articles/10166901-use-google-workspace-connectors). A small team whose output is mostly documents may need nothing else. The longer comparison is in [Artfct vs a shared drive](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder).
+A shared drive is a stronger option than it is often given credit for. Google Drive [keeps recent versions of a file](https://support.google.com/drive/answer/2409045), although older ones can be deleted unless they are marked to keep, and Claude can [search the Google Docs in it through a connector](https://support.claude.com/en/articles/10166901-use-google-workspace-connectors). A small team whose output is mostly documents may need nothing else. The longer comparison is in [Artfct vs a shared drive](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder).
 
 The case for a dedicated library gets stronger as three things become true: the team uses AI tools from more than one vendor, the output is interactive pages rather than documents, and those tools need to find each other's work without a person passing files between them.
 
@@ -122,9 +122,9 @@ Update the analytics vendor comparison in Artfct with these new prices.
 - **Save.** An HTML page or Markdown document gets one link. Publishing identical content again returns the same artifact rather than a duplicate.
 - **Update.** A new version keeps the link, and earlier versions can be listed and restored. A tool can state which version it started from, and the publish is refused if a colleague has changed the page since.
 - **Search.** Connected tools search by topic, by the agent that published the work, or by date, and can then read the text of a result.
-- **Retire.** An artifact can be replaced at its link or permanently deleted. Deletion is refused while a legal hold applies.
+- **Retire.** An artifact can be replaced at its link, or permanently deleted by a connection that has the delete permission. On Enterprise, a legal hold blocks deletion.
 
-The [Artfct documentation](https://artfct.dev/docs) lists every action a connected tool can take.
+The [Artfct documentation](https://artfct.dev/docs) lists each action and the permission it needs.
 
 ## Who should be able to open and change an artifact?
 
@@ -150,7 +150,7 @@ Publish the new version at the same address instead of saving a new file. In Art
 
 ### Can teammates on different AI tools find the same artifact?
 
-Yes, when the artifact is saved somewhere both tools can reach and both people have access. A vendor's own sharing usually stops at that vendor's product. In Artfct, each teammate connects their own tool, and every connected tool searches the same team library.
+Yes, when the artifact is saved somewhere both tools can reach and both people have access. A vendor's own share link lets people open the work, but vendors do not index each other's output. In Artfct, each teammate connects their own tool, and those tools search the same team library. Artifacts marked private stay out of other people's results.
 
 ### Is a shared drive enough for managing AI artifacts?
 
