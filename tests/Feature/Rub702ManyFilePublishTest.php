@@ -211,3 +211,81 @@ test('patch declaring a db collection and seed with 7 files publishes and sends 
         && ($req['manifest']['db']['collections']['assessments']['index'] ?? null) === 'status'
         && ($req['manifest']['db']['seed'][0]['doc_id'] ?? null) === 'a1');
 });
+
+test('parallel uploads prefer stale_base over a sibling failure that comes first in the chunk', function (string $siblingKind) {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-702-stale-'.$siblingKind]);
+    $token = remoteMcpToken($team);
+
+    // Chunk order is the sibling failure first, then the stale_base, then a
+    // success. Sequential uploads always surfaced stale_base first; in
+    // parallel the sibling that loses the artifact lock to the stale
+    // detector surfaces version_conflict (or 404 once the pending version
+    // is gone), and chunk order must not hide the stale_base verdict.
+    $siblingContent = '{"sibling":true}';
+    $staleContent = '{"stale":true}';
+    $okContent = '{"ok":true}';
+    $siblingHash = hash('sha256', $siblingContent);
+    $staleHash = hash('sha256', $staleContent);
+    $okHash = hash('sha256', $okContent);
+
+    $attempts = [];
+    Http::fake([
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID => Http::response([
+            'id' => RUB702_ARTIFACT_ID, 'version' => 1, 'sharing' => 'private', 'tier' => 'private', 'title' => 'Report',
+        ]),
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID.'/versions' => Http::response([
+            'id' => RUB702_ARTIFACT_ID, 'version' => 2, 'tier' => 'private', 'sharing' => 'private',
+            'url' => 'https://worker.test/p/'.RUB702_ARTIFACT_ID.'/', 'missing_files' => [$siblingHash, $staleHash, $okHash],
+        ], 201),
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID.'/files/*' => function (Request $req) use (&$attempts, $siblingHash, $staleHash, $siblingKind) {
+            $hash = basename((string) parse_url($req->url(), PHP_URL_PATH));
+            $attempts[$hash] = ($attempts[$hash] ?? 0) + 1;
+
+            if ($hash === $staleHash) {
+                return Http::response([
+                    'error' => ['code' => 'stale_base', 'message' => 'stale', 'details' => ['base_version' => 1, 'live_version' => 3]],
+                ], 409);
+            }
+
+            if ($hash === $siblingHash) {
+                return $siblingKind === 'conflict'
+                    ? Http::response(['error' => ['code' => 'version_conflict', 'message' => 'conflict']], 409)
+                    : Http::response(['error' => ['code' => 'artifact_not_found', 'message' => 'gone']], 404);
+            }
+
+            return Http::response('', 204);
+        },
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => [
+            'artifact_id' => RUB702_ARTIFACT_ID, 'base_version' => 1, 'mode' => 'patch',
+            'files' => [
+                ['path' => 'sibling.json', 'content' => $siblingContent],
+                ['path' => 'stale.json', 'content' => $staleContent],
+                ['path' => 'ok.json', 'content' => $okContent],
+            ],
+        ]],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($response->json('result.content.0._meta.artfct.errorCode'))->toBe('stale_base')
+        ->and($response->json('result.structuredContent.code'))->toBe('stale_base')
+        ->and($response->json('result.structuredContent.retryable'))->toBeFalse()
+        ->and($response->json('result.structuredContent.artifact_id'))->toBe(RUB702_ARTIFACT_ID)
+        ->and($response->json('result.structuredContent.base_version'))->toBe(1)
+        ->and($response->json('result.structuredContent.live_version'))->toBe(3)
+        ->and($response->json('result.structuredContent.current_version'))->toBe(3);
+
+    // 409 responses are never retried, stale_base included.
+    foreach ([$siblingHash, $staleHash, $okHash] as $hash) {
+        expect($attempts[$hash] ?? 0)->toBe(1);
+    }
+})->with([
+    'sibling version_conflict first' => ['conflict'],
+    'sibling 404 first' => ['not_found'],
+]);

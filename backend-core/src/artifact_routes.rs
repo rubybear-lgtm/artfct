@@ -294,6 +294,102 @@ async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
     decrement_and_release(storage, &manifest).await
 }
 
+#[derive(Clone)]
+enum PendingCleanupGuard {
+    Expired,
+    StaleBase { expected_base: u32 },
+}
+
+#[derive(Clone)]
+struct PendingCleanup {
+    version_id: String,
+    manifest: String,
+    guard: PendingCleanupGuard,
+}
+
+enum PendingCleanupOutcome {
+    Cleaned,
+    Contention,
+}
+
+/// Runs deferred pending-version cleanups under the full lock set for every
+/// manifest they decrement. The caller must have released its (narrow)
+/// upload locks first: acquiring extra hashes while holding them would
+/// break the sorted lock order every acquirer uses. Each cleanup rechecks
+/// its guard against fresh state once the full set is held, so a version
+/// that was promoted or already removed in the meantime is left alone.
+/// Contention on any manifest hash returns `Contention` and cleans up
+/// nothing, matching the pre-narrowing behaviour of refusing the request.
+async fn run_pending_cleanups<D: SqlDb, B: BlobStore>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
+    cleanups: &[PendingCleanup],
+    artifact_row_id: &str,
+) -> EngineResult<PendingCleanupOutcome> {
+    if cleanups.is_empty() {
+        return Ok(PendingCleanupOutcome::Cleaned);
+    }
+    let mut lock_keys = vec![artifact_lock_key(artifact_row_id)];
+    for cleanup in cleanups {
+        let manifest = serde_json::from_str::<PermanentManifest>(&cleanup.manifest)
+            .map_err(|error| EngineError::new(error.to_string()))?;
+        lock_keys.extend(manifest.files.into_iter().map(|file| file.sha256));
+    }
+    lock_keys.sort();
+    lock_keys.dedup();
+    let locks = match storage.acquire_content_locks(&lock_keys).await {
+        Ok(locks) => locks,
+        Err(store::StoreError::Contention) => return Ok(PendingCleanupOutcome::Contention),
+        Err(error) => return Err(EngineError::new(error.to_string())),
+    };
+    #[derive(Deserialize)]
+    struct CleanupStateRow {
+        expires_at: Option<String>,
+        manifest: String,
+        expected_base_version: Option<i64>,
+        current_version: i64,
+    }
+    let result: EngineResult<()> = async {
+        for cleanup in cleanups {
+            let Some(state) = storage
+                .database
+                .query_first::<CleanupStateRow>(
+                    SqlStatement::new(
+                        "SELECT v.expires_at AS expires_at, v.manifest AS manifest, v.expected_base_version AS expected_base_version, a.current_version AS current_version FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+                    )
+                    .bind_str(&cleanup.version_id),
+                )
+                .await?
+            else {
+                continue;
+            };
+            if state.expires_at.is_none() {
+                continue;
+            }
+            let should_clean = match cleanup.guard {
+                PendingCleanupGuard::Expired => {
+                    upload_expired(state.expires_at.as_deref(), Utc::now())
+                }
+                PendingCleanupGuard::StaleBase { expected_base } => {
+                    let expected = state
+                        .expected_base_version
+                        .and_then(|value| u32::try_from(value).ok())
+                        .unwrap_or(expected_base);
+                    state.current_version.max(1) as u32 != expected
+                }
+            };
+            if should_clean {
+                cleanup_pending_version(storage, &cleanup.version_id, &state.manifest).await?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let release_result = storage.release_content_locks(&locks).await;
+    result?;
+    release_result.map_err(|error| EngineError::new(error.to_string()))?;
+    Ok(PendingCleanupOutcome::Cleaned)
+}
+
 fn stale_base_error_response(base_version: u32, live_version: u32) -> EngineResult<EngineResponse> {
     let mut definition = build_error_response(
         ErrorCode::StaleBase,
@@ -407,8 +503,10 @@ async fn find_upload_targets<D: SqlDb>(
 /// lock (pushed by the caller) serializes the quota check, and the hash lock
 /// serializes this blob's put against release/cleanup for the same hash.
 /// Operations that lock whole manifest sets contend on these shared keys, so
-/// other manifest hashes need not be locked here. The expiring-v1 path is
-/// the exception: it deletes and recomputes every version hash.
+/// other manifest hashes need not be locked here. Cleanup paths are the
+/// exception: anything that deletes a version and decrements its whole
+/// manifest first releases these locks and reacquires the full manifest
+/// set (see `run_pending_cleanups` and the expiring-v1 upgrade below).
 fn upload_lock_keys(content_hash: &str, artifact_row_id: Option<&str>) -> Vec<String> {
     let mut keys = vec![content_hash.to_string()];
     if let Some(row_id) = artifact_row_id {
@@ -535,7 +633,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     lock_keys.push(org_quota_lock_key(&artifact_org));
     lock_keys.sort();
     lock_keys.dedup();
-    let locks = match storage.acquire_content_locks(&lock_keys).await {
+    let mut locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return retryable_contention_response(),
         Err(error) => return Err(EngineError::new(error.to_string())),
@@ -553,7 +651,61 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         return Ok(refusal);
     }
     let dialect = storage.dialect();
+    let mut expired_v1_cleanup = false;
     if !is_pending_version && upload_expired(row.expires_at.as_deref(), Utc::now()) {
+        if !expiring_v1 {
+            // The artifact expired while this upload waited for the narrow
+            // locks, which do not cover the other version hashes the
+            // cleanup below recomputes. Release them, take the full
+            // version hash set in sorted order, and recheck the quota
+            // under the reacquired quota lock.
+            let release_result = storage.release_content_locks(&locks).await;
+            release_result.map_err(|error| EngineError::new(error.to_string()))?;
+            let mut full_lock_keys =
+                org_admin::artifact_version_hashes(database, artifact_id, &artifact_org).await?;
+            full_lock_keys.push(org_quota_lock_key(&artifact_org));
+            full_lock_keys.sort();
+            full_lock_keys.dedup();
+            locks = match storage.acquire_content_locks(&full_lock_keys).await {
+                Ok(locks) => locks,
+                Err(store::StoreError::Contention) => return retryable_contention_response(),
+                Err(error) => return Err(EngineError::new(error.to_string())),
+            };
+            lock_keys = full_lock_keys;
+            if let Some(refusal) = quota_refusal(
+                database,
+                env,
+                &artifact_org,
+                row.expected_size.max(0) as u64,
+                quota::AddKind::Upload,
+            )
+            .await?
+            {
+                let _ = storage.release_content_locks(&locks).await;
+                return Ok(refusal);
+            }
+        }
+        // Recheck expiry from fresh state under the full lock set: a
+        // sibling upload may have completed (and cleared) the expiry, or
+        // the artifact may have been deleted, while waiting for locks.
+        #[derive(Deserialize)]
+        struct V1ExpiresRow {
+            expires_at: Option<String>,
+        }
+        let current = database
+            .query_first::<V1ExpiresRow>(
+                SqlStatement::new("SELECT expires_at FROM artifacts WHERE row_id = ?")
+                    .bind_str(&row.row_id),
+            )
+            .await?;
+        let Some(current) = current else {
+            let release_result = storage.release_content_locks(&locks).await;
+            release_result.map_err(|error| EngineError::new(error.to_string()))?;
+            return json_error(ErrorCode::ArtifactNotFound, "Artifact upload expired.", 404);
+        };
+        expired_v1_cleanup = upload_expired(current.expires_at.as_deref(), Utc::now());
+    }
+    if expired_v1_cleanup {
         let recompute_sql = pick_sql(
             dialect,
             "UPDATE blobs SET ref_count = (SELECT COUNT(*) FROM artifact_versions v, json_each(v.manifest, '$.files') mf WHERE json_extract(mf.value, '$.sha256') = blobs.content_hash) WHERE content_hash = ?",
@@ -619,6 +771,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     }
     let mut unexpired_targets = Vec::new();
     if is_pending_version {
+        let mut deferred_cleanups: Vec<PendingCleanup> = Vec::new();
         let now_check = Utc::now();
         for target in &targets {
             let Some(version_id) = target.version_id.as_deref() else {
@@ -639,12 +792,11 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     if current.expires_at.is_some()
                         && upload_expired(current.expires_at.as_deref(), now_check)
                     {
-                        if let Err(error) =
-                            cleanup_pending_version(&storage, version_id, &target.manifest).await
-                        {
-                            let _ = storage.release_content_locks(&locks).await;
-                            return Err(error);
-                        }
+                        deferred_cleanups.push(PendingCleanup {
+                            version_id: version_id.to_string(),
+                            manifest: target.manifest.clone(),
+                            guard: PendingCleanupGuard::Expired,
+                        });
                     } else if current.expires_at.is_none() {
                         unexpired_targets.push(target);
                     }
@@ -653,7 +805,45 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             }
             unexpired_targets.push(target);
         }
-        if unexpired_targets.is_empty() {
+        if !deferred_cleanups.is_empty() {
+            // Cleanup decrements every hash in each expired manifest, so
+            // it must run under the full manifest lock set, not the
+            // narrow upload locks held here. Release first, clean up
+            // under the reacquired set, then retake the narrow locks for
+            // the upload itself (and recheck the quota under them).
+            let release_result = storage.release_content_locks(&locks).await;
+            release_result.map_err(|error| EngineError::new(error.to_string()))?;
+            match run_pending_cleanups(&storage, &deferred_cleanups, &row.row_id).await? {
+                PendingCleanupOutcome::Contention => {
+                    return retryable_contention_response();
+                }
+                PendingCleanupOutcome::Cleaned => {}
+            }
+            if unexpired_targets.is_empty() {
+                return json_error(ErrorCode::ArtifactNotFound, "Artifact upload expired.", 404);
+            }
+            lock_keys = upload_lock_keys(content_hash, Some(&row.row_id));
+            lock_keys.push(org_quota_lock_key(&artifact_org));
+            lock_keys.sort();
+            lock_keys.dedup();
+            locks = match storage.acquire_content_locks(&lock_keys).await {
+                Ok(locks) => locks,
+                Err(store::StoreError::Contention) => return retryable_contention_response(),
+                Err(error) => return Err(EngineError::new(error.to_string())),
+            };
+            if let Some(refusal) = quota_refusal(
+                database,
+                env,
+                &artifact_org,
+                row.expected_size.max(0) as u64,
+                quota::AddKind::Upload,
+            )
+            .await?
+            {
+                let _ = storage.release_content_locks(&locks).await;
+                return Ok(refusal);
+            }
+        } else if unexpired_targets.is_empty() {
             let release_result = storage.release_content_locks(&locks).await;
             release_result.map_err(|error| EngineError::new(error.to_string()))?;
             return json_error(ErrorCode::ArtifactNotFound, "Artifact upload expired.", 404);
@@ -719,8 +909,9 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
         let target_count = targets.len();
-        let pending: EngineResult<Option<EngineResponse>> = async {
+        let pending: EngineResult<(Option<EngineResponse>, Vec<PendingCleanup>)> = async {
             let mut stale_conflict: Option<EngineResponse> = None;
+            let mut stale_cleanups: Vec<PendingCleanup> = Vec::new();
             let mut any_progressed = false;
             for target in &unexpired_targets {
                 let Some(version_id) = target.version_id.as_deref() else {
@@ -742,11 +933,14 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     .await?
                 else {
                     if target_count == 1 {
-                        return Ok(Some(json_error(
-                            ErrorCode::VersionConflict,
-                            "Another version was published while preparing this upload.",
-                            409,
-                        )?));
+                        return Ok((
+                            Some(json_error(
+                                ErrorCode::VersionConflict,
+                                "Another version was published while preparing this upload.",
+                                409,
+                            )?),
+                            stale_cleanups,
+                        ));
                     }
                     continue;
                 };
@@ -760,7 +954,11 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 let live_version = completion.current_version.max(1) as u32;
                 if let Some(expected) = expected_base {
                     if live_version != expected {
-                        cleanup_pending_version(&storage, version_id, &target.manifest).await?;
+                        stale_cleanups.push(PendingCleanup {
+                            version_id: version_id.to_string(),
+                            manifest: target.manifest.clone(),
+                            guard: PendingCleanupGuard::StaleBase { expected_base: expected },
+                        });
                         stale_conflict = Some(stale_base_error_response(expected, live_version)?);
                         continue;
                     }
@@ -794,8 +992,13 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                                     .await?
                                     .map(|item| item.current_version.max(1) as u32)
                                     .unwrap_or(live_version);
-                                cleanup_pending_version(&storage, version_id, &target.manifest)
-                                    .await?;
+                                stale_cleanups.push(PendingCleanup {
+                                    version_id: version_id.to_string(),
+                                    manifest: target.manifest.clone(),
+                                    guard: PendingCleanupGuard::StaleBase {
+                                        expected_base: expected,
+                                    },
+                                });
                                 stale_conflict =
                                     Some(stale_base_error_response(expected, latest)?);
                                 continue;
@@ -821,13 +1024,25 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 }
             }
             if target_count == 1 || !any_progressed {
-                return Ok(stale_conflict);
+                return Ok((stale_conflict, stale_cleanups));
             }
-            Ok(None)
+            Ok((None, stale_cleanups))
         }
         .await;
         let release_result = storage.release_content_locks(&locks).await;
-        let conflict = pending?;
+        let (conflict, stale_cleanups) = pending?;
+        if !stale_cleanups.is_empty() {
+            // As with expired cleanups above, the stale cleanup must run
+            // under the full manifest lock set after the narrow upload
+            // locks are released, with its guard rechecked under lock.
+            match run_pending_cleanups(&storage, &stale_cleanups, &row.row_id).await? {
+                PendingCleanupOutcome::Contention => {
+                    release_result.map_err(|error| EngineError::new(error.to_string()))?;
+                    return retryable_contention_response();
+                }
+                PendingCleanupOutcome::Cleaned => {}
+            }
+        }
         release_result.map_err(|error| EngineError::new(error.to_string()))?;
         if let Some(response) = conflict {
             return Ok(response);
@@ -2526,6 +2741,263 @@ mod tests {
             vec![hash.clone(), artifact_lock_key("row-1")]
         );
         assert_eq!(upload_lock_keys(&hash, None), vec![hash]);
+    }
+
+    use crate::store::DbBlobArtifactStore;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    const CLEANUP_HASH_H: &str = "hash-h";
+    const CLEANUP_HASH_G: &str = "hash-g";
+
+    fn cleanup_text_param(stmt: &SqlStatement, index: usize) -> String {
+        match &stmt.params[index] {
+            SqlParam::Text(value) => value.clone(),
+            other => panic!("expected text param {index}, got {other:?}"),
+        }
+    }
+
+    struct CleanupVersion {
+        version_id: String,
+        expires_at: Option<String>,
+        manifest: String,
+        expected_base_version: Option<i64>,
+        current_version: i64,
+    }
+
+    /// Records the statements `run_pending_cleanups` issues against a tiny
+    /// in-memory model: blob locks with INSERT OR IGNORE semantics, blob
+    /// ref_counts, and one pending version row. Hash H is referenced by a
+    /// live version as well as the pending one (ref_count 2); hash G only
+    /// by the pending one (ref_count 1).
+    struct CleanupFake {
+        locks: Mutex<HashMap<String, String>>,
+        blobs: Mutex<HashMap<String, i64>>,
+        version: Mutex<Option<CleanupVersion>>,
+        deleted_objects: Mutex<Vec<String>>,
+    }
+
+    impl CleanupFake {
+        fn new(expires_at: Option<&str>) -> Self {
+            Self {
+                locks: Mutex::new(HashMap::new()),
+                blobs: Mutex::new(HashMap::from([
+                    (CLEANUP_HASH_H.to_string(), 2),
+                    (CLEANUP_HASH_G.to_string(), 1),
+                ])),
+                version: Mutex::new(Some(CleanupVersion {
+                    version_id: "v-pending".to_string(),
+                    expires_at: expires_at.map(str::to_string),
+                    manifest: Self::manifest(),
+                    expected_base_version: Some(1),
+                    current_version: 2,
+                })),
+                deleted_objects: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn manifest() -> String {
+            serde_json::json!({
+                "entrypoint": "index.html",
+                "external_origins": [],
+                "files": [
+                    {"path": "index.html", "content_type": "text/html", "size_bytes": 1, "sha256": CLEANUP_HASH_H},
+                    {"path": "data.json", "content_type": "application/json", "size_bytes": 2, "sha256": CLEANUP_HASH_G}
+                ]
+            })
+            .to_string()
+        }
+
+        async fn cleanup(&self) -> PendingCleanupOutcome {
+            run_pending_cleanups(
+                &DbBlobArtifactStore::new(self, self),
+                &[PendingCleanup {
+                    version_id: "v-pending".to_string(),
+                    manifest: Self::manifest(),
+                    guard: PendingCleanupGuard::Expired,
+                }],
+                "row-1",
+            )
+            .await
+            .unwrap()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SqlDb for CleanupFake {
+        fn dialect(&self) -> SqlDialect {
+            SqlDialect::Sqlite
+        }
+
+        async fn query_json(&self, stmt: SqlStatement) -> Result<Vec<Value>, DbError> {
+            Ok(self.query_first_json(stmt).await?.into_iter().collect())
+        }
+
+        async fn query_first_json(&self, stmt: SqlStatement) -> Result<Option<Value>, DbError> {
+            if stmt.sql.contains("SELECT owner FROM blob_locks") {
+                let hash = cleanup_text_param(&stmt, 0);
+                return Ok(self
+                    .locks
+                    .lock()
+                    .unwrap()
+                    .get(&hash)
+                    .cloned()
+                    .map(|owner| serde_json::json!({ "owner": owner })));
+            }
+            if stmt.sql.contains("FROM artifact_versions v JOIN artifacts") {
+                let version_id = cleanup_text_param(&stmt, 0);
+                let version = self.version.lock().unwrap();
+                return Ok(match version.as_ref() {
+                    Some(version) if version.version_id == version_id => Some(serde_json::json!({
+                        "expires_at": version.expires_at.clone(),
+                        "manifest": version.manifest.clone(),
+                        "expected_base_version": version.expected_base_version,
+                        "current_version": version.current_version,
+                    })),
+                    _ => None,
+                });
+            }
+            if stmt.sql.contains("SELECT ref_count AS count FROM blobs") {
+                let hash = cleanup_text_param(&stmt, 0);
+                return Ok(self
+                    .blobs
+                    .lock()
+                    .unwrap()
+                    .get(&hash)
+                    .map(|count| serde_json::json!({ "count": count })));
+            }
+            panic!("unexpected query: {}", stmt.sql);
+        }
+
+        async fn execute(&self, stmt: SqlStatement) -> Result<ExecuteResult, DbError> {
+            if stmt.sql.contains("DELETE FROM blob_locks") {
+                let hash = cleanup_text_param(&stmt, 0);
+                let owner = cleanup_text_param(&stmt, 1);
+                let mut locks = self.locks.lock().unwrap();
+                if locks.get(&hash) == Some(&owner) {
+                    locks.remove(&hash);
+                }
+                return Ok(ExecuteResult::default());
+            }
+            if stmt.sql.contains("DELETE FROM version_files") {
+                return Ok(ExecuteResult::default());
+            }
+            if stmt.sql.contains("DELETE FROM artifact_versions") {
+                let version_id = cleanup_text_param(&stmt, 0);
+                let mut version = self.version.lock().unwrap();
+                if version.as_ref().is_some_and(|v| v.version_id == version_id) {
+                    *version = None;
+                }
+                return Ok(ExecuteResult::default());
+            }
+            if stmt.sql.contains("UPDATE blobs SET ref_count") {
+                let hash = cleanup_text_param(&stmt, 0);
+                if let Some(count) = self.blobs.lock().unwrap().get_mut(&hash) {
+                    *count = (*count - 1).max(0);
+                }
+                return Ok(ExecuteResult::default());
+            }
+            if stmt.sql.contains("DELETE FROM blobs") {
+                self.blobs
+                    .lock()
+                    .unwrap()
+                    .remove(&cleanup_text_param(&stmt, 0));
+                return Ok(ExecuteResult::default());
+            }
+            panic!("unexpected execute: {}", stmt.sql);
+        }
+
+        async fn batch(&self, stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
+            let first = &stmts[0];
+            assert!(first.sql.contains("blob_locks"), "{}", first.sql);
+            let hash = cleanup_text_param(first, 0);
+            let owner = cleanup_text_param(first, 1);
+            self.locks.lock().unwrap().entry(hash).or_insert(owner);
+            Ok(stmts.iter().map(|_| ExecuteResult::default()).collect())
+        }
+
+        async fn sleep_ms(&self, _ms: u64) {}
+    }
+
+    #[async_trait::async_trait]
+    impl BlobStore for CleanupFake {
+        async fn head(&self, _key: &str) -> Result<bool, String> {
+            Ok(false)
+        }
+
+        async fn get(&self, _key: &str) -> Result<Option<BlobObject>, String> {
+            Ok(None)
+        }
+
+        async fn put(&self, _key: &str, _bytes: Vec<u8>, _ct: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+
+        async fn delete(&self, key: &str) -> Result<(), String> {
+            self.deleted_objects.lock().unwrap().push(key.to_string());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_cleanup_releases_every_manifest_hash_under_lock() {
+        let fake = CleanupFake::new(Some("2000-01-01T00:00:00+00:00"));
+
+        assert!(matches!(
+            fake.cleanup().await,
+            PendingCleanupOutcome::Cleaned
+        ));
+        assert!(fake.version.lock().unwrap().is_none());
+        let blobs = fake.blobs.lock().unwrap();
+        assert_eq!(blobs.get(CLEANUP_HASH_H), Some(&1));
+        assert!(!blobs.contains_key(CLEANUP_HASH_G));
+        drop(blobs);
+        assert_eq!(
+            *fake.deleted_objects.lock().unwrap(),
+            vec![format!("blobs/{CLEANUP_HASH_G}")]
+        );
+        assert!(fake.locks.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pending_cleanup_refuses_and_leaves_blobs_untouched_when_a_manifest_hash_is_locked_elsewhere(
+    ) {
+        let fake = CleanupFake::new(Some("2000-01-01T00:00:00+00:00"));
+        fake.locks
+            .lock()
+            .unwrap()
+            .insert(CLEANUP_HASH_G.to_string(), "other-owner".to_string());
+
+        assert!(matches!(
+            fake.cleanup().await,
+            PendingCleanupOutcome::Contention
+        ));
+        assert!(fake.version.lock().unwrap().is_some());
+        let blobs = fake.blobs.lock().unwrap();
+        assert_eq!(blobs.get(CLEANUP_HASH_H), Some(&2));
+        assert_eq!(blobs.get(CLEANUP_HASH_G), Some(&1));
+        drop(blobs);
+        assert!(fake.deleted_objects.lock().unwrap().is_empty());
+        let locks = fake.locks.lock().unwrap();
+        assert_eq!(locks.len(), 1);
+        assert_eq!(
+            locks.get(CLEANUP_HASH_G).map(String::as_str),
+            Some("other-owner")
+        );
+    }
+
+    #[tokio::test]
+    async fn pending_cleanup_recheck_leaves_an_unexpired_version_alone() {
+        let fake = CleanupFake::new(Some("2999-01-01T00:00:00+00:00"));
+
+        assert!(matches!(
+            fake.cleanup().await,
+            PendingCleanupOutcome::Cleaned
+        ));
+        assert!(fake.version.lock().unwrap().is_some());
+        assert_eq!(fake.blobs.lock().unwrap().get(CLEANUP_HASH_G), Some(&1));
+        assert!(fake.deleted_objects.lock().unwrap().is_empty());
+        assert!(fake.locks.lock().unwrap().is_empty());
     }
 
     #[test]
