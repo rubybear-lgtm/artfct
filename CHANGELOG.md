@@ -12,6 +12,8 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Changed
 
+- Sync `main` into `develop` (incorporating Dependabot [#275](https://github.com/rubybear-lgtm/artfct/pull/275), `5e458170`, which bumped GitHub Actions versions across 7 workflow files directly on `main`). Why: keep `origin/main` an ancestor of `origin/develop` so the fast-forward production release gate (`scripts/release/git-gates.mjs`) passes without rewriting `main`. Impact: CI/CD workflow files only; no app, Worker, or MCP runtime change. Verification: clean merge with zero conflicts and `actionlint` (exit 0). Status: pending merge.
+
 - [#281](https://github.com/rubybear-lgtm/artfct/pull/281): The advisory Claude reviewer in CI runs on Sonnet 5.6 instead of Opus 5.6. Why: owner decision. Impact: CI only. Verification: `actionlint`, and the reviewer job on the pull request itself. Status: pending merge.
 
 - [#276](https://github.com/rubybear-lgtm/artfct/pull/276) Agents now wait for a request or approval before updating kanban, wiki or announcement boards. To avoid sharing with the wrong audience, they also check the target and current sharing before editing or retrying. Guidance tests cover all three boards and their template copies.
