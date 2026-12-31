@@ -68,5 +68,5 @@
     "requires": ["artifact-db"],
     "sharing": "team",
     "title": "Team wiki",
-    "version": 1
+    "version": 2
 }
