@@ -10,6 +10,7 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Changed
 
+- [#303](https://github.com/rubybear-lgtm/artfct/pull/303): CI downloads FrankenPHP with the workflow token. Why: `octane:install` looks up the release without signing in, so GitHub sometimes refused it with a rate-limit error and the Octane isolation job failed before any test ran. Impact: CI only. Verification: the job runs the new step on this pull request. Status: pending merge.
 - [#297](https://github.com/rubybear-lgtm/artfct/pull/297): Refreshed `/blog/share-claude-code-codex-output-with-team`. It now compares Claude Code session links with Codex thread snapshots from each vendor's documentation, answers the session-sharing questions people search for, and is about 5% shorter than the published page. Why: the page dropped out of AI answers for "How do I share Claude Code or Codex outputs with my team?". Impact: public content only; the publish date is unchanged and the updated date is 2026-12-30. Verification: content lint clean, SEO audit 82 to 100 against the same target phrase, focused Pest tests pass. Status: pending merge.
 
 ### Fixed
