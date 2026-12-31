@@ -1,0 +1,213 @@
+<?php
+
+use App\Enums\FeatureReleaseState;
+use App\Models\ArtifactTypeAssignment;
+use App\Models\FeatureRelease;
+use App\Models\Team;
+use App\Services\Billing\FakeUsage;
+use App\Services\Billing\UsageContract;
+use App\Services\FeatureFlags;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+
+/*
+ * RUB-702: deploy_artifact failed with a generic -32603 after 30-60s on
+ * bundles well under the advertised 500-file / 8 MiB limits (74-file create,
+ * 18-file patch), while 2-file patches succeeded. Failed attempts consumed
+ * version numbers and surfaced no artifact id to reconcile against.
+ */
+
+const RUB702_NEW_ID = 'rub702file001';
+const RUB702_ARTIFACT_ID = 'rub702exist01';
+
+test('74-file create uploads every missing file once and returns version 1', function () {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-702-create']);
+    $token = remoteMcpToken($team);
+
+    $files = [['path' => 'index.html', 'content' => '<!doctype html><title>Report</title><p>ok</p>']];
+    $hashes = [hash('sha256', $files[0]['content'])];
+    for ($i = 1; $i < 74; $i++) {
+        $content = json_encode(['i' => $i]);
+        $files[] = ['path' => "data/f{$i}.json", 'content' => $content];
+        $hashes[] = hash('sha256', $content);
+    }
+
+    Http::fake([
+        'worker.test/v1/artifacts' => Http::response([
+            'id' => RUB702_NEW_ID, 'version' => 1, 'tier' => 'secure', 'sharing' => 'private',
+            'url' => 'https://worker.test/p/'.RUB702_NEW_ID.'/', 'missing_files' => $hashes,
+        ], 201),
+        'worker.test/v1/artifacts/'.RUB702_NEW_ID.'/files/*' => Http::response('', 204),
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => [
+            'files' => $files, 'entrypoint' => 'index.html', 'sharing' => 'private',
+        ]],
+    ])->assertOk()->assertJsonPath('result.isError', false);
+
+    expect($response->json('result.structuredContent.id'))->toBe(RUB702_NEW_ID)
+        ->and($response->json('result.structuredContent.version'))->toBe(1)
+        ->and($response->json('result.structuredContent.created'))->toBeTrue();
+
+    $puts = Http::recorded()->filter(fn ($pair) => $pair[0]->method() === 'PUT')->values();
+    expect($puts)->toHaveCount(74);
+
+    $urls = $puts->map(fn ($pair) => $pair[0]->url())->all();
+    expect(array_unique($urls))->toHaveCount(74);
+});
+
+test('18-file patch retries retryable upload contention and publishes version 2', function () {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-702-patch']);
+    $token = remoteMcpToken($team);
+
+    $files = [];
+    $hashes = [];
+    for ($i = 0; $i < 18; $i++) {
+        $content = json_encode(['patch' => $i]);
+        $files[] = ['path' => "data/p{$i}.json", 'content' => $content];
+        $hashes[] = hash('sha256', $content);
+    }
+
+    $attempts = [];
+    Http::fake([
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID => Http::response([
+            'id' => RUB702_ARTIFACT_ID, 'version' => 1, 'sharing' => 'private', 'tier' => 'private', 'title' => 'Report',
+        ]),
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID.'/versions' => Http::response([
+            'id' => RUB702_ARTIFACT_ID, 'version' => 2, 'tier' => 'private', 'sharing' => 'private',
+            'url' => 'https://worker.test/p/'.RUB702_ARTIFACT_ID.'/', 'missing_files' => $hashes,
+        ], 201),
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID.'/files/*' => function (Request $req) use (&$attempts) {
+            $hash = basename((string) parse_url($req->url(), PHP_URL_PATH));
+            $attempts[$hash] = ($attempts[$hash] ?? 0) + 1;
+            if ($attempts[$hash] === 1) {
+                return Http::response([
+                    'error' => ['code' => 'internal_error', 'message' => 'busy', 'details' => ['retryable' => true]],
+                ], 503);
+            }
+
+            return Http::response('', 204);
+        },
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => [
+            'artifact_id' => RUB702_ARTIFACT_ID, 'base_version' => 1, 'mode' => 'patch', 'files' => $files,
+        ]],
+    ])->assertOk()->assertJsonPath('result.isError', false);
+
+    expect($response->json('result.structuredContent.version'))->toBe(2)
+        ->and($attempts)->toHaveCount(18);
+
+    foreach ($attempts as $count) {
+        expect($count)->toBe(2);
+    }
+});
+
+test('a failed upload returns a structured error naming the reserved artifact and version', function () {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-702-failure']);
+    $token = remoteMcpToken($team);
+
+    $files = [
+        ['path' => 'index.html', 'content' => '<!doctype html><title>Report</title><p>ok</p>'],
+        ['path' => 'data.json', 'content' => '{}'],
+    ];
+    $hashes = array_map(fn (array $f) => hash('sha256', $f['content']), $files);
+
+    Http::fake([
+        'worker.test/v1/artifacts' => Http::response([
+            'id' => RUB702_NEW_ID, 'version' => 1, 'tier' => 'secure', 'sharing' => 'private',
+            'url' => 'https://worker.test/p/'.RUB702_NEW_ID.'/', 'missing_files' => $hashes,
+        ], 201),
+        'worker.test/v1/artifacts/'.RUB702_NEW_ID.'/files/*' => Http::response([
+            'error' => ['code' => 'internal_error', 'message' => 'boom'],
+        ], 500),
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => [
+            'files' => $files, 'entrypoint' => 'index.html', 'sharing' => 'private',
+        ]],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($response->json('result.content.0._meta.artfct.errorCode'))->toBe('deployment_rejected')
+        ->and($response->json('result.structuredContent.retryable'))->toBeTrue()
+        ->and($response->json('result.structuredContent.artifact_id'))->toBe(RUB702_NEW_ID)
+        ->and($response->json('result.structuredContent.version'))->toBe(1)
+        ->and($response->json('result.structuredContent.reference_id'))->toBeString()->not->toBeEmpty();
+
+    // Nothing was published into Laravel-side indexes for the failed upload.
+    expect(ArtifactTypeAssignment::query()->where('team_id', $team->id)->where('artifact_id', RUB702_NEW_ID)->exists())->toBeFalse();
+});
+
+test('patch declaring a db collection and seed with 7 files publishes and sends the db manifest', function () {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-702-db']);
+    $token = remoteMcpToken($team);
+
+    FeatureRelease::factory()->create([
+        'key' => 'artifact-db',
+        'state' => FeatureReleaseState::SelectedTeams,
+        'selected_team_ids' => [$team->id],
+    ]);
+    app(FeatureFlags::class)->flush();
+
+    $files = [];
+    $hashes = [];
+    for ($i = 0; $i < 7; $i++) {
+        $content = json_encode(['db' => $i]);
+        $files[] = ['path' => "data/d{$i}.json", 'content' => $content];
+        $hashes[] = hash('sha256', $content);
+    }
+
+    Http::fake([
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID => Http::response([
+            'id' => RUB702_ARTIFACT_ID, 'version' => 6, 'sharing' => 'private', 'tier' => 'private', 'title' => 'Report',
+        ]),
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID.'/versions' => Http::response([
+            'id' => RUB702_ARTIFACT_ID, 'version' => 7, 'tier' => 'private', 'sharing' => 'private',
+            'url' => 'https://worker.test/p/'.RUB702_ARTIFACT_ID.'/', 'missing_files' => $hashes,
+        ], 201),
+        'worker.test/v1/artifacts/'.RUB702_ARTIFACT_ID.'/files/*' => Http::response('', 204),
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'deploy_artifact', 'arguments' => [
+            'artifact_id' => RUB702_ARTIFACT_ID,
+            'base_version' => 6,
+            'mode' => 'patch',
+            'files' => $files,
+            'db' => [
+                'collections' => ['assessments' => ['index' => 'status']],
+                'seed' => [['collection' => 'assessments', 'doc_id' => 'a1', 'body' => ['status' => 'new']]],
+            ],
+        ]],
+    ])->assertOk()->assertJsonPath('result.isError', false);
+
+    expect($response->json('result.structuredContent.version'))->toBe(7);
+
+    Http::assertSent(fn (Request $req): bool => $req->method() === 'POST'
+        && str_ends_with($req->url(), '/versions')
+        && ($req['manifest']['db']['collections']['assessments']['index'] ?? null) === 'status'
+        && ($req['manifest']['db']['seed'][0]['doc_id'] ?? null) === 'a1');
+});
