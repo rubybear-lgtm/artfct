@@ -249,6 +249,17 @@ export default function ConnectIndex({
                         <li>
                             <Link
                                 href={
+                                    blogRoutes.show('ai-artifact-management')
+                                        .url
+                                }
+                                className="font-semibold text-primary underline-offset-4 hover:underline"
+                            >
+                                AI artifact management
+                            </Link>
+                        </li>
+                        <li>
+                            <Link
+                                href={
                                     blogRoutes.show(
                                         'share-claude-code-codex-output-with-team',
                                     ).url

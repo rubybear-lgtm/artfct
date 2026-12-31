@@ -1093,6 +1093,16 @@ export default function Docs({
                             >
                                 Artfct vs your AI tool’s own sharing
                             </Link>
+                            . For the workflow these actions support, read about{' '}
+                            <Link
+                                href={
+                                    blogRoutes.show('ai-artifact-management')
+                                        .url
+                                }
+                                className={EDITORIAL_LINK}
+                            >
+                                AI artifact management
+                            </Link>
                             .
                         </Prose>
                         <FieldTable

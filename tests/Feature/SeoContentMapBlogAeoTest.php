@@ -39,24 +39,67 @@ test('artfct-pstack clarifies Artfct adaptation vs pstack and links built-in sha
         ->and($faqQuestions)->toContain('Is artfct-pstack a community port of pstack?');
 });
 
-test('what-is-an-ai-artifact renders tightened metadata, management pillars, Claude and UK disambiguation, and internal links', function () {
+test('what-is-an-ai-artifact renders tightened metadata, Claude and UK disambiguation, and links the management guide', function () {
     $response = $this->get('/blog/what-is-an-ai-artifact')->assertOk();
 
     $post = $response->viewData('page')['props']['post'];
     $html = renderedBlogHtml($response);
 
     expect($post['title'])->toBe('What is an AI artifact? Definition and examples')
-        ->and($post['updated'])->toBe('2026-12-21')
+        ->and($post['updated'])->toBe('2026-12-30')
         ->and($html)
         ->toContain('Claude Artifacts vs. generic AI artifacts')
         ->toContain('Is it spelled AI artifact or AI artefact')
-        ->toContain('What is AI artifact management?')
-        ->toContain('Versioning without broken links')
-        ->toContain('Team search across AI tools')
-        ->toContain('Sharing and access control across tools')
+        ->toContain('Keeping AI artifacts across tools')
+        ->toContain('/blog/ai-artifact-management')
+        ->not->toContain('What is AI artifact management?')
+        ->not->toContain('Versioning without broken links')
         ->toContain('AI artefact')
-        ->toContain('/blog/artfct-vs-your-ai-tools-own-sharing')
-        ->toContain('/blog/artfct-vs-a-shared-drive-folder');
+        ->toContain('/blog/artfct-vs-your-ai-tools-own-sharing');
+});
+
+test('ai-artifact-management renders answer-first lead, outline sections, FAQ, and BlogPosting dates', function () {
+    $response = $this->get('/blog/ai-artifact-management')->assertOk();
+
+    $post = $response->viewData('page')['props']['post'];
+    $html = renderedBlogHtml($response);
+    $faqQuestions = renderedBlogFaqQuestions($response);
+
+    expect($post['title'])->toBe('AI artifact management: keep, find, update AI work')
+        ->and($post['date'])->toBe('2026-12-30')
+        ->and($post['updated'])->toBe('2026-12-30')
+        ->and($post['description'])->toContain('AI artifact management keeps finished AI outputs')
+        ->and($html)
+        ->toContain('Why does finished AI work get hard to manage?')
+        ->toContain('How do you manage AI artifacts, step by step?')
+        ->toContain('Which way of managing AI artifacts fits your team?')
+        ->toContain('How does Artfct handle each step?')
+        ->toContain('/blog/what-is-an-ai-artifact')
+        ->toContain('/blog/who-sees-what-your-ai-makes')
+        ->toContain('/blog/share-claude-code-codex-output-with-team')
+        ->toContain('/blog/why-your-ai-tools-cannot-see-each-others-work')
+        ->toContain('/blog/one-link-that-keeps-its-history')
+        ->toContain('/blog/finding-what-your-ai-already-made')
+        ->toContain('/blog/artfct-vs-a-shared-drive-folder')
+        ->toContain('/connect')
+        ->toContain('/docs')
+        ->and($faqQuestions)->toContain('Which AI outputs should a team save?')
+        ->and($faqQuestions)->toContain('How do you update an AI artifact without breaking links to it?');
+
+    preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $response->getContent(), $matches);
+    $blocks = array_map(
+        fn (string $json): array => json_decode($json, true, 512, JSON_THROW_ON_ERROR),
+        $matches[1] ?? [],
+    );
+    $blogPosting = collect($blocks)->firstWhere('@type', 'BlogPosting');
+    $faqPage = collect($blocks)->firstWhere('@type', 'FAQPage');
+
+    expect($blogPosting)->not->toBeNull()
+        ->and($blogPosting['datePublished'] ?? null)->toBe('2026-12-30')
+        ->and($blogPosting['dateModified'] ?? null)->toBe('2026-12-30')
+        ->and($blogPosting['headline'] ?? null)->toBe('AI artifact management: keep, find, update AI work')
+        ->and($faqPage)->not->toBeNull()
+        ->and($faqPage['mainEntity'] ?? [])->not->toBeEmpty();
 });
 
 test('share-claude-code-codex-output-with-team renders tryartifacts disambiguation and required cross-links', function () {

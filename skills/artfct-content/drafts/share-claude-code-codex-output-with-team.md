@@ -73,7 +73,7 @@ Choose Artifacts when a team needs to edit office-style files together. Choose A
 
 ## Which other cross-tool workflows use the same pattern?
 
-For teams working across editor and autonomous coding agents, see [sharing GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team).
+For teams working across editor and autonomous coding agents, see [sharing GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team). Once several tools are producing finished work, see how to set up [AI artifact management](https://artfct.dev/blog/ai-artifact-management) across the team.
 
 ## What this does not do
 

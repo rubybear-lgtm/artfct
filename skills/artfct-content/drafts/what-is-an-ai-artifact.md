@@ -3,7 +3,7 @@ slug: what-is-an-ai-artifact
 title: What is an AI artifact? Definition and examples
 description: An AI artifact is a finished, standalone output an AI creates—a report, table, or dashboard. See examples, Claude Artifacts comparison, and team management.
 date: 2026-10-01
-updated: 2026-12-21
+updated: 2026-12-30
 tag: explainers
 published: true
 surface: explainer
@@ -62,25 +62,9 @@ Readers in the United States write **AI artifact**, while readers in the United 
 
 **Artfct** (`artfct.dev`)—spelled without the "i" and "a"—is a specific product, not a spelling variant. Artfct is a cross-tool team library built to store, version, share, and search finished AI artifacts published from connected tools such as Claude, ChatGPT, Cursor, Claude Code, Codex, VS Code (Copilot), and Antigravity.
 
-## What is AI artifact management?
+## Keeping AI artifacts across tools
 
-Once a team uses more than one AI product, finished deliverables fragment quickly. A marketer drafts a campaign brief in Claude, a product manager builds a pricing comparison in ChatGPT, and an engineer publishes a verification report from Cursor or Codex. A week later, locating the right version means remembering who generated it, in which vendor's account, and under what filename.
-
-AI artifact management is the practice of treating finished AI outputs as durable team records rather than throwaway chat attachments. Unlike dropping exports into a general folder—which is organized for human browsing rather than agent retrieval (see [Artfct vs a shared drive: what works better](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder))—effective artifact management rests on three operational pillars:
-
-### Versioning without broken links
-
-Teams lose trust when three slightly different copies of the same report circulate in Slack. Updating an artifact in place keeps one canonical URL live across docs, tickets, and decks. In Artfct, publishing identical content twice resolves to the same artifact rather than creating a duplicate, and publishing a revision updates the existing link while retaining earlier versions for listing and restore ([one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history)). Conditional version checks (`base_version`) also prevent an agent from silently overwriting a colleague's newer update.
-
-### Team search across AI tools
-
-Preventing duplicate work requires search that both people and connected AI agents can query before starting a new task. In workspaces with indexing enabled, Artfct combines semantic similarity with keyword matching—weighted by recency, view activity, and pinned collections—so a teammate or an agent in another tool can locate prior work by topic and read its extracted text without switching apps ([finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made)).
-
-### Sharing and access control across tools
-
-Finished AI work often carries internal numbers, product plans, or customer context that should not default to the open web. In Artfct, published artifacts default to **team** visibility, can be narrowed to **private**, or—when allowed by workspace policy—opened as **public** links; administrators can disable public links across the entire team ([who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes)). Edit permission stays separate from view access, each tool connection requests named OAuth scopes rather than blanket access, and every HTML artifact renders on an isolated origin so one page's script cannot read another's.
-
-Artfct is one way to keep finished work from ChatGPT, Claude, Cursor, Codex and other connected tools in one library. Engineering teams can read [how to share Claude Code or Codex output](https://artfct.dev/blog/share-claude-code-codex-output-with-team) or [how to share GitHub Copilot output with your team](https://artfct.dev/blog/share-github-copilot-output-with-team).
+Once a team uses more than one AI product, finished work ends up spread across chats, sessions and local files. AI artifact management is the habit of saving that work where people and agents can find it, updating it at one address, and retiring it when it is out of date. For a step-by-step process and a comparison of tools, see [AI artifact management](https://artfct.dev/blog/ai-artifact-management).
 
 ## How does a team start keeping AI artifacts?
 
