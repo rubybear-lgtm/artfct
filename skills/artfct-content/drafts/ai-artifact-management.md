@@ -129,7 +129,7 @@ The [Artfct documentation](https://artfct.dev/docs) lists each action and the pe
 
 ## Who should be able to open and change an artifact?
 
-These are two separate choices, and it helps to make both when the artifact is saved. Most team work can be open to everyone, with updates left to the owner and perhaps one other person. Drafts with sensitive figures deserve a narrower audience from the start, since a link is hard to take back once it has been forwarded. How Artfct handles both is covered in [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes).
+These are two separate choices, and it helps to make both when the artifact is saved. Most team work can be open to the whole team, with updates left to the owner. In Artfct, the owner can also open editing to everyone the artifact is shared with, but not to one named person. Drafts with sensitive figures deserve a narrower audience from the start, since a link is hard to take back once it has been forwarded. How Artfct handles both is covered in [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes).
 
 ## What this does not do
 
