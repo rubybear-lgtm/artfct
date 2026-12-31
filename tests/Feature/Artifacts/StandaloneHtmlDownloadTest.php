@@ -422,3 +422,32 @@ test('an unknown first-party /__artfct/ @import is refused when packing standalo
         ->assertStatus(422)
         ->assertHeaderMissing('Content-Disposition');
 });
+
+test('local @import rules with whitespace or adjacent media queries are refused and spaced font imports inline', function (string $rule) {
+    [$team, $member] = standaloneMember();
+    seedStandaloneBundle($team, [
+        'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="main.css"></head><body><h1>Import Edge Case</h1></body></html>',
+        'main.css' => $rule."\nbody { color: #073642; }",
+        'theme.css' => 'body { background: #fdf6e3; }',
+    ]);
+
+    test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')
+        ->assertStatus(422)
+        ->assertHeaderMissing('Content-Disposition');
+})->with([
+    'space before semicolon' => '@import "theme.css" ;',
+    'media query without space' => '@import "theme.css"screen;',
+]);
+
+test('first-party font @import with space before semicolon is inlined', function () {
+    [$team, $member] = standaloneMember();
+    seedStandaloneBundle($team, [
+        'index.html' => '<!doctype html><html><head><style>@import "/__artfct/fonts/manrope.css" ; body { font-family: Manrope; }</style></head><body><h1>Spaced Font Import</h1></body></html>',
+    ]);
+
+    $html = test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')->assertOk()->getContent();
+
+    expect($html)->toContain("font-family: 'Manrope'")
+        ->and($html)->toContain('data:font/woff2;base64,')
+        ->and($html)->not->toContain('/__artfct/fonts/manrope.css');
+});
