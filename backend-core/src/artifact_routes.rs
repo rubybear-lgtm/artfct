@@ -1705,24 +1705,45 @@ async fn existing_artifact_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
     .into_response()
 }
 
+/// Every fresh copy of a template has the same bytes, so content alone would
+/// hand one person another person's page. A pull may only reuse the caller's
+/// own copy with the title and sharing they asked for, which is what a retry
+/// after a lost response looks like.
+#[derive(Clone, Copy)]
+pub(crate) struct PullMatch<'a> {
+    pub(crate) title: Option<&'a str>,
+    pub(crate) tier: &'a str,
+}
+
 async fn existing_permanent_by_content<D: SqlDb, B: BlobStore>(
     storage: &store::DbBlobArtifactStore<'_, D, B>,
     org: &str,
     bundle_hash: &str,
     viewer: &Viewer<'_>,
+    pull: Option<PullMatch<'_>>,
 ) -> EngineResult<Option<ExistingArtifactRow>> {
-    let reads_private = i64::from(viewer.is_admin() || viewer.reads_private());
+    let statement = if let Some(pull) = pull {
+        SqlStatement::new(
+            "SELECT id, manifest, tier, edit_access, current_version FROM artifacts WHERE org_id = ? AND content_hash = ? AND revoked_at IS NULL AND user_id = ? AND tier = ? AND COALESCE(title, '') = ? ORDER BY created_at, row_id LIMIT 1",
+        )
+        .bind_str(org)
+        .bind_str(bundle_hash)
+        .bind_str(viewer.user_id)
+        .bind_str(pull.tier)
+        .bind_str(pull.title.unwrap_or_default())
+    } else {
+        let reads_private = i64::from(viewer.is_admin() || viewer.reads_private());
+        SqlStatement::new(
+            "SELECT id, manifest, tier, edit_access, current_version FROM artifacts WHERE org_id = ? AND content_hash = ? AND revoked_at IS NULL AND (tier IN ('public', 'secure') OR user_id = ? OR ? = 1) ORDER BY created_at, row_id LIMIT 1",
+        )
+        .bind_str(org)
+        .bind_str(bundle_hash)
+        .bind_str(viewer.user_id)
+        .bind_i64(reads_private)
+    };
     storage
         .database
-        .query_first::<ExistingArtifactRow>(
-            SqlStatement::new(
-                "SELECT id, manifest, tier, edit_access, current_version FROM artifacts WHERE org_id = ? AND content_hash = ? AND revoked_at IS NULL AND (tier IN ('public', 'secure') OR user_id = ? OR ? = 1) ORDER BY created_at, row_id LIMIT 1",
-            )
-            .bind_str(org)
-            .bind_str(bundle_hash)
-            .bind_str(viewer.user_id)
-            .bind_i64(reads_private),
-        )
+        .query_first::<ExistingArtifactRow>(statement)
         .await
         .map_err(Into::into)
 }
@@ -1740,13 +1761,15 @@ pub(crate) async fn live_match_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
     org: &str,
     bundle_hash: &str,
     viewer: &Viewer<'_>,
+    pull: Option<PullMatch<'_>>,
 ) -> EngineResult<Option<EngineResponse>> {
-    let Some(existing) = existing_permanent_by_content(storage, org, bundle_hash, viewer).await?
+    let Some(existing) =
+        existing_permanent_by_content(storage, org, bundle_hash, viewer, pull).await?
     else {
         return Ok(None);
     };
     let response = existing_artifact_response(storage, env, org, &existing).await?;
-    let still_live = existing_permanent_by_content(storage, org, bundle_hash, viewer)
+    let still_live = existing_permanent_by_content(storage, org, bundle_hash, viewer, pull)
         .await?
         .is_some_and(|row| row.id == existing.id);
     Ok(still_live.then_some(response))
@@ -2133,6 +2156,7 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
             return Err(EngineError::new(error.to_string()));
         }
     };
+    let is_template_pull = provenance.get("tool").and_then(Value::as_str) == Some("pull_template");
     let existing_lookup = if manifest.db.is_some() {
         Ok(None)
     } else {
@@ -2142,6 +2166,10 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
             &org,
             content_hash,
             &Viewer::from_credential(&credential),
+            is_template_pull.then_some(PullMatch {
+                title: artifact_title.as_deref(),
+                tier: sharing.tier(),
+            }),
         )
         .await
     };
