@@ -128,3 +128,11 @@ test('a heading inside a code fence is content, not structure', function () {
     expect($html)->toContain('## not a heading')
         ->not->toContain('<h2');
 });
+
+test('trial links in posts keep the query string that opens the sign-up screen', function (string $slug) {
+    $response = $this->get("/blog/{$slug}")->assertOk();
+
+    $html = collect($response->viewData('page')['props']['post']['blocks'])->pluck('html')->implode('');
+
+    expect($html)->toContain('href="'.url('/login').'?screen_hint=sign-up"');
+})->with(['artfct-pstack', 'artfct-plugin-v1-5']);

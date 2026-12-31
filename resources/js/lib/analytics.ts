@@ -390,3 +390,147 @@ export function analyticsInitOptionsSnapshot(): Record<string, unknown> {
         opt_out_useragent_filter: 'testing-only',
     };
 }
+
+/** Explicit blog CTA funnel event (connect, signup/trial, GitHub). */
+export const CONTENT_CTA_CLICKED = 'content_cta_clicked';
+
+export type ContentCtaKind = 'connect' | 'signup' | 'github';
+
+/**
+ * Classify a link as a marketing CTA destination, or null when it is not.
+ * Sign-up links share the /login path with returning sign-ins and differ only
+ * by screen_hint, so a plain /login link is not a signup CTA. Query strings
+ * are stripped from the recorded destination.
+ */
+export function classifyContentCtaHref(
+    href: string,
+    pageOrigin: string = typeof window !== 'undefined'
+        ? window.location.origin
+        : '',
+): ContentCtaKind | null {
+    const trimmed = href.trim();
+
+    if (
+        trimmed === '' ||
+        trimmed.startsWith('#') ||
+        trimmed.startsWith('mailto:') ||
+        trimmed.startsWith('tel:') ||
+        trimmed.startsWith('javascript:')
+    ) {
+        return null;
+    }
+
+    let url: URL;
+
+    try {
+        url = new URL(trimmed, pageOrigin || 'https://artfct.dev');
+    } catch {
+        return null;
+    }
+
+    const host = url.hostname.toLowerCase();
+
+    if (host === 'github.com' || host.endsWith('.github.com')) {
+        return 'github';
+    }
+
+    const sameOrigin =
+        pageOrigin !== '' &&
+        (url.origin === pageOrigin ||
+            host === 'artfct.dev' ||
+            host.endsWith('.artfct.dev'));
+
+    if (!sameOrigin && pageOrigin !== '') {
+        return null;
+    }
+
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (path === '/connect' || path.startsWith('/connect/')) {
+        return 'connect';
+    }
+
+    if (
+        path === '/signup' ||
+        (path === '/login' && url.searchParams.get('screen_hint') === 'sign-up')
+    ) {
+        return 'signup';
+    }
+
+    return null;
+}
+
+export function captureContentCtaClicked(properties: {
+    source_path: string;
+    destination: string;
+    destination_kind: ContentCtaKind;
+}): void {
+    if (!initialized) {
+        return;
+    }
+
+    posthog.capture(CONTENT_CTA_CLICKED, {
+        source_path: properties.source_path,
+        destination: sanitizeUrlString(properties.destination),
+        destination_kind: properties.destination_kind,
+    });
+}
+
+/**
+ * Capture content_cta_clicked for connect / signup / GitHub links under root.
+ * Returns an unsubscribe function.
+ */
+export function bindContentCtaTracking(
+    root: ParentNode = document,
+    pageOrigin: string = typeof window !== 'undefined'
+        ? window.location.origin
+        : '',
+): () => void {
+    const onClick = (event: Event): void => {
+        if (!(event.target instanceof Element)) {
+            return;
+        }
+
+        const anchor = event.target.closest('a');
+
+        if (!(anchor instanceof HTMLAnchorElement)) {
+            return;
+        }
+
+        const href = anchor.getAttribute('href');
+
+        if (href === null) {
+            return;
+        }
+
+        const kind = classifyContentCtaHref(href, pageOrigin);
+
+        if (kind === null) {
+            return;
+        }
+
+        let destination = href;
+
+        try {
+            destination = new URL(
+                href,
+                pageOrigin || 'https://artfct.dev',
+            ).toString();
+        } catch {
+            destination = href;
+        }
+
+        captureContentCtaClicked({
+            source_path:
+                typeof window !== 'undefined' ? window.location.pathname : '/',
+            destination,
+            destination_kind: kind,
+        });
+    };
+
+    root.addEventListener('click', onClick);
+
+    return () => {
+        root.removeEventListener('click', onClick);
+    };
+}
