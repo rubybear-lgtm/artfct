@@ -421,7 +421,7 @@ final class StandaloneBundlePacker
         $css = (string) preg_replace_callback(
             '/@import\s+(?:url\(\s*(["\']?)([^"\')\s]+)\1\s*\)|(["\'])([^"\']+)\3)(?:\s+[^;{}]+)?(?:;|$)/i',
             function (array $match): string {
-                $import = trim($match[2] !== '' ? $match[2] : ($match[4] ?? ''));
+                $import = trim($match[2] !== '' ? $match[2] : $match[4]);
 
                 if (str_starts_with($import, '/__artfct/fonts/')) {
                     $inlined = $this->inlineFirstPartyFontStylesheet($import);
