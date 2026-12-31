@@ -50,5 +50,6 @@ final class ArtifactPublish
         public array $remove = [],
         public ?string $expectedSharing = null,
         public ?string $expectedTitle = null,
+        public bool $requirePublicConfirmation = true,
     ) {}
 }

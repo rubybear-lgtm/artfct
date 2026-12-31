@@ -21,6 +21,10 @@ pub(crate) struct TextEdit {
     pub(crate) new_text: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 struct EditRequest {
     base_version: u32,
@@ -33,6 +37,8 @@ struct EditRequest {
     expected_sharing: Option<String>,
     #[serde(default)]
     expected_title: Option<String>,
+    #[serde(default = "default_true")]
+    require_public_confirmation: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -436,14 +442,6 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     if live_version != base_version {
         return stale_base(base_version, live_version);
     }
-    if let Err((message, details)) = crate::version_routes::check_public_overwrite_guard(
-        Sharing::from_tier(&artifact.tier),
-        artifact.title.as_deref(),
-        request.expected_sharing.as_deref(),
-        request.expected_title.as_deref(),
-    ) {
-        return error_with_details(ErrorCode::VersionConflict, &message, 409, details);
-    }
     let Some(row) = load_version(storage.database, &artifact.row_id, base_version).await? else {
         return artifact_not_found();
     };
@@ -536,6 +534,16 @@ pub(crate) async fn post_edits<E: EngineEnv>(
         let live_version = artifact.current_version.max(1) as u32;
         if live_version != base_version {
             return stale_base(base_version, live_version);
+        }
+        let effective_tier = crate::sharing::honoured_tier(env, artifact.tier.clone());
+        if let Err((message, details)) = crate::version_routes::check_public_overwrite_guard(
+            Sharing::from_tier(&effective_tier),
+            artifact.title.as_deref(),
+            request.expected_sharing.as_deref(),
+            request.expected_title.as_deref(),
+            request.require_public_confirmation,
+        ) {
+            return error_with_details(ErrorCode::VersionConflict, &message, 409, details);
         }
         if let Some(refusal) = quota_refusal(
             storage.database,
@@ -657,7 +665,26 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                     Some((live, _)) if live.current_version.max(1) as u32 != base_version => {
                         stale_base(base_version, live.current_version.max(1) as u32)
                     }
-                    Some(_) => retryable_contention_response(),
+                    Some((live, _)) => {
+                        let live_tier = crate::sharing::honoured_tier(env, live.tier.clone());
+                        if let Err((guard_message, details)) =
+                            crate::version_routes::check_public_overwrite_guard(
+                                Sharing::from_tier(&live_tier),
+                                live.title.as_deref(),
+                                request.expected_sharing.as_deref(),
+                                request.expected_title.as_deref(),
+                                request.require_public_confirmation,
+                            )
+                        {
+                            return error_with_details(
+                                ErrorCode::VersionConflict,
+                                &guard_message,
+                                409,
+                                details,
+                            );
+                        }
+                        retryable_contention_response()
+                    }
                 };
             }
             if is_version_conflict(&message) {

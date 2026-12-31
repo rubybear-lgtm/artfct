@@ -44,6 +44,7 @@ final class ArtifactEditor
         ?string $clientName,
         ?string $expectedSharing = null,
         ?string $expectedTitle = null,
+        bool $requirePublicConfirmation = true,
     ): array {
         try {
             // The Worker knows the bundle's size and enforces its ceiling.
@@ -76,6 +77,7 @@ final class ArtifactEditor
                     'provenance' => $provenance,
                     'expected_sharing' => $expectedSharing,
                     'expected_title' => $expectedTitle,
+                    'require_public_confirmation' => $requirePublicConfirmation,
                 ], fn (mixed $value): bool => $value !== null),
             );
         } catch (\Throwable $exception) {

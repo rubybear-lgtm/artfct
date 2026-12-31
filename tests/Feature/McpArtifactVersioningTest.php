@@ -3,9 +3,11 @@
 use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
 use App\Enums\AuditEventType;
+use App\Enums\FeatureReleaseState;
 use App\Enums\TeamRole;
 use App\Models\ArtifactTypeAssignment;
 use App\Models\AuditEvent;
+use App\Models\FeatureRelease;
 use App\Models\Team;
 use App\Services\Artifacts\ArtifactAccessLink;
 use App\Services\Artifacts\ArtifactViewLink;
@@ -804,8 +806,12 @@ test('deploy_artifact publishes when base_version matches the live version', fun
         ->and($response->json('result.structuredContent.base_version_checked'))->toBeTrue();
 });
 
-test('deploy_artifact without base_version fails closed on updates', function () {
+test('deploy_artifact without base_version fails closed on updates when strict-write-guards is enabled', function () {
     configureArtifactLinks();
+    FeatureRelease::factory()->create([
+        'key' => 'strict-write-guards',
+        'state' => FeatureReleaseState::Released,
+    ]);
 
     $team = Team::factory()->create(['slug' => 'rub-443-no-base']);
     $token = remoteMcpToken($team);

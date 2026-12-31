@@ -138,6 +138,7 @@ final class ArtifactPublisher
                 if ($command->expectedTitle !== null) {
                     $payload['expected_title'] = $command->expectedTitle;
                 }
+                $payload['require_public_confirmation'] = $command->requirePublicConfirmation;
                 if ($command->mode === 'patch') {
                     $payload['mode'] = 'patch';
                     if ($command->remove !== []) {

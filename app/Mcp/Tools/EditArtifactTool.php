@@ -12,6 +12,7 @@ use App\Mcp\Support\PublishProvenance;
 use App\Services\Artifacts\ArtifactEditor;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\PublishFailedException;
+use App\Services\FeatureFlags;
 use App\Support\ClientIp;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -28,7 +29,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks to change, add to, fix or remove part of a page that is already published. get_guidance (topic collaborate) documents the formats and limits. Replaces exact text in one file and publishes a new version under the same link, so you do not resend the page and everything else keeps its formatting. First call read_artifact with format source, then copy old_text exactly from it and pass the version you read as base_version. Each old_text must occur exactly once. To insert, use a nearby line as old_text and repeat it in new_text with your addition. All edits apply or nothing is published: a changed page returns stale_base, missing text returns edit_no_match, and repeated text returns edit_ambiguous_match. Title, description and sharing are kept. To replace the whole page or a binary file, use deploy_artifact; for rows in a page\'s database, use db_update.')]
+#[Description('Use when the person asks to change, add to, fix or remove part of a page that is already published. get_guidance (topic collaborate) documents the formats and limits. Replaces exact text in one file and publishes a new version under the same link, so you do not resend the page and everything else keeps its formatting. First call read_artifact with format source, then copy old_text exactly from it and pass the version you read as base_version. Each old_text must occur exactly once. To insert, use a nearby line as old_text and repeat it in new_text with your addition. All edits apply or nothing is published: a changed page returns stale_base, missing text returns edit_no_match, and repeated text returns edit_ambiguous_match. When editing a live public artifact, also pass expected_sharing: "public" (and optionally expected_title) to confirm the public edit. Title, description and sharing are kept. To replace the whole page or a binary file, use deploy_artifact; for rows in a page\'s database, use db_update.')]
 #[Name('edit_artifact')]
 #[Title('Edit artifact')]
 #[IsReadOnly(false)]
@@ -94,6 +95,7 @@ final class EditArtifactTool extends Tool
         }
 
         $team = McpContext::team();
+        $strictWriteGuards = app(FeatureFlags::class)->enabled('strict-write-guards', $team);
         $httpRequest = McpContext::httpRequest();
         $clientName = $httpRequest->header('MCP-Client-Name');
 
@@ -115,6 +117,7 @@ final class EditArtifactTool extends Tool
                 clientName: is_string($clientName) && trim($clientName) !== '' ? trim($clientName) : null,
                 expectedSharing: $validated['expected_sharing'] ?? null,
                 expectedTitle: $validated['expected_title'] ?? null,
+                requirePublicConfirmation: $strictWriteGuards,
             );
         } catch (PublishFailedException $exception) {
             $telemetry->record('edit_artifact', $exception->errorCode, $startedAt, $exception->artifactId);
@@ -177,7 +180,7 @@ final class EditArtifactTool extends Tool
                 'new_text' => $schema->string()->description('The text to put in its place. Empty deletes old_text.')->required(),
             ]))->min(1)->max(self::MAX_EDITS)->description('Replacements, applied in order: each one sees the text the previous one left. All apply or none do.')->required(),
             'model' => $schema->string()->max(100)->description('Optional model name for provenance.')->nullable(),
-            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Required (`"public"`) when editing a live `public` artifact so public edits are explicitly confirmed.')->nullable(),
+            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Pass `"public"` to confirm editing a live `public` artifact (required when strict write guards are enabled).')->nullable(),
             'expected_title' => $schema->string()->max(200)->description('Optional with `expected_sharing: "public"`: confirms the live public artifact title matches before editing.')->nullable(),
         ];
     }
