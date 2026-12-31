@@ -249,6 +249,23 @@ await journey(async (open) => {
         404,
     );
     check(
+        'viewer runtime is served on an artifact host',
+        (await fetch(`${origin}/__artfct/runtime.js`)).status,
+        200,
+    );
+    check(
+        'viewer runtime answers HEAD on an artifact host',
+        (await fetch(`${origin}/__artfct/runtime.js`, { method: 'HEAD' }))
+            .status,
+        200,
+    );
+    check(
+        'POST to viewer runtime is refused on an artifact host',
+        (await fetch(`${origin}/__artfct/runtime.js`, { method: 'POST' }))
+            .status,
+        404,
+    );
+    check(
         'the API is refused on an artifact host',
         (await fetch(`${origin}/v1/artifacts`)).status,
         404,
