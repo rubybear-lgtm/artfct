@@ -398,8 +398,9 @@ export type ContentCtaKind = 'connect' | 'signup' | 'github';
 
 /**
  * Classify a link as a marketing CTA destination, or null when it is not.
- * Destinations are path/host only — query strings are ignored for matching
- * and stripped from the recorded destination.
+ * Sign-up links share the /login path with returning sign-ins and differ only
+ * by screen_hint, so a plain /login link is not a signup CTA. Query strings
+ * are stripped from the recorded destination.
  */
 export function classifyContentCtaHref(
     href: string,
@@ -449,7 +450,10 @@ export function classifyContentCtaHref(
         return 'connect';
     }
 
-    if (path === '/login' || path.startsWith('/login/')) {
+    if (
+        path === '/signup' ||
+        (path === '/login' && url.searchParams.get('screen_hint') === 'sign-up')
+    ) {
         return 'signup';
     }
 
@@ -474,6 +478,8 @@ export function captureContentCtaClicked(properties: {
 
 /**
  * Capture content_cta_clicked for connect / signup / GitHub links under root.
+ * The trial button shares its /login URL with "Sign in", so it is marked with
+ * data-content-cta="signup" instead of being recognized by its address.
  * Returns an unsubscribe function.
  */
 export function bindContentCtaTracking(
@@ -499,7 +505,10 @@ export function bindContentCtaTracking(
             return;
         }
 
-        const kind = classifyContentCtaHref(href, pageOrigin);
+        const kind =
+            anchor.dataset.contentCta === 'signup'
+                ? 'signup'
+                : classifyContentCtaHref(href, pageOrigin);
 
         if (kind === null) {
             return;
