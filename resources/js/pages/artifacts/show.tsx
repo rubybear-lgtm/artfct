@@ -455,10 +455,6 @@ export default function ArtifactShow({
     const [theme] = useTheme();
 
     useEffect(() => {
-        if (frameLoadCount === 0) {
-            return;
-        }
-
         const frameWindow = frameRef.current?.contentWindow;
 
         if (!frameWindow) {
