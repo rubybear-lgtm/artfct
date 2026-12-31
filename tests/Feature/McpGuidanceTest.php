@@ -1,12 +1,16 @@
 <?php
 
 use App\Enums\ArtifactType;
+use App\Enums\FeatureReleaseState;
 use App\Enums\PreferenceKey;
 use App\Mcp\Servers\ArtfctServer;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Mcp\Tools\DeployArtifactTool;
 use App\Mcp\Tools\PullTemplateTool;
+use App\Models\FeatureRelease;
 use App\Models\Team;
+use App\Services\FeatureFlags;
+use App\Services\Templates\TemplateCatalog;
 use App\Support\AiToolSetup;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
@@ -1251,28 +1255,51 @@ test('authoring docs contain no blocked CDN templates, inline scripts, or stale 
         ->toContain('| `files` | array |');
 });
 
-test('get_guidance routes every intent with recommended topics, rules, and inline templates', function (string $intent) {
+test('get_guidance routes every intent with recommended topics, rules, and feature-gated inline templates', function (string $intent) {
     $team = Team::factory()->create();
     $token = remoteMcpToken($team);
 
-    $response = test()->withToken($token)->postJson('/mcp', [
+    $gatedOff = test()->withToken($token)->postJson('/mcp', [
         'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
         'params' => ['name' => 'get_guidance', 'arguments' => ['intent' => $intent]],
-    ])->assertOk()->assertJsonPath('result.isError', false);
+    ])->assertOk()->assertJsonPath('result.isError', false)->json('result.structuredContent');
 
-    $result = $response->json('result.structuredContent');
+    expect($gatedOff['contract_version'])->toBe(ArtifactGuidance::VERSION)
+        ->and($gatedOff['intent'])->toBe($intent)
+        ->and($gatedOff['recommended_topics'])->not->toBeEmpty()
+        ->and($gatedOff['routing_rules'])->not->toBeEmpty()
+        ->and($gatedOff['templates'])->toBe([]);
 
-    expect($result['contract_version'])->toBe(ArtifactGuidance::VERSION)
-        ->and($result['intent'])->toBe($intent)
-        ->and($result['recommended_topics'])->not->toBeEmpty()
-        ->and($result['routing_rules'])->not->toBeEmpty()
-        ->and($result['templates'])->toBeArray()
-        ->and($result['templates'])->not->toBeEmpty();
-
-    foreach ($result['recommended_topics'] as $recommended) {
+    foreach ($gatedOff['recommended_topics'] as $recommended) {
         expect(ArtifactGuidance::TOPICS)->toContain($recommended);
     }
+
+    FeatureRelease::query()->updateOrCreate(
+        ['key' => 'artifact-templates', 'environment' => app()->environment()],
+        ['state' => FeatureReleaseState::Released, 'selected_team_ids' => []],
+    );
+    app(FeatureFlags::class)->flush();
+
+    $gatedOn = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call',
+        'params' => ['name' => 'get_guidance', 'arguments' => ['intent' => $intent]],
+    ])->assertOk()->assertJsonPath('result.isError', false)->json('result.structuredContent');
+
+    expect($gatedOn['templates'])->toBeArray()->not->toBeEmpty();
 })->with(ArtifactGuidance::INTENTS);
+
+test('every preferred_templates entry in ArtifactGuidance::INTENT_ROUTES exists in TemplateCatalog', function () {
+    $catalogKeys = array_map(
+        fn ($template): string => $template->key,
+        app(TemplateCatalog::class)->all(),
+    );
+
+    foreach (ArtifactGuidance::INTENT_ROUTES as $intent => $route) {
+        foreach ($route['preferred_templates'] as $key) {
+            expect($catalogKeys)->toContain($key);
+        }
+    }
+});
 
 test('get_guidance refuses an unknown intent or missing topic and intent', function () {
     $token = remoteMcpToken(Team::factory()->create());

@@ -43,15 +43,15 @@ final class ArtifactGuidance
                 'Separate script-rebuilt metrics (data.json/data.csv) from shared team state (/__artfct/db/).',
                 'Pair every chart with keyboard tooltips and a <details> "Show as table" twin.',
             ],
-            'preferred_templates' => ['dashboard'],
+            'preferred_templates' => [],
         ],
         'report' => [
             'recommended_topics' => ['design', 'dataviz', 'editorial', 'publish'],
             'routing_rules' => [
                 'Lead with the finding in headings and pair charts with table twins.',
-                'Include <meta name="artfct:search"> so visual sections remain findable.',
+                'Summarize key entities, metrics, and decisions in visible page text and the publish description so pages stay findable via search_artifacts.',
             ],
-            'preferred_templates' => ['dashboard', 'doc-starter', 'one-pager-starter'],
+            'preferred_templates' => [],
         ],
         'diagram' => [
             'recommended_topics' => ['diagrams', 'design', 'publish'],
@@ -67,14 +67,14 @@ final class ArtifactGuidance
                 'Check for a current team design_system before setting deck tokens.',
                 'Use first-party /__artfct/fonts/ stylesheets and keep slides self-contained.',
             ],
-            'preferred_templates' => ['deck-starter'],
+            'preferred_templates' => [],
         ],
         'doc' => [
             'recommended_topics' => ['team-doc', 'design', 'editorial', 'publish'],
             'routing_rules' => [
                 'Start from a team doc template or design_system tokens and lead with the answer.',
             ],
-            'preferred_templates' => ['doc-starter', 'one-pager-starter'],
+            'preferred_templates' => [],
         ],
         'board' => [
             'recommended_topics' => ['kanban', 'data', 'templates'],

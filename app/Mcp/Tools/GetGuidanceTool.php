@@ -88,7 +88,10 @@ final class GetGuidanceTool extends Tool
                 );
             }
 
-            $intentPayload['templates'] = TemplateListing::summaries($catalog, $gates, McpContext::team());
+            $team = McpContext::team();
+            $intentPayload['templates'] = $gates->enabled('artifact-templates', $team)
+                ? TemplateListing::summaries($catalog, $gates, $team)
+                : [];
         }
 
         if ($topic === null) {

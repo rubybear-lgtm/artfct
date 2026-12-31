@@ -1,6 +1,6 @@
 ---
 name: artfct-editorial
-description: "Use when crafting flagship Artfct pages, launch briefs, or interactive team tools: structure, concrete numbers, visual hierarchy, and artfct:search discoverability."
+description: "Use when crafting flagship Artfct pages, launch briefs, or interactive team tools: structure, concrete numbers, visual hierarchy, and search discoverability."
 ---
 
 # Editorial Craft for Flagship Artfct Pages
@@ -21,5 +21,5 @@ Use this brief when building a kept team page, launch brief, interactive tool, o
 
 ## Searchability and longevity
 
-- Include `<meta name="description" content="...">` and `<meta name="artfct:search" content="...">` summarizing key entities, metrics, and decisions so visual or DB-backed pages stay findable via `search_artifacts`.
+- Summarize key entities, metrics, and decisions in visible page text (headings, summary lines, or table twins) and the publish `description` so visual or DB-backed pages stay findable via `search_artifacts`.
 - Separate static chrome (`index.html`, `styles.css`, `app.js`) from live data (`data.json` or `/__artfct/db/`) so future updates touch data instead of rewriting layout.
