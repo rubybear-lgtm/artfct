@@ -1,6 +1,7 @@
 *
 !Cargo.toml
 !Cargo.lock
+!THIRD_PARTY_NOTICES.md
 !backend
 !backend-core
 !backend-server

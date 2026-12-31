@@ -8,6 +8,8 @@
 !resources
 !routes
 !skills
+!THIRD_PARTY_NOTICES.md
+!backend-core/assets/fonts
 !artisan
 !composer.json
 !composer.lock

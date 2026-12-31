@@ -30,6 +30,37 @@ final class StandaloneBundlePacker
     /** Extensions a script string literal may name as a bundle asset. */
     private const ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'woff', 'woff2', 'ttf', 'otf', 'json', 'mp4', 'webm', 'mp3', 'wav', 'ogg'];
 
+    /**
+     * First-party curated font stylesheets served at `/__artfct/fonts/` (RUB-680),
+     * mapped to their `@font-face` declarations and embedded `.woff2` filenames.
+     *
+     * @var array<string, list<array{family: string, style: string, weight: string, file: string}>>
+     */
+    private const FIRST_PARTY_FONT_STYLESHEETS = [
+        'newsreader.css' => [
+            ['family' => 'Newsreader', 'style' => 'normal', 'weight' => '200 800', 'file' => 'newsreader-latin.woff2'],
+            ['family' => 'Newsreader', 'style' => 'italic', 'weight' => '200 800', 'file' => 'newsreader-latin-italic.woff2'],
+        ],
+        'instrument-sans.css' => [
+            ['family' => 'Instrument Sans', 'style' => 'normal', 'weight' => '400 700', 'file' => 'instrument-sans-latin.woff2'],
+        ],
+        'manrope.css' => [
+            ['family' => 'Manrope', 'style' => 'normal', 'weight' => '200 800', 'file' => 'manrope-latin.woff2'],
+        ],
+        'jetbrains-mono.css' => [
+            ['family' => 'JetBrains Mono', 'style' => 'normal', 'weight' => '100 800', 'file' => 'jetbrains-mono-latin.woff2'],
+        ],
+    ];
+
+    /** @var list<string> */
+    private const FIRST_PARTY_FONT_FILES = [
+        'newsreader-latin.woff2',
+        'newsreader-latin-italic.woff2',
+        'instrument-sans-latin.woff2',
+        'manrope-latin.woff2',
+        'jetbrains-mono-latin.woff2',
+    ];
+
     /** @var array<string, string> bundle path => bytes, for the pack in progress */
     private array $bundle = [];
 
@@ -191,7 +222,35 @@ final class StandaloneBundlePacker
         $rel = strtolower(trim($link->getAttribute('rel')));
         $href = $link->getAttribute('href');
 
-        if ($rel === '' || ! $link->hasAttribute('href') || ! $this->isLocal($href)) {
+        if ($rel === '' || ! $link->hasAttribute('href')) {
+            return;
+        }
+
+        if (str_starts_with(trim($href), '/__artfct/fonts/')) {
+            if (! str_contains($rel, 'stylesheet')) {
+                $this->refusals[] = "link [rel={$rel}] [{$href}] cannot be packed.";
+
+                return;
+            }
+
+            $inlinedFontCss = $this->inlineFirstPartyFontStylesheet(trim($href));
+            if ($inlinedFontCss === null) {
+                $this->refusals[] = "link [{$href}] is not a packable first-party font stylesheet.";
+
+                return;
+            }
+
+            $style = $document->createElement('style');
+            if ($link->hasAttribute('media')) {
+                $style->setAttribute('media', $link->getAttribute('media'));
+            }
+            $style->appendChild($document->createTextNode($this->escapeClosingTag($inlinedFontCss, 'style')));
+            $link->parentNode?->replaceChild($style, $link);
+
+            return;
+        }
+
+        if (! $this->isLocal($href)) {
             return;
         }
 
@@ -359,18 +418,52 @@ final class StandaloneBundlePacker
 
     private function inlineCss(string $css, string $baseDirectory): string
     {
-        if (preg_match_all('/@import\s+(?:url\(\s*)?["\']?([^"\')\s;]+)/i', $css, $imports) !== false) {
-            foreach ($imports[1] as $import) {
+        $css = (string) preg_replace_callback(
+            '/@import\s*(?:url\(\s*(["\']?)([^"\')\s]+)\1\s*\)|(["\'])([^"\']+)\3)[^;{}]*(?:;|$)/i',
+            function (array $match): string {
+                $import = trim($match[2] !== '' ? $match[2] : $match[4]);
+
+                if (str_starts_with($import, '/__artfct/fonts/')) {
+                    $inlined = $this->inlineFirstPartyFontStylesheet($import);
+                    if ($inlined === null) {
+                        $this->refusals[] = "stylesheet @import [{$import}] is not a packable first-party font stylesheet.";
+
+                        return $match[0];
+                    }
+
+                    return $inlined;
+                }
+
+                if (str_starts_with($import, '/__artfct/')) {
+                    $this->refusals[] = "stylesheet @import [{$import}] cannot be packed.";
+
+                    return $match[0];
+                }
+
                 if ($this->isLocal($import)) {
                     $this->refusals[] = "stylesheet @import [{$import}] cannot be packed.";
                 }
-            }
-        }
+
+                return $match[0];
+            },
+            $css,
+        );
 
         return (string) preg_replace_callback(
             '/url\(\s*(["\']?)([^"\')]*?)\1\s*\)/i',
             function (array $match) use ($baseDirectory): string {
                 $reference = trim($match[2]);
+
+                if (str_starts_with($reference, '/__artfct/fonts/')) {
+                    $fontDataUri = $this->firstPartyFontDataUri($reference);
+                    if ($fontDataUri === null) {
+                        $this->refusals[] = "url() [{$reference}] is not a packable first-party font file.";
+
+                        return $match[0];
+                    }
+
+                    return 'url("'.$fontDataUri.'")';
+                }
 
                 if (! $this->isLocal($reference)) {
                     return $match[0];
@@ -482,5 +575,58 @@ final class StandaloneBundlePacker
     private function dataUri(string $path): string
     {
         return 'data:'.($this->contentTypes[$path] ?? 'application/octet-stream').';base64,'.base64_encode($this->bundle[$path]);
+    }
+
+    private function inlineFirstPartyFontStylesheet(string $href): ?string
+    {
+        $cleanHref = explode('?', explode('#', $href, 2)[0], 2)[0];
+        $name = substr($cleanHref, strlen('/__artfct/fonts/'));
+
+        if ($name === 'all.css') {
+            $faces = array_merge(...array_values(self::FIRST_PARTY_FONT_STYLESHEETS));
+        } elseif (array_key_exists($name, self::FIRST_PARTY_FONT_STYLESHEETS)) {
+            $faces = self::FIRST_PARTY_FONT_STYLESHEETS[$name];
+        } else {
+            return null;
+        }
+
+        $rules = [];
+        foreach ($faces as $face) {
+            $uri = $this->firstPartyFontDataUri('/__artfct/fonts/'.$face['file']);
+            if ($uri === null) {
+                return null;
+            }
+            $rules[] = "@font-face {\n"
+                ."  font-family: '{$face['family']}';\n"
+                ."  font-style: {$face['style']};\n"
+                ."  font-weight: {$face['weight']};\n"
+                ."  font-display: swap;\n"
+                ."  src: url(\"{$uri}\") format('woff2');\n"
+                ."}\n";
+        }
+
+        return implode('', $rules);
+    }
+
+    private function firstPartyFontDataUri(string $reference): ?string
+    {
+        $cleanRef = explode('?', explode('#', $reference, 2)[0], 2)[0];
+        $file = substr($cleanRef, strlen('/__artfct/fonts/'));
+
+        if (! in_array($file, self::FIRST_PARTY_FONT_FILES, true)) {
+            return null;
+        }
+
+        $fullPath = base_path('backend-core/assets/fonts/'.$file);
+        if (! is_file($fullPath)) {
+            return null;
+        }
+
+        $bytes = file_get_contents($fullPath);
+        if ($bytes === false || $bytes === '') {
+            return null;
+        }
+
+        return 'data:font/woff2;base64,'.base64_encode($bytes);
     }
 }

@@ -232,6 +232,23 @@ await journey(async (open) => {
     }
 
     check(
+        'first-party fonts are served on an artifact host',
+        (await fetch(`${origin}/__artfct/fonts/manrope.css`)).status,
+        200,
+    );
+    check(
+        'first-party fonts answer HEAD on an artifact host',
+        (await fetch(`${origin}/__artfct/fonts/manrope.css`, { method: 'HEAD' }))
+            .status,
+        200,
+    );
+    check(
+        'POST to first-party fonts is refused on an artifact host',
+        (await fetch(`${origin}/__artfct/fonts/manrope.css`, { method: 'POST' }))
+            .status,
+        404,
+    );
+    check(
         'the API is refused on an artifact host',
         (await fetch(`${origin}/v1/artifacts`)).status,
         404,
