@@ -419,7 +419,7 @@ final class StandaloneBundlePacker
     private function inlineCss(string $css, string $baseDirectory): string
     {
         $css = (string) preg_replace_callback(
-            '/@import\s+(?:url\(\s*(["\']?)([^"\')\s]+)\1\s*\)|(["\'])([^"\']+)\3)[^;{}]*(?:;|$)/i',
+            '/@import\s*(?:url\(\s*(["\']?)([^"\')\s]+)\1\s*\)|(["\'])([^"\']+)\3)[^;{}]*(?:;|$)/i',
             function (array $match): string {
                 $import = trim($match[2] !== '' ? $match[2] : $match[4]);
 

@@ -437,12 +437,13 @@ test('local @import rules with whitespace or adjacent media queries are refused 
 })->with([
     'space before semicolon' => '@import "theme.css" ;',
     'media query without space' => '@import "theme.css"screen;',
+    'minified without space' => '@import"theme.css";',
 ]);
 
-test('first-party font @import with space before semicolon is inlined', function () {
+test('first-party font @import with space before semicolon or minified form is inlined', function (string $rule) {
     [$team, $member] = standaloneMember();
     seedStandaloneBundle($team, [
-        'index.html' => '<!doctype html><html><head><style>@import "/__artfct/fonts/manrope.css" ; body { font-family: Manrope; }</style></head><body><h1>Spaced Font Import</h1></body></html>',
+        'index.html' => '<!doctype html><html><head><style>'.$rule.' body { font-family: Manrope; }</style></head><body><h1>Font Import</h1></body></html>',
     ]);
 
     $html = test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')->assertOk()->getContent();
@@ -450,4 +451,7 @@ test('first-party font @import with space before semicolon is inlined', function
     expect($html)->toContain("font-family: 'Manrope'")
         ->and($html)->toContain('data:font/woff2;base64,')
         ->and($html)->not->toContain('/__artfct/fonts/manrope.css');
-});
+})->with([
+    'space before semicolon' => '@import "/__artfct/fonts/manrope.css" ;',
+    'minified without space' => '@import"/__artfct/fonts/manrope.css";',
+]);
