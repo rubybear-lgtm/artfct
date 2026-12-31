@@ -94,4 +94,4 @@ Include these in every artifact:
 
 - Keep body text contrast at WCAG AA (at least 4.5:1) in both light and dark modes.
 - Bind interactions with `addEventListener` inside an external `.js` file in the bundle, never inline `<script>` or `onclick=`.
-- Never reference external CDN URLs or base64 `data:` images unless the workspace explicitly configures `external_origins`.
+- Never reference external CDN URLs or base64 `data:` images: both are blocked by the served page's CSP (`default-src 'self'`), so include every script, image, stylesheet, and font as a sibling file in the bundle.
