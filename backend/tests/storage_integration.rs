@@ -6317,30 +6317,42 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
         assert_eq!(s2, reqwest::StatusCode::CREATED, "{r2}");
         assert_eq!(s3, reqwest::StatusCode::CREATED, "{r3}");
 
-        let (first_hash, first_bytes, second_hash, second_bytes, expected_live_ver, expected_body) =
-            if upload_first_is_v2 {
-                (
-                    sha256(&v2_bytes),
-                    v2_bytes,
-                    sha256(&v3_bytes),
-                    v3_bytes,
-                    2,
-                    "v2-winner",
-                )
-            } else {
-                (
-                    sha256(&v3_bytes),
-                    v3_bytes,
-                    sha256(&v2_bytes),
-                    v2_bytes,
-                    3,
-                    "v3-other",
-                )
-            };
+        let (
+            first_hash,
+            first_ver,
+            first_bytes,
+            second_hash,
+            second_ver,
+            second_bytes,
+            expected_live_ver,
+            expected_body,
+        ) = if upload_first_is_v2 {
+            (
+                sha256(&v2_bytes),
+                2,
+                v2_bytes,
+                sha256(&v3_bytes),
+                3,
+                v3_bytes,
+                2,
+                "v2-winner",
+            )
+        } else {
+            (
+                sha256(&v3_bytes),
+                3,
+                v3_bytes,
+                sha256(&v2_bytes),
+                2,
+                v2_bytes,
+                3,
+                "v3-other",
+            )
+        };
 
         let first_put = client
             .put(format!(
-                "{}/v1/artifacts/{id}/files/{first_hash}",
+                "{}/v1/artifacts/{id}/files/{first_hash}?version={first_ver}",
                 context.base
             ))
             .bearer_auth(&context.token)
@@ -6352,7 +6364,7 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
 
         let second_put = client
             .put(format!(
-                "{}/v1/artifacts/{id}/files/{second_hash}",
+                "{}/v1/artifacts/{id}/files/{second_hash}?version={second_ver}",
                 context.base
             ))
             .bearer_auth(&context.token)
@@ -6450,6 +6462,188 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
     assert_eq!(
         rg["error"]["details"]["reason"],
         "public_overwrite_requires_confirmation"
+    );
+
+    Ok(())
+}
+
+/// Overlapping/duplicate uploads of the same version never delete a live
+/// promoted version, and concurrent patches with identical new bytes never
+/// cross over when scoped with `?version=<N>`.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn duplicate_upload_and_identical_bytes_patches_stay_isolated() -> Result<(), Box<dyn Error>>
+{
+    let context = require_context()?;
+    let client = RetryingClient::new();
+
+    // 1. Duplicate upload of promoted v2 (with and without ?version=2) keeps v2 live and /source 200.
+    let v1 = b"<!doctype html><title>Dup Upload</title>v1".to_vec();
+    let id = create_and_upload_bundle(
+        &context,
+        &client,
+        &[("index.html", &v1, "text/html; charset=utf-8")],
+        "index.html",
+    )
+    .await?;
+    let v2 = b"<!doctype html><title>Dup Upload</title>v2-live".to_vec();
+    let v2_hash = sha256(&v2);
+    let mut p2 = version_payload(&v2, json!({"agent": "test"}));
+    p2["base_version"] = json!(1);
+    let (s2, r2) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&p2),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(s2, reqwest::StatusCode::CREATED, "{r2}");
+    assert_eq!(r2["version"], 2);
+
+    let (u1, u2) = tokio::join!(
+        client
+            .put(format!(
+                "{}/v1/artifacts/{id}/files/{v2_hash}?version=2",
+                context.base
+            ))
+            .bearer_auth(&context.token)
+            .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(v2.clone())
+            .send(),
+        client
+            .put(format!(
+                "{}/v1/artifacts/{id}/files/{v2_hash}",
+                context.base
+            ))
+            .bearer_auth(&context.token)
+            .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(v2.clone())
+            .send(),
+    );
+    let u1_status = u1?.status();
+    let u2_status = u2?.status();
+    assert!(
+        u1_status == reqwest::StatusCode::NO_CONTENT
+            && u2_status == reqwest::StatusCode::NO_CONTENT,
+        "expected both duplicate uploads to return 204, got {u1_status} and {u2_status}"
+    );
+    let (src_status, src) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(src_status, reqwest::StatusCode::OK, "{src}");
+    assert_eq!(src["version"], 2);
+    assert!(src["content"].as_str().unwrap_or("").contains("v2-live"));
+
+    // 2. Two concurrent patches adding identical new bytes ("[]") to different paths
+    // stay isolated via ?version=2 vs ?version=3.
+    let seed = b"<!doctype html><title>Same Bytes Patch</title>v1".to_vec();
+    let pid = create_and_upload_bundle(
+        &context,
+        &client,
+        &[("index.html", &seed, "text/html; charset=utf-8")],
+        "index.html",
+    )
+    .await?;
+    let empty_arr = b"[]".to_vec();
+    let empty_hash = sha256(&empty_arr);
+
+    let patch_rows = json!({
+        "title": "Same Bytes Patch",
+        "description": "Same Bytes Patch",
+        "thumbnail": "https://example.com/thumbnail.png",
+        "preview_blurred": false,
+        "expected_sharing": "public",
+        "base_version": 1,
+        "mode": "patch",
+        "manifest": {
+            "entrypoint": "index.html",
+            "external_origins": [],
+            "files": [{
+                "path": "rows.json",
+                "content_type": "application/json",
+                "size_bytes": empty_arr.len(),
+                "sha256": empty_hash
+            }]
+        },
+        "provenance": {"agent": "test"}
+    });
+    let patch_errors = json!({
+        "title": "Same Bytes Patch",
+        "description": "Same Bytes Patch",
+        "thumbnail": "https://example.com/thumbnail.png",
+        "preview_blurred": false,
+        "expected_sharing": "public",
+        "base_version": 1,
+        "mode": "patch",
+        "manifest": {
+            "entrypoint": "index.html",
+            "external_origins": [],
+            "files": [{
+                "path": "errors.json",
+                "content_type": "application/json",
+                "size_bytes": empty_arr.len(),
+                "sha256": empty_hash
+            }]
+        },
+        "provenance": {"agent": "test"}
+    });
+
+    let (pr2, pr2_body) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{pid}/versions", context.base))
+            .json(&patch_rows),
+        &context.token,
+    )
+    .await?;
+    let (pr3, pr3_body) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{pid}/versions", context.base))
+            .json(&patch_errors),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(pr2, reqwest::StatusCode::CREATED, "{pr2_body}");
+    assert_eq!(pr3, reqwest::StatusCode::CREATED, "{pr3_body}");
+    assert_eq!(pr2_body["version"], 2);
+    assert_eq!(pr3_body["version"], 3);
+
+    let up_v2 = client
+        .put(format!(
+            "{}/v1/artifacts/{pid}/files/{empty_hash}?version=2",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(empty_arr.clone())
+        .send()
+        .await?;
+    assert_eq!(up_v2.status(), reqwest::StatusCode::NO_CONTENT);
+
+    let up_v3 = client
+        .put(format!(
+            "{}/v1/artifacts/{pid}/files/{empty_hash}?version=3",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(empty_arr)
+        .send()
+        .await?;
+    assert_eq!(up_v3.status(), reqwest::StatusCode::CONFLICT);
+    let conflict: Value = up_v3.json().await?;
+    assert_eq!(conflict["error"]["code"], "stale_base", "{conflict}");
+
+    let (live_status, live) = get_source_as(&context, &client, &context.token, &pid, "").await?;
+    assert_eq!(live_status, reqwest::StatusCode::OK, "{live}");
+    assert_eq!(live["version"], 2);
+    let paths: Vec<&str> = live["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["path"].as_str())
+        .collect();
+    assert!(paths.contains(&"rows.json"), "rows.json missing: {paths:?}");
+    assert!(
+        !paths.contains(&"errors.json"),
+        "errors.json leaked into v2: {paths:?}"
     );
 
     Ok(())

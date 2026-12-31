@@ -290,6 +290,18 @@
         "tags": ["Artifacts"],
         "summary": "Upload a missing permanent artifact file",
         "operationId": "uploadArtifactFile",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "description": "Optional pending version number returned by POST /v1/artifacts/{id}/versions. When supplied (version >= 2), scopes the upload strictly to that version so concurrent patches sharing identical bytes never cross over.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
         "security": [
           { "orgToken": [] },
           { "sessionJwt": [] }
