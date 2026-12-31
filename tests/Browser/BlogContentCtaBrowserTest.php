@@ -14,13 +14,15 @@ function enableBlogContentCtaAnalytics(): void
     ]);
 }
 
-test('blog post captures content_cta_clicked for connect, signup, and GitHub links', function () {
+/**
+ * @param  list<string>  $selectors
+ * @return array{persistence: string|null, loaded: bool, events: list<array{event: string, properties: array<string, mixed>}>}
+ */
+function contentCtaEventsAfterClicking(string $path, array $selectors): array
+{
     enableBlogContentCtaAnalytics();
 
-    $page = visit('/blog/artfct-pstack')
-        ->assertNoJavaScriptErrors()
-        ->assertSee('artfct-pstack')
-        ->wait(1);
+    $page = visit($path)->assertNoJavaScriptErrors()->wait(1);
 
     $page->page()->context()->addInitScript(<<<'JS'
 (() => {
@@ -44,72 +46,61 @@ JS);
     $page->page()->reload();
     $page->assertNoJavaScriptErrors()->wait(2);
 
-    $page->script(<<<'JS'
-(() => {
-  const click = (selector) => {
-    const el = document.querySelector(selector);
-    if (!el) {
-      throw new Error('Missing ' + selector);
+    $page->script('(() => {
+  for (const selector of '.json_encode($selectors, JSON_THROW_ON_ERROR).') {
+    const link = document.querySelector(selector);
+    if (!link) {
+      throw new Error("Missing " + selector);
     }
-    el.addEventListener('click', (event) => event.preventDefault(), { once: true });
-    el.click();
-  };
-
-  // Footer connect CTA on the article page.
-  click('main a[href*="/connect"]');
-
-  // Site chrome trial / signup CTA.
-  click('[data-testid="site-account-cta"]');
-
-  // Returning users signing in are not a signup.
-  click('[data-testid="site-signin"]');
-
-  // A sign-up link inside an article, as artfct-pstack.md uses.
-  click('main a[href*="screen_hint=sign-up"]');
-
-  // Inject a GitHub CTA so the test does not depend on markdown link order.
-  const github = document.createElement('a');
-  github.id = 'test-github-cta';
-  github.href = 'https://github.com/artfct-dev/artfct-pstack';
-  github.textContent = 'GitHub';
-  document.querySelector('main')?.appendChild(github);
-  click('#test-github-cta');
-
-  return {
-    persistence: window.posthog?.config?.persistence ?? null,
-    eventNames: (window.__posthogEvents || []).map((event) => event.event),
-  };
-})()
-JS);
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    link.click();
+  }
+})()');
 
     $page->wait(1);
 
-    $state = $page->script(<<<'JS'
-(() => {
-  const events = (window.__posthogEvents || []).filter(
+    return $page->script(<<<'JS'
+(() => ({
+  persistence: window.posthog?.config?.persistence ?? null,
+  loaded: Boolean(window.posthog && window.posthog.__loaded),
+  events: (window.__posthogEvents || []).filter(
     (event) => event.event === 'content_cta_clicked',
-  );
-  return {
-    persistence: window.posthog?.config?.persistence ?? null,
-    loaded: Boolean(window.posthog && window.posthog.__loaded),
-    events,
-  };
-})()
+  ),
+}))()
 JS);
+}
 
-    $kinds = collect($state['events'])
-        ->map(fn (array $event): ?string => $event['properties']['destination_kind'] ?? null)
-        ->filter()
-        ->values()
-        ->all();
+test('blog pages count connect, sign-up and GitHub clicks but not sign-in', function (string $path, array $selectors, array $kinds) {
+    $state = contentCtaEventsAfterClicking($path, $selectors);
 
     expect($state['loaded'])->toBeTrue()
         ->and($state['persistence'])->toBe('memory')
-        ->and($state['events'])->not->toBeEmpty()
-        ->and($kinds)->toBe(['connect', 'signup', 'signup', 'github']);
+        ->and(array_column(array_column($state['events'], 'properties'), 'destination_kind'))->toBe($kinds);
 
     foreach ($state['events'] as $event) {
-        expect($event['properties']['source_path'] ?? null)->toBe('/blog/artfct-pstack')
-            ->and($event['properties']['destination'] ?? null)->not->toContain('?');
+        expect($event['properties']['source_path'])->toBe($path)
+            ->and($event['properties']['destination'])->not->toContain('?');
     }
-});
+})->with([
+    'article' => [
+        '/blog/artfct-pstack',
+        [
+            'main a[href*="/connect"]',
+            '[data-testid="site-account-cta"]',
+            '[data-testid="site-signin"]',
+            'main a[href*="screen_hint=sign-up"]',
+            'main a[href*="github.com/artfct-dev/artfct-pstack"]',
+        ],
+        ['connect', 'signup', 'signup', 'github'],
+    ],
+    'index' => [
+        '/blog',
+        [
+            'header a[href$="/connect"]',
+            '[data-testid="site-account-cta"]',
+            '[data-testid="site-signin"]',
+            'footer a[href*="github.com"]',
+        ],
+        ['connect', 'signup', 'github'],
+    ],
+]);
