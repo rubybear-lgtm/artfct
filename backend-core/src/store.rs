@@ -112,6 +112,10 @@ pub struct ArtifactListItem {
     /// version completed. Carried so [`artifact_matches_filter`] can express
     /// the `live` filter in pure logic exactly as the SQL does.
     pub expires_at: Option<String>,
+    /// SQL-projected `db.collections` JSON object from the stored manifest,
+    /// avoiding loading full file lists or seed rows during list queries.
+    #[serde(default)]
+    pub db_collections: Option<String>,
 }
 
 /// Filter predicate for the admin console list (spec 8: "filters that
@@ -855,26 +859,47 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
             "json_extract(p.payload, '$.model')",
             "p.payload::jsonb ->> 'model'",
         );
+        let db_collections_expr = pick_sql(
+            dialect,
+            "CASE WHEN m.manifest LIKE '%\"db\"%' AND json_valid(m.manifest) THEN json_extract(m.manifest, '$.db.collections') ELSE NULL END",
+            "CASE WHEN m.manifest LIKE '%\"db\"%' THEN CASE WHEN pg_input_is_valid(m.manifest, 'jsonb') THEN m.manifest::jsonb #>> '{db,collections}' ELSE NULL END ELSE NULL END",
+        );
         let size_expr = pick_sql(
             dialect,
             "COALESCE(SUM(f.size_bytes), 0)",
             "COALESCE(SUM(f.size_bytes)::BIGINT, 0)",
         );
+        let outer_order_by = order_by.replace("a.", "page.");
+        // Keep the query a plain `SELECT` (so `artfct-server` skips a serializable
+        // transaction) and fence the manifest projection outside the `LIMIT ?`
+        // subquery so Postgres never detoasts/casts manifests beyond the page
+        // size and `pg_input_is_valid` prevents NUL/malformed JSON from 500ing
+        // the entire workspace list.
         let query = format!(
-            "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
-             p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
-             a.title, a.description, \
-             a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, \
-             a.current_version, COALESCE(a.updated_at, a.created_at) AS updated_at, \
-             (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
-             FROM artifacts a \
-             JOIN orgs o ON o.id = a.org_id \
-             LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
-             WHERE {} \
-             ORDER BY {} \
-             LIMIT ?",
+            "SELECT page.id, page.org, page.content_hash, page.created_at, page.revoked_at, \
+             page.agent, page.repo_url, page.commit_sha, page.model, \
+             page.title, page.description, \
+             page.tier, page.user_id, page.edit_access, page.entrypoint, page.expires_at, \
+             (SELECT {db_collections_expr} FROM artifacts m WHERE m.row_id = page.row_id) AS db_collections, \
+             page.current_version, page.updated_at, page.size_bytes \
+             FROM (\
+                 SELECT a.row_id, a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
+                 p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
+                 a.title, a.description, \
+                 a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, \
+                 a.current_version, COALESCE(a.updated_at, a.created_at) AS updated_at, \
+                 (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
+                 FROM artifacts a \
+                 JOIN orgs o ON o.id = a.org_id \
+                 LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
+                 WHERE {} \
+                 ORDER BY {} \
+                 LIMIT ?\
+             ) page \
+             ORDER BY {}",
             clauses.join(" AND "),
-            order_by
+            order_by,
+            outer_order_by,
         );
         stmt.sql = query.into();
         stmt = stmt.bind_i64(fetch_limit);
@@ -1252,6 +1277,8 @@ struct D1ListRow {
     entrypoint: String,
     #[serde(default)]
     expires_at: Option<String>,
+    #[serde(default)]
+    db_collections: Option<String>,
     #[serde(default = "default_current_version")]
     current_version: i64,
     #[serde(default)]
@@ -1286,6 +1313,7 @@ impl From<D1ListRow> for ArtifactListItem {
             version: row.current_version.max(1),
             kind: entrypoint_kind(&row.entrypoint).map(str::to_string),
             expires_at: row.expires_at,
+            db_collections: row.db_collections,
         }
     }
 }
@@ -1772,6 +1800,7 @@ fn sha256(input: &[u8]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{BlobObject, DbError, ExecuteResult};
     use std::{
         future::Future,
         pin::pin,
@@ -1978,6 +2007,7 @@ mod tests {
             version: 1,
             kind: Some("html".to_string()),
             expires_at: None,
+            db_collections: None,
         }
     }
 
@@ -2251,6 +2281,141 @@ mod tests {
                 assert!(count <= 1, "the moved row must not be returned twice");
             } else {
                 assert_eq!(count, 1, "updated_desc skipped or duplicated {}", item.id.0);
+            }
+        }
+    }
+
+    struct CaptureListDb {
+        dialect: SqlDialect,
+        last_sql: std::sync::Mutex<Option<String>>,
+    }
+
+    #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    impl SqlDb for CaptureListDb {
+        fn dialect(&self) -> SqlDialect {
+            self.dialect
+        }
+
+        async fn query_json(&self, stmt: SqlStatement) -> Result<Vec<serde_json::Value>, DbError> {
+            *self.last_sql.lock().unwrap() = Some(stmt.sql.into_owned());
+            Ok(vec![serde_json::json!({
+                "id": "abcdefghijklm",
+                "org": "acme",
+                "content_hash": "a".repeat(64),
+                "created_at": "2026-01-01T00:00:00Z",
+                "revoked_at": null,
+                "agent": null,
+                "repo_url": null,
+                "commit_sha": null,
+                "model": null,
+                "title": "Bad JSON",
+                "description": null,
+                "tier": "secure",
+                "user_id": "u1",
+                "edit_access": "view",
+                "entrypoint": "index.html",
+                "expires_at": null,
+                "db_collections": null,
+                "current_version": 1,
+                "updated_at": "2026-01-01T00:00:00Z",
+                "size_bytes": 10
+            })])
+        }
+
+        async fn query_first_json(
+            &self,
+            _stmt: SqlStatement,
+        ) -> Result<Option<serde_json::Value>, DbError> {
+            Ok(None)
+        }
+
+        async fn execute(&self, _stmt: SqlStatement) -> Result<ExecuteResult, DbError> {
+            Ok(ExecuteResult::default())
+        }
+
+        async fn batch(&self, _stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
+            Ok(Vec::new())
+        }
+
+        async fn sleep_ms(&self, _ms: u64) {}
+    }
+
+    #[test]
+    fn list_artifacts_fences_db_collections_projection_and_guards_invalid_json() {
+        struct NoopBlobs;
+        #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+        #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+        impl BlobStore for NoopBlobs {
+            async fn head(&self, _key: &str) -> Result<bool, String> {
+                Ok(false)
+            }
+            async fn get(&self, _key: &str) -> Result<Option<BlobObject>, String> {
+                Ok(None)
+            }
+            async fn put(
+                &self,
+                _key: &str,
+                _bytes: Vec<u8>,
+                _content_type: Option<&str>,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            async fn delete(&self, _key: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let blobs = NoopBlobs;
+        for sort in [
+            ListSort::CreatedAsc,
+            ListSort::CreatedDesc,
+            ListSort::UpdatedDesc,
+            ListSort::TitleAsc,
+        ] {
+            let filter = ArtifactListFilter {
+                org: "acme".to_string(),
+                sort,
+                ..Default::default()
+            };
+            for (dialect, expected_guard) in [
+                (
+                    SqlDialect::Postgres,
+                    "pg_input_is_valid(m.manifest, 'jsonb')",
+                ),
+                (SqlDialect::Sqlite, "json_valid(m.manifest)"),
+            ] {
+                let db = CaptureListDb {
+                    dialect,
+                    last_sql: std::sync::Mutex::new(None),
+                };
+                let store = DbBlobArtifactStore::new(&db, &blobs);
+                let (items, _cursor) =
+                    block_on(store.list_org_artifacts(&filter, None, 20)).unwrap();
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0].db_collections, None);
+                let sql = db.last_sql.lock().unwrap().clone().unwrap();
+                assert!(
+                    sql.trim_start().starts_with("SELECT "),
+                    "must stay a plain SELECT for pg.rs: {sql}"
+                );
+                assert!(
+                    sql.contains(") page") && sql.contains("ORDER BY "),
+                    "must fence db.collections outside LIMIT subquery: {sql}"
+                );
+                assert!(
+                    sql.contains(expected_guard),
+                    "missing guard {expected_guard} in {sql}"
+                );
+                assert!(
+                    !sql.contains("a.manifest"),
+                    "must not touch a.manifest before LIMIT: {sql}"
+                );
+                let after_page = sql.split(") page").nth(1).unwrap();
+                assert!(
+                    !after_page.contains("a."),
+                    "outer ORDER BY leaked inner alias `a.` in {after_page}"
+                );
             }
         }
     }

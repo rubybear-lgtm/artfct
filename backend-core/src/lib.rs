@@ -1593,6 +1593,7 @@ mod tests {
                 repo_url: None,
                 commit_sha: None,
                 model: Some("Hoku (Grok Bot)".to_string()),
+                manifest: None,
             },
             &viewer,
         );
@@ -3318,6 +3319,7 @@ mod tests {
             version: 1,
             kind: Some("html".to_string()),
             expires_at: None,
+            db_collections: None,
         }
     }
 
@@ -3342,6 +3344,7 @@ mod tests {
             version: 1,
             kind: Some("html".to_string()),
             expires_at: None,
+            db_collections: None,
         }
     }
 
