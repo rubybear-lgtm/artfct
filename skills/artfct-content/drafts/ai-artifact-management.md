@@ -1,9 +1,9 @@
 ---
 slug: ai-artifact-management
-title: AI Artifact Management: Keep, Find, Update AI Work
+title: AI artifact management: keep, find, update AI work
 description: AI artifact management keeps finished AI outputs organized across tools. Learn how to publish, version, find and retire them, and compare ways to do it.
-date: 2026-12-29
-updated: 2026-12-29
+date: 2026-12-30
+updated: 2026-12-30
 tag: explainers
 published: true
 surface: explainer
@@ -11,95 +11,155 @@ register: glean-formal
 target: AI artifact management
 ---
 
-AI artifact management is the process of saving the finished outputs of AI tools in a place where a team can find them again. These [AI artifacts](https://artfct.dev/blog/what-is-an-ai-artifact), such as reports, tables, dashboards and mockups (also spelled “AI artefact”), need to be kept up to date, easy to find from any AI tool, and removed when they are out of date. Teams can manage them in a shared drive, a repository, a wiki or a dedicated artifact library.
+AI artifact management is the process of deciding which finished AI outputs a team keeps, storing them where people and AI tools can find them, updating them at one address, and retiring them when they go stale. A shared drive, a code repository, a wiki or a dedicated artifact library can each do the job, with different trade-offs.
 
-## Why finished AI work gets hard to manage
+## Why does finished AI work get hard to manage?
 
-Each AI tool keeps its own history: chat threads, Claude artifacts, Codex and Claude Code sessions, and local files. A finished report can sit in one person's account while a teammate starts the same work again from another tool. That split is structural rather than a missing setting, as [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work) explains. AI artifact management is the process that closes the gap after the work is finished.
+An [AI artifact](https://artfct.dev/blog/what-is-an-ai-artifact) is a finished output, such as a report, table, dashboard or mockup, that makes sense without the conversation behind it. (British readers may know it as an "AI artefact".) Producing one now takes minutes. Keeping track of it is the part that has not become easier.
 
-## How to manage AI artifacts, step by step
+Three things go wrong, usually in this order:
 
-The process is the same whether the team uses a folder, a wiki or a dedicated library. The steps decide what to keep, where it lives, how it is updated, how people find it, and when it leaves.
+- **The work stays where it was made.** A report written in one assistant sits in that person's account. A colleague's assistant, built by another vendor, has no view of it, for reasons covered in [why your AI tools cannot see each other's work](https://artfct.dev/blog/why-your-ai-tools-cannot-see-each-others-work).
+- **Copies multiply.** Someone exports the report and pastes it into a chat. Next month's refresh becomes a second file, and nobody can say which one the plan was based on.
+- **Nothing expires.** An old comparison still looks finished. An AI tool that finds it will quote it with the same confidence as a current one.
 
-| Step | Decision the team makes | What to record |
+A better prompt fixes none of these. Each needs a decision that the team makes once and then applies every time.
+
+## How do you manage AI artifacts, step by step?
+
+Five decisions cover the life of an artifact. They apply equally to a folder and to a dedicated library.
+
+| Step | The decision | A workable default |
 | --- | --- | --- |
-| Decide what to keep | Which finished outputs another person or agent can use on their own | Title, owner or maintainer, and when it was finished |
-| Save where the team looks | Which shared place holds the canonical copy | Where it lives, and which tool or person produced it |
-| Update the original | Who maintains recurring reports and dashboards | That updates replace the same record rather than spawning copies |
-| Search before starting | Whether people and agents check the library first | How to ask for existing work by topic |
-| Retire stale work | Who decides an output is out of date | When a link should stop being relied on |
+| 1. Keep | Does this output deserve a permanent place? | Keep it if someone else will need it again |
+| 2. Save | Where does the one official copy live? | One shared place, with a title that names the subject |
+| 3. Update | Who refreshes it, and how? | One named owner, always at the same address |
+| 4. Search | When do people and AI tools check it? | Before starting any new report or analysis |
+| 5. Retire | What makes it out of date? | A replacement exists, or the decision it supported is closed |
 
-### Decide which outputs to keep
+### 1. Decide which outputs to keep
 
-Save finished work another person or agent can use without the original conversation. Code belongs in the repository; unfinished chat can stay where it is. For Claude Code and Codex sessions that produce a finished page or report, [share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team) covers the publish step.
+Most AI output is not worth keeping, and saving all of it makes the useful part harder to find. Three questions separate the two:
 
-### Save each output where the team will look
+1. Can a colleague use it without reading the chat?
+2. Will anyone need it again after this week?
+3. Would it cause trouble if two versions disagreed?
 
-Use clear titles so a search or a scan of the library finds the right page. Record where the output came from—which tool or person, and when—as general guidance for the team. That record belongs with the published work, not as a claim about any one product's prompt store.
+An output that passes the first question and either of the others is worth saving. A pricing comparison passes. A brainstorm does not, and neither does a one-off summary of a meeting that everyone attended. Code belongs in its repository. For the reports and mockups that coding agents produce along the way, see how to [share Claude Code or Codex output with your team](https://artfct.dev/blog/share-claude-code-codex-output-with-team).
 
-### Update the original instead of making copies
+### 2. Save each output where the team will look
 
-Assign someone to maintain recurring reports and dashboards. Publishing a revision at the same address keeps every pasted link current, while earlier versions stay available to list and restore. That pattern is covered in [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
+One official copy in one shared place matters more than which place it is. The title does most of the remaining work, because it is what a colleague scans and what a search result shows.
 
-### Search for existing work before starting again
+| Hard to find later | Easy to find later |
+| --- | --- |
+| Final report v3 | Q1 vendor pricing comparison |
+| Dashboard (new) | Weekly signup dashboard |
+| Claude output, March | Onboarding survey findings, March |
 
-People and agents should check the shared library before commissioning a new report. Searching first is how a team avoids two slightly different answers to the same question. [Finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made) describes how that retrieval works when the library is indexed.
+A short description helps as well: what question the work answers, which sources it used, and the date of the data. The date of the data and the date of publication are often different, and readers tend to assume they match.
 
-### Retire outputs that are out of date
+### 3. Update the original instead of making copies
 
-Agree on who decides an artifact is superseded or no longer useful. Deletion rules depend on the tool and on any retention or hold policy the team has set. Once nobody relies on the link, remove the record rather than leaving a stale page in search results.
+A recurring report needs one owner and one address. The owner publishes each refresh over the last one, so a link in a project brief or a slide keeps opening the current numbers. Earlier versions should stay available, because someone will eventually ask what the figure was when the decision was made. The mechanics are described in [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
 
-## An example workflow across several AI tools
+A changed question is different from a changed answer. New data for the same report is an update. A comparison of different vendors for a different purpose is a new artifact, and overwriting the old one would erase a record that people still cite.
 
-Here is a clearly labeled hypothetical. A teammate drafts a quarterly pricing comparison in one AI tool and saves the finished page to the team's shared library. Another teammate, working in a different AI tool the next week, searches the library, finds that comparison, and publishes an updated version at the same address. The original link still opens the current report, and earlier versions remain available if someone needs to check what changed.
+### 4. Search for existing work before starting again
 
-## Ways to manage AI artifacts compared
+The habit only holds if the AI tools have it too. A person may remember that a report exists, while an assistant starts every session without knowing. One line in the project instructions that each tool reads is usually enough:
 
-A shared drive, a repository, a wiki and a dedicated artifact library can each hold finished AI work. The fit depends on who needs to find the work and how often it changes.
+```text
+Before writing a report, comparison or plan, search our shared library for
+existing work on the topic. If you find some, name it and build on it.
+```
 
-| Approach | Suits best | Updating and versions | Finding work from other AI tools | Trade-off |
+This works only when the tool can reach the place where the work is saved, which is the question to settle before choosing one. [Finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made) explains how that search behaves.
+
+### 5. Retire outputs that are out of date
+
+Stale work does more harm in a searchable library than in a forgotten folder, because it keeps being found. Two actions cover most cases:
+
+- **Replace the content** when people still hold the link. Publish a short notice at the same address that says the work is superseded and points to the current page.
+- **Delete it** when nobody relies on the link and no policy requires the record.
+
+The artifact's owner should make the call, since they know what replaced it. A quarterly look at the most-opened items catches more than a full audit that never happens.
+
+## What does this look like across several AI tools?
+
+The following example is hypothetical.
+
+1. **Monday.** A product manager asks ChatGPT for a comparison of four analytics vendors. It passes the keep test, so it is saved to the team library as "Analytics vendor comparison", with a note that prices were checked that day.
+2. **The next week.** An engineer working in Claude Code is asked to estimate the migration. The assistant searches the library first, finds the comparison, and builds the estimate on those four vendors instead of choosing its own.
+3. **A month later.** One vendor changes its pricing. The product manager publishes a new version at the same address. The link in the engineer's estimate now opens the current comparison, and the earlier version still shows what the estimate assumed.
+4. **After the contract is signed.** The comparison has done its job. The owner replaces it with two lines naming the chosen vendor and linking to the decision.
+
+Nobody in this sequence forwarded a file, and nobody had to know which AI tool a colleague uses.
+
+## Which way of managing AI artifacts fits your team?
+
+| Approach | Best for | Updates and versions | Can AI tools search it? | Main trade-off |
 | --- | --- | --- | --- | --- |
-| Shared drive folder | Small teams that mostly browse files themselves | Manual copies and renamed files; easy to drift | People open folders; most AI tools cannot search the drive as a library | Familiar and cheap; weak for agent retrieval ([Artfct vs a shared drive](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder)) |
-| Code repository | Engineering-owned docs and generated files already in Git | Git history; pull requests for changes | Agents that can read the repo; not every AI tool can | Strong for code-adjacent docs; awkward for stakeholder-facing pages |
-| Wiki | Human-edited pages with known owners | Page history inside the wiki | People search the wiki; AI access depends on connectors | Good for narrative docs; less natural for interactive HTML |
-| Dedicated artifact library | Teams publishing finished pages from several AI tools | Versioned updates at one link | Connected tools can search and read published work | Adds a place to connect; best when cross-tool search matters |
+| Shared drive | Files people edit in office applications | Good if everyone replaces the file and nobody uploads a copy | Often, through a connector each person turns on | Interactive pages are awkward to open, and titles depend on whoever saved the file |
+| Code repository | Documents that change along with the code | Excellent: full history and review | Yes, for coding agents with access to it | Out of reach for colleagues who do not use Git |
+| Wiki | Pages that people write and maintain by hand | Good, with page history in most products | Depends on the product and its connector | AI output has to be reworked to fit the page format |
+| Dedicated artifact library | Finished pages from several AI tools | New versions at one link | Yes, for each connected tool | One more place to set up, and it holds only what is published to it |
 
-A shared drive or repository can be enough for a small team, or for files engineers already keep in Git. A dedicated library helps when several AI tools produce finished pages that both people and agents need to find again.
+A shared drive is a stronger option than it is often given credit for. Google Drive [keeps recent versions of a file](https://support.google.com/drive/answer/2409045), although older ones can be deleted unless they are marked to keep, and Claude can [search it through a connector](https://support.claude.com/en/articles/10166901-use-google-workspace-connectors). A small team whose output is mostly documents may need nothing else. The longer comparison is in [Artfct vs a shared drive](https://artfct.dev/blog/artfct-vs-a-shared-drive-folder).
 
-## Managing AI artifacts with Artfct
+The case for a dedicated library gets stronger as three things become true: the team uses AI tools from more than one vendor, the output is interactive pages rather than documents, and those tools need to find each other's work without a person passing files between them.
 
-Artfct is one option for that library. Teammates [connect their AI tool](https://artfct.dev/connect) over MCP, publish finished HTML pages or Markdown documents, and get one link. Republishing identical content resolves to the same artifact; an update creates a new version at the same address, and earlier versions remain available to list and restore. A conditional check against the base version prevents overwriting someone else's newer update. Teammates and connected agents can search the library by topic, by which agent produced something, or by when it changed. The [Artfct documentation](https://artfct.dev/docs) lists the actions a connected tool can call.
+## How does Artfct handle each step?
 
-## Who should be able to see managed artifacts
+Artfct is a dedicated library of this kind. Each teammate [connects their own AI tool](https://artfct.dev/connect) with a browser sign-in, and from then on the steps above are ordinary requests:
 
-Decide who can open each artifact and who can publish the next version. Visibility and edit access are separate choices, and the defaults matter as much as the exceptions. For how Artfct handles sharing levels, administrators and access checks, see [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes).
+```text
+Publish this vendor comparison to Artfct as "Analytics vendor comparison".
+Search Artfct for anything we have on analytics vendors.
+Update the analytics vendor comparison in Artfct with these new prices.
+```
+
+- **Save.** An HTML page or Markdown document gets one link. Publishing identical content again returns the same artifact rather than a duplicate.
+- **Update.** A new version keeps the link, and earlier versions can be listed and restored. A tool can state which version it started from, and the publish is refused if a colleague has changed the page since.
+- **Search.** Connected tools search by topic, by the agent that published the work, or by date, and can then read the text of a result.
+- **Retire.** An artifact can be replaced at its link or permanently deleted. Deletion is refused while a legal hold applies.
+
+The [Artfct documentation](https://artfct.dev/docs) lists every action a connected tool can take.
+
+## Who should be able to open and change an artifact?
+
+These are two separate choices, and it helps to make both when the artifact is saved. Most team work can be open to everyone, with updates left to the owner and perhaps one other person. Drafts with sensitive figures deserve a narrower audience from the start, since a link is hard to take back once it has been forwarded. How Artfct handles both is covered in [who sees what your AI makes](https://artfct.dev/blog/who-sees-what-your-ai-makes).
 
 ## What this does not do
 
-- Artfct stores and retrieves finished work; it does not edit drafts live.
-- Search covers only what has been published to the library, not chats or files left in other tools.
-- General office files and archives are out of scope. An artifact is something an AI created that a person can open at its link.
-- Sharing is private, team or public—there is no per-person permission list on a single artifact.
+- Artfct does not decide what is worth keeping or notice when a report goes stale. An owner still has to make both calls.
+- Search covers only what has been published to the library. It does not read chats or files left in other tools.
+- Artfct stores finished work and is not an editor for live drafts.
+- General office files and archives are out of scope.
+- There is no line-by-line comparison between two versions of an artifact.
 
 ## Questions
 
 ### Which AI outputs should a team save?
 
-Save finished work that someone else can use without the original conversation. That is the same test used in the [AI artifact definition](https://artfct.dev/blog/what-is-an-ai-artifact): a report, table, dashboard or mockup that stands on its own. Unfinished chat and exploratory brainstorms can stay in the tool that produced them.
+Save finished work that a colleague can use without the original conversation, and that someone will need again or that would cause trouble if two versions disagreed. Reports, comparisons, dashboards and approved mockups usually qualify. Brainstorms and one-off answers usually do not.
 
 ### How do you update an AI artifact without breaking links to it?
 
-Publish a new version at the same address and keep earlier versions available to list and restore. In Artfct, that is how updates work: the link stays stable while the content moves forward, as described in [one link that keeps its history](https://artfct.dev/blog/one-link-that-keeps-its-history).
+Publish the new version at the same address instead of saving a new file. In Artfct, an update keeps the original link, and earlier versions stay available to list and restore. In a shared drive, replacing the existing file has a similar effect, while uploading a second copy does not.
 
 ### Can teammates on different AI tools find the same artifact?
 
-Yes, if the artifact is saved somewhere both tools can reach and the teammates have access. In Artfct, each teammate connects their own tools, and published work in the shared library can be searched from those connections.
+Yes, when the artifact is saved somewhere both tools can reach and both people have access. A vendor's own sharing usually stops at that vendor's product. In Artfct, each teammate connects their own tool, and every connected tool searches the same team library.
 
 ### Is a shared drive enough for managing AI artifacts?
 
-It can be, especially when people mostly browse files themselves. A dedicated library helps when several AI tools need to search and read the same finished pages, and when updates should keep one link current rather than spawning renamed copies.
+Often, yes. A shared drive suits a small team whose AI output is mostly documents that people open themselves. A dedicated library becomes worthwhile when several AI tools need to search the same work, or when the output is interactive pages.
 
 ### When should a team delete old AI artifacts?
 
-When the content is superseded or no longer useful and nobody relies on its link. Agree who decides, then remove the record so search results stay trustworthy. Exact deletion and retention controls depend on the tool and plan in use; Artfct's details are in the [documentation](https://artfct.dev/docs).
+Delete an artifact when it has been superseded, nobody relies on its link, and no retention rule requires it. If people still hold the link, replace the content with a short notice that points to the current version. Deletion in Artfct is permanent.
 
+### Who should own an AI artifact?
+
+The person who will be asked when it is wrong, which is not always the person whose AI tool produced it. The owner refreshes the content, answers questions about the sources, and decides when to retire it. A recurring report without an owner is usually the first to go stale.

@@ -3,7 +3,7 @@ slug: what-is-an-ai-artifact
 title: What is an AI artifact? Definition and examples
 description: An AI artifact is a finished, standalone output an AI creates—a report, table, or dashboard. See examples, Claude Artifacts comparison, and team management.
 date: 2026-10-01
-updated: 2026-12-29
+updated: 2026-12-30
 tag: explainers
 published: true
 surface: explainer
@@ -64,7 +64,7 @@ Readers in the United States write **AI artifact**, while readers in the United 
 
 ## Keeping AI artifacts across tools
 
-Once a team uses more than one AI product, finished deliverables fragment across chats, sessions and local files. AI artifact management treats those finished outputs as durable team records—saved where people and agents can find them, updated at one address, and retired when they are out of date. For a step-by-step process and a comparison of tools, see [AI artifact management](https://artfct.dev/blog/ai-artifact-management).
+Once a team uses more than one AI product, finished work ends up spread across chats, sessions and local files. AI artifact management is the habit of saving that work where people and agents can find it, updating it at one address, and retiring it when it is out of date. For a step-by-step process and a comparison of tools, see [AI artifact management](https://artfct.dev/blog/ai-artifact-management).
 
 ## How does a team start keeping AI artifacts?
 

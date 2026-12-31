@@ -46,7 +46,7 @@ test('what-is-an-ai-artifact renders tightened metadata, Claude and UK disambigu
     $html = renderedBlogHtml($response);
 
     expect($post['title'])->toBe('What is an AI artifact? Definition and examples')
-        ->and($post['updated'])->toBe('2026-12-29')
+        ->and($post['updated'])->toBe('2026-12-30')
         ->and($html)
         ->toContain('Claude Artifacts vs. generic AI artifacts')
         ->toContain('Is it spelled AI artifact or AI artefact')
@@ -65,15 +65,15 @@ test('ai-artifact-management renders answer-first lead, outline sections, FAQ, a
     $html = renderedBlogHtml($response);
     $faqQuestions = renderedBlogFaqQuestions($response);
 
-    expect($post['title'])->toBe('AI Artifact Management: Keep, Find, Update AI Work')
-        ->and($post['date'])->toBe('2026-12-29')
-        ->and($post['updated'])->toBe('2026-12-29')
+    expect($post['title'])->toBe('AI artifact management: keep, find, update AI work')
+        ->and($post['date'])->toBe('2026-12-30')
+        ->and($post['updated'])->toBe('2026-12-30')
         ->and($post['description'])->toContain('AI artifact management keeps finished AI outputs')
         ->and($html)
-        ->toContain('Why finished AI work gets hard to manage')
-        ->toContain('How to manage AI artifacts, step by step')
-        ->toContain('Ways to manage AI artifacts compared')
-        ->toContain('Managing AI artifacts with Artfct')
+        ->toContain('Why does finished AI work get hard to manage?')
+        ->toContain('How do you manage AI artifacts, step by step?')
+        ->toContain('Which way of managing AI artifacts fits your team?')
+        ->toContain('How does Artfct handle each step?')
         ->toContain('/blog/what-is-an-ai-artifact')
         ->toContain('/blog/who-sees-what-your-ai-makes')
         ->toContain('/blog/share-claude-code-codex-output-with-team')
@@ -95,9 +95,9 @@ test('ai-artifact-management renders answer-first lead, outline sections, FAQ, a
     $faqPage = collect($blocks)->firstWhere('@type', 'FAQPage');
 
     expect($blogPosting)->not->toBeNull()
-        ->and($blogPosting['datePublished'] ?? null)->toBe('2026-12-29')
-        ->and($blogPosting['dateModified'] ?? null)->toBe('2026-12-29')
-        ->and($blogPosting['headline'] ?? null)->toBe('AI Artifact Management: Keep, Find, Update AI Work')
+        ->and($blogPosting['datePublished'] ?? null)->toBe('2026-12-30')
+        ->and($blogPosting['dateModified'] ?? null)->toBe('2026-12-30')
+        ->and($blogPosting['headline'] ?? null)->toBe('AI artifact management: keep, find, update AI work')
         ->and($faqPage)->not->toBeNull()
         ->and($faqPage['mainEntity'] ?? [])->not->toBeEmpty();
 });
