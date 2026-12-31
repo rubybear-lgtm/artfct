@@ -267,6 +267,42 @@ struct VersionCompletionRow {
     current_version: i64,
     tier: String,
     artifact_id: String,
+    expected_base_version: Option<i64>,
+}
+
+async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
+    version_id: &str,
+    manifest_json: &str,
+) -> EngineResult<()> {
+    let manifest = serde_json::from_str::<PermanentManifest>(manifest_json)?;
+    storage
+        .database
+        .execute(
+            SqlStatement::new("DELETE FROM version_files WHERE version_id = ?")
+                .bind_str(version_id),
+        )
+        .await?;
+    storage
+        .database
+        .execute(
+            SqlStatement::new("DELETE FROM artifact_versions WHERE id = ?").bind_str(version_id),
+        )
+        .await?;
+    decrement_and_release(storage, &manifest).await
+}
+
+fn stale_base_error_response(base_version: u32, live_version: u32) -> EngineResult<EngineResponse> {
+    let mut definition = build_error_response(
+        ErrorCode::StaleBase,
+        "The artifact is not at the version this publish was built on.",
+        409,
+    );
+    definition.body["error"]["details"] = serde_json::json!({
+        "base_version": base_version,
+        "live_version": live_version,
+    });
+    definition.into_response()
 }
 
 async fn decrement_and_release<D: SqlDb, B: BlobStore>(
@@ -304,8 +340,8 @@ async fn find_upload_target<D: SqlDb>(
     let dialect = database.dialect();
     let pending_sql = pick_sql(
         dialect,
-        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.version > a.current_version AND v.expires_at IS NOT NULL ORDER BY v.version DESC LIMIT 1",
-        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.version > a.current_version AND v.expires_at IS NOT NULL ORDER BY v.version DESC LIMIT 1",
+        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version DESC LIMIT 1",
+        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version DESC LIMIT 1",
     );
     let pending = database
         .query_first::<UploadArtifactRow>(
@@ -574,10 +610,10 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         );
         let completion_sql = pick_sql(
             dialect,
-            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
-            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
-        let pending: EngineResult<()> = async {
+        let pending: EngineResult<Option<EngineResponse>> = async {
             database
                 .execute(
                     SqlStatement::new(upsert_vf_pending)
@@ -593,20 +629,52 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 )
                 .await?;
             if let Some(completion) = completion {
+                let expected_base = completion
+                    .expected_base_version
+                    .and_then(|value| u32::try_from(value).ok());
+                let live_version = completion.current_version.max(1) as u32;
+                if let Some(expected) = expected_base {
+                    if live_version != expected {
+                        cleanup_pending_version(&storage, &version_id, &row.manifest).await?;
+                        return Ok(Some(stale_base_error_response(expected, live_version)?));
+                    }
+                }
                 if completion.expected > 0 && completion.present >= completion.expected {
                     let version = row.version.unwrap_or(1).max(1) as u32;
                     let statements = version_routes::promotion_statements(
                         &row.row_id,
                         &version_id,
                         version,
-                        completion.current_version.max(1) as u32,
+                        live_version,
                         &now,
                         !same_org,
+                        expected_base,
                     );
-                    storage
-                        .execute_batch(statements)
-                        .await
-                        .map_err(|error| EngineError::new(error.to_string()))?;
+                    if let Err(error) = storage.execute_batch(statements).await {
+                        let message = error.to_string();
+                        if let Some(expected) = expected_base {
+                            if version_routes::is_stale_base_guard_violation(&message) {
+                                #[derive(Deserialize)]
+                                struct LiveVersionRow {
+                                    current_version: i64,
+                                }
+                                let latest = database
+                                    .query_first::<LiveVersionRow>(
+                                        SqlStatement::new(
+                                            "SELECT current_version FROM artifacts WHERE row_id = ?",
+                                        )
+                                        .bind_str(&row.row_id),
+                                    )
+                                    .await?
+                                    .map(|item| item.current_version.max(1) as u32)
+                                    .unwrap_or(live_version);
+                                cleanup_pending_version(&storage, &version_id, &row.manifest)
+                                    .await?;
+                                return Ok(Some(stale_base_error_response(expected, latest)?));
+                            }
+                        }
+                        return Err(EngineError::new(message));
+                    }
                     emit_artifact_version_created(
                         env,
                         &artifact_org,
@@ -621,12 +689,15 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     );
                 }
             }
-            Ok(())
+            Ok(None)
         }
         .await;
         let release_result = storage.release_content_locks(&locks).await;
-        pending?;
+        let conflict = pending?;
         release_result.map_err(|error| EngineError::new(error.to_string()))?;
+        if let Some(response) = conflict {
+            return Ok(response);
+        }
         return EmptyResponseDefinition {
             status: 204,
             headers: Vec::new(),

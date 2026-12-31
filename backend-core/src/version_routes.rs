@@ -191,47 +191,69 @@ pub(crate) fn promotion_statements(
     current_version: u32,
     updated_at: &str,
     require_public_edit: bool,
+    expected_base_version: Option<u32>,
 ) -> Vec<SqlStatement> {
     let clear_expiry =
         SqlStatement::new("UPDATE artifact_versions SET expires_at = NULL WHERE id = ?")
             .bind_str(version_id);
-    if !should_promote(version, current_version) {
+    if expected_base_version.is_none() && !should_promote(version, current_version) {
         return vec![clear_expiry];
     }
-    let guard = if require_public_edit {
-        " AND tier = 'public' AND edit_access = 'edit'"
-    } else {
-        ""
-    };
+    let mut guard = String::new();
+    if require_public_edit {
+        guard.push_str(" AND tier = 'public' AND edit_access = 'edit'");
+    }
+    if expected_base_version.is_some() {
+        guard.push_str(" AND current_version = ?");
+    }
     let version_i64 = version as i64;
-    vec![
-        SqlStatement::new(format!(
+    let bind_expected = |stmt: SqlStatement| -> SqlStatement {
+        if let Some(expected) = expected_base_version {
+            stmt.bind_i64(expected as i64)
+        } else {
+            stmt
+        }
+    };
+    let mut statements = Vec::with_capacity(7);
+    if let Some(expected) = expected_base_version {
+        statements.push(stale_base_guard_statement(row_id, expected));
+    }
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "DELETE FROM files WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "INSERT INTO files (artifact_row_id, path, content_hash, content_type, size_bytes) SELECT ?, vf.path, vf.content_hash, vf.content_type, vf.size_bytes FROM version_files vf WHERE vf.version_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(version_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "DELETE FROM provenance WHERE artifact_row_id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "INSERT INTO provenance (artifact_row_id, agent, repo_url, commit_sha, payload) SELECT ?, v.agent, v.repo_url, v.commit_sha, v.provenance FROM artifact_versions v WHERE v.id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version < ?{guard})"
         ))
         .bind_str(row_id)
         .bind_str(version_id)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        SqlStatement::new(format!(
+        .bind_i64(version_i64)),
+    );
+    statements.push(
+        bind_expected(SqlStatement::new(format!(
             "UPDATE artifacts SET content_hash = (SELECT content_hash FROM artifact_versions WHERE id = ?), entrypoint = (SELECT entrypoint FROM artifact_versions WHERE id = ?), manifest = (SELECT manifest FROM artifact_versions WHERE id = ?), title = (SELECT title FROM artifact_versions WHERE id = ?), description = (SELECT description FROM artifact_versions WHERE id = ?), current_version = (SELECT version FROM artifact_versions WHERE id = ?), updated_at = ? WHERE row_id = ? AND current_version < ?{guard}"
         ))
         .bind_str(version_id)
@@ -242,9 +264,10 @@ pub(crate) fn promotion_statements(
         .bind_str(version_id)
         .bind_str(updated_at)
         .bind_str(row_id)
-        .bind_i64(version_i64),
-        clear_expiry,
-    ]
+        .bind_i64(version_i64)),
+    );
+    statements.push(clear_expiry);
+    statements
 }
 
 pub(crate) async fn live_artifact<E: EngineEnv>(
@@ -283,6 +306,22 @@ pub(crate) fn is_cross_org_guard_violation(message: &str) -> bool {
         && message.contains("artifact_versions.version"))
         || (message.contains("null value in column \"version\"")
             && message.contains("artifact_versions"))
+}
+
+pub(crate) fn is_stale_base_guard_violation(message: &str) -> bool {
+    (message.contains("NOT NULL constraint failed")
+        && message.contains("artifact_versions.created_at"))
+        || (message.contains("null value in column \"created_at\"")
+            && message.contains("artifact_versions"))
+}
+
+pub(crate) fn stale_base_guard_statement(row_id: &str, expected_base: u32) -> SqlStatement {
+    SqlStatement::new(
+        "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at) SELECT 'stale-base-guard', ?, -1, NULL WHERE NOT EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND current_version = ?)",
+    )
+    .bind_str(row_id)
+    .bind_str(row_id)
+    .bind_i64(expected_base as i64)
 }
 
 pub(crate) fn cross_org_guard_statement(row_id: &str, now: &str, condition: &str) -> SqlStatement {
@@ -760,39 +799,17 @@ async fn create_version<E: EngineEnv>(
         "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id, path) DO UPDATE SET content_hash = EXCLUDED.content_hash, content_type = EXCLUDED.content_type, size_bytes = EXCLUDED.size_bytes",
     );
     let operation: EngineResult<EngineResponse> = async {
+        let expected_base_version = patch_base_version;
+        let mut live_version = artifact.current_version.max(1) as u32;
         if let Some(merged_base) = patch_base_version {
             let Some(locked_artifact) = live_artifact(env, &artifact_org, artifact_id).await? else {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
             };
-            let locked_live_version = locked_artifact.current_version.max(1) as u32;
-            if locked_live_version != merged_base {
+            live_version = locked_artifact.current_version.max(1) as u32;
+            if live_version != merged_base {
                 return json_error(
                     ErrorCode::VersionConflict,
                     "Another version was published while preparing this patch. Retry from the latest version.",
-                    409,
-                );
-            }
-            #[derive(Deserialize)]
-            struct InflightCountRow {
-                count: i64,
-            }
-            let inflight = storage
-                .database
-                .query_first::<InflightCountRow>(
-                    SqlStatement::new(
-                        "SELECT COUNT(*) AS count FROM artifact_versions WHERE artifact_row_id = ? AND version > ? AND (expires_at IS NULL OR expires_at > ?)",
-                    )
-                    .bind_str(&artifact.row_id)
-                    .bind_i64(merged_base as i64)
-                    .bind_str(&now),
-                )
-                .await?
-                .map(|row| row.count)
-                .unwrap_or(0);
-            if inflight > 0 {
-                return json_error(
-                    ErrorCode::VersionConflict,
-                    "Another version or patch is already in progress for this artifact. Retry once it finishes.",
                     409,
                 );
             }
@@ -866,7 +883,7 @@ async fn create_version<E: EngineEnv>(
                 .bind_str(&credential.user_id)
                 .bind_str(&now),
             SqlStatement::new(
-                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from, expected_base_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
             )
             .bind_str(&version_id)
             .bind_str(&artifact.row_id)
@@ -882,7 +899,8 @@ async fn create_version<E: EngineEnv>(
             .bind_opt_str(repo_url)
             .bind_opt_str(commit_sha)
             .bind_str(&provenance_json)
-            .bind_opt_str(expires_opt),
+            .bind_opt_str(expires_opt)
+            .bind_opt_i64(expected_base_version.map(|value| value as i64)),
         ];
         if let Some(condition) = cross_org_write_guard(same_org) {
             statements.insert(0, cross_org_guard_statement(&artifact.row_id, &now, condition));
@@ -917,15 +935,34 @@ async fn create_version<E: EngineEnv>(
                 &artifact.row_id,
                 &version_id,
                 version,
-                artifact.current_version.max(1) as u32,
+                live_version,
                 &now,
                 !same_org,
+                expected_base_version,
             ));
         }
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
             if is_cross_org_guard_violation(&message) {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+            }
+            if let Some(expected) = expected_base_version {
+                if is_stale_base_guard_violation(&message) {
+                    let latest = live_artifact(env, &artifact_org, artifact_id)
+                        .await?
+                        .map(|row| row.current_version.max(1) as u32)
+                        .unwrap_or(live_version);
+                    let mut definition = build_error_response(
+                        ErrorCode::StaleBase,
+                        "The artifact is not at the version this publish was built on.",
+                        409,
+                    );
+                    definition.body["error"]["details"] = serde_json::json!({
+                        "base_version": expected,
+                        "live_version": latest,
+                    });
+                    return definition.into_response();
+                }
             }
             if is_version_conflict(&message) {
                 return json_error(
@@ -1136,6 +1173,7 @@ async fn restore_version<E: EngineEnv>(
             artifact.current_version.max(1) as u32,
             &now,
             !same_org,
+            None,
         ));
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
@@ -1554,5 +1592,28 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn stale_base_guard_uses_created_at_not_null_distinct_from_cross_org_guard() {
+        assert!(is_stale_base_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.created_at"
+        ));
+        assert!(is_stale_base_guard_violation(
+            "null value in column \"created_at\" of relation \"artifact_versions\" violates not-null constraint"
+        ));
+        assert!(!is_stale_base_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.version"
+        ));
+        assert!(!is_cross_org_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.created_at"
+        ));
+
+        let stmts =
+            promotion_statements("row-1", "v2", 2, 1, "2026-12-31T00:00:00Z", false, Some(1));
+        assert_eq!(stmts.len(), 7);
+        assert!(stmts[0].sql.contains("stale-base-guard"));
+        assert!(stmts[0].sql.contains("current_version = ?"));
+        assert!(stmts[5].sql.contains("AND current_version = ?"));
     }
 }

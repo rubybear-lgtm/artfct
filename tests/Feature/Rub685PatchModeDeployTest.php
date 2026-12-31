@@ -163,3 +163,64 @@ test('patch mode preserves entrypoint override, ignores null title/description, 
 
     expect($blocked->json('result.content.0._meta.artfct.errorCode'))->toBe('quota_exceeded');
 });
+
+test('deploy_artifact maps upload 409 stale_base to stale_base when base_version was given and retryable version_conflict otherwise', function () {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-685-upload409']);
+    $token = remoteMcpToken($team);
+
+    Http::fake([
+        'worker.test/v1/artifacts/'.PATCH_ARTIFACT_ID => Http::response([
+            'id' => PATCH_ARTIFACT_ID, 'version' => 1, 'sharing' => 'team', 'tier' => 'secure', 'title' => 'Dashboard',
+        ]),
+        'worker.test/v1/artifacts/'.PATCH_ARTIFACT_ID.'/versions' => Http::response([
+            'id' => PATCH_ARTIFACT_ID,
+            'version' => 2,
+            'tier' => 'secure',
+            'sharing' => 'team',
+            'url' => 'https://artfct.dev/a/'.PATCH_ARTIFACT_ID,
+            'missing_files' => [hash('sha256', '{"v":2}')],
+        ], 201),
+        'worker.test/v1/artifacts/'.PATCH_ARTIFACT_ID.'/files/*' => Http::response([
+            'error' => [
+                'code' => 'stale_base',
+                'message' => 'The artifact is not at the version this publish was built on.',
+                'details' => ['base_version' => 1, 'live_version' => 3],
+            ],
+        ], 409),
+    ]);
+
+    $withBase = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => [
+            'name' => 'deploy_artifact',
+            'arguments' => [
+                'artifact_id' => PATCH_ARTIFACT_ID,
+                'base_version' => 1,
+                'mode' => 'patch',
+                'files' => [['path' => 'data.json', 'content' => '{"v":2}']],
+            ],
+        ],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($withBase->json('result.content.0._meta.artfct.errorCode'))->toBe('stale_base')
+        ->and($withBase->json('result.structuredContent.live_version'))->toBe(3);
+
+    $withoutBase = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call',
+        'params' => [
+            'name' => 'deploy_artifact',
+            'arguments' => [
+                'artifact_id' => PATCH_ARTIFACT_ID,
+                'mode' => 'patch',
+                'files' => [['path' => 'data.json', 'content' => '{"v":2}']],
+            ],
+        ],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($withoutBase->json('result.content.0._meta.artfct.errorCode'))->toBe('version_conflict')
+        ->and($withoutBase->json('result.structuredContent.retryable'))->toBeTrue();
+});

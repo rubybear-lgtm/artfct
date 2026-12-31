@@ -135,12 +135,24 @@
                             }
                         },
                         "not": {
-                            "required": ["files"],
-                            "properties": {
-                                "files": {
-                                    "type": "array"
+                            "anyOf": [
+                                {
+                                    "required": ["files"],
+                                    "properties": {
+                                        "files": {
+                                            "type": "array"
+                                        }
+                                    }
+                                },
+                                {
+                                    "required": ["remove"],
+                                    "properties": {
+                                        "remove": {
+                                            "type": "array"
+                                        }
+                                    }
                                 }
-                            }
+                            ]
                         }
                     },
                     {
@@ -158,6 +170,39 @@
                                     "pattern": "\\S"
                                 }
                             }
+                        }
+                    },
+                    {
+                        "required": ["mode", "remove"],
+                        "properties": {
+                            "mode": {
+                                "const": "patch"
+                            },
+                            "remove": {
+                                "type": "array",
+                                "minItems": 1
+                            }
+                        },
+                        "not": {
+                            "anyOf": [
+                                {
+                                    "required": ["html"],
+                                    "properties": {
+                                        "html": {
+                                            "type": "string",
+                                            "pattern": "\\S"
+                                        }
+                                    }
+                                },
+                                {
+                                    "required": ["files"],
+                                    "properties": {
+                                        "files": {
+                                            "type": "array"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 ]

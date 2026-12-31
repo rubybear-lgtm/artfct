@@ -171,6 +171,26 @@ final class ArtifactPublisher
                         ->put($baseUrl.'/v1/artifacts/'.$created->json('id').'/files/'.$missing);
 
                     if (! $upload->successful()) {
+                        if ($versionPublish && $upload->status() === 409) {
+                            $errorCode = $upload->json('error.code');
+                            $details = is_array($upload->json('error.details')) ? $upload->json('error.details') : [];
+                            if ($errorCode === 'stale_base') {
+                                $liveVersion = (int) ($details['live_version'] ?? 0);
+                                if ($command->baseVersion !== null) {
+                                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                                        'artifact_id' => $artifactIdInput,
+                                        'base_version' => $command->baseVersion,
+                                        'live_version' => $liveVersion,
+                                        'current_version' => $liveVersion,
+                                    ], $artifactIdInput);
+                                }
+
+                                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, [], $artifactIdInput);
+                            }
+
+                            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $artifactIdInput);
+                        }
+
                         $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content.', true, null, [], (string) $created->json('id'));
                     }
                 }

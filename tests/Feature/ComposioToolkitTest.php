@@ -40,6 +40,10 @@ function composioSchemaError(array $schema, mixed $value, string $path = '$'): ?
         return null;
     }
 
+    if (array_key_exists('const', $schema) && $value !== $schema['const']) {
+        return "{$path}: does not match const";
+    }
+
     if (isset($schema['enum']) && ! in_array($value, $schema['enum'], true)) {
         return "{$path}: not in enum";
     }
@@ -117,6 +121,20 @@ function composioSchemaError(array $schema, mixed $value, string $path = '$'): ?
 
         if ($passing !== 1) {
             return "{$path}: matched {$passing} oneOf branches";
+        }
+    }
+
+    if (isset($schema['anyOf'])) {
+        $matched = false;
+        foreach ($schema['anyOf'] as $branch) {
+            if (composioSchemaError($branch, $value, $path) === null) {
+                $matched = true;
+                break;
+            }
+        }
+
+        if (! $matched) {
+            return "{$path}: matched no anyOf branches";
         }
     }
 
@@ -350,4 +368,17 @@ test('search date filters and bounds validate like the server rules', function (
         ->and(composioSchemaError($search, ['query' => '']))->not->toBeNull()
         ->and(composioSchemaError($search, ['query' => str_repeat('a', 501)]))->not->toBeNull()
         ->and(composioSchemaError($search, ['query' => str_repeat('a', 500)]))->toBeNull();
+});
+
+test('deploy_artifact Composio schema allows remove-only patches and keeps oneOf mutually exclusive', function () {
+    $deploy = composioToolInputSchema('artfct_deploy_artifact');
+    $file = ['path' => 'data.json', 'content' => '{}'];
+
+    expect(composioSchemaError($deploy, ['artifact_id' => 'abc123def4567', 'mode' => 'patch', 'remove' => ['old.json']]))->toBeNull()
+        ->and(composioSchemaError($deploy, ['artifact_id' => 'abc123def4567', 'mode' => 'patch', 'files' => [$file], 'remove' => ['old.json']]))->toBeNull()
+        ->and(composioSchemaError($deploy, ['html' => '<p>hi</p>']))->toBeNull()
+        ->and(composioSchemaError($deploy, ['files' => [$file]]))->toBeNull()
+        ->and(composioSchemaError($deploy, ['artifact_id' => 'abc123def4567', 'mode' => 'replace', 'remove' => ['old.json']]))->not->toBeNull()
+        ->and(composioSchemaError($deploy, ['artifact_id' => 'abc123def4567', 'html' => '<p>hi</p>', 'remove' => ['old.json']]))->not->toBeNull()
+        ->and(composioSchemaError($deploy, ['artifact_id' => 'abc123def4567', 'mode' => 'patch', 'remove' => []]))->not->toBeNull();
 });
