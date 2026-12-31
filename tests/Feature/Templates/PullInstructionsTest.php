@@ -49,15 +49,16 @@ test('pull_template returns the instructions on a new pull and on a retry', func
     expect($pulled['created'])->toBeTrue()
         ->and($retried['created'])->toBeFalse()
         ->and($retried['instructions'])->toBe($pulled['instructions'])
-        ->and($pulled['instructions'])->toStartWith("You have pulled this template: it is published as artifact {$pulled['id']}.")
-        ->toContain('Do not pull it again or deploy it as a new artifact.')
-        ->toEndWith(substr(trim($skill), -200))
+        ->and($pulled['instructions'])->toBe(
+            "You have pulled this template: it is published as artifact {$pulled['id']}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact.\n\n"
+            .trim((string) preg_replace('/^---\n.*?\n---\n/s', '', $skill))
+        )
         ->not->toContain("\n---\nname:");
 })->with(['announcements', 'dashboard', 'deck-starter', 'doc-starter', 'kanban', 'post-starter', 'team-wiki']);
 
 test('no template tells the agent to copy files from a plugin folder', function () {
     foreach (app(TemplateCatalog::class)->all() as $template) {
-        expect($template->skill)->not->toMatch('#assets/[a-z]+-starter#', $template->key);
+        expect($template->skill)->not->toMatch('#(assets|skills)/[a-z/-]*starter|[Cc]opy the starter#', $template->key);
     }
 });
 
