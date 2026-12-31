@@ -43,7 +43,7 @@ final class ArtifactGuidance
                 'Separate script-rebuilt metrics (data.json/data.csv) from shared team state (/__artfct/db/).',
                 'Pair every chart with keyboard tooltips and a <details> "Show as table" twin.',
             ],
-            'preferred_templates' => [],
+            'preferred_templates' => ['dashboard'],
         ],
         'report' => [
             'recommended_topics' => ['design', 'dataviz', 'editorial', 'publish'],

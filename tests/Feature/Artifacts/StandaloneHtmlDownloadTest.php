@@ -422,7 +422,6 @@ test('an unknown first-party /__artfct/ @import is refused when packing standalo
         ->assertStatus(422)
         ->assertHeaderMissing('Content-Disposition');
 });
-
 test('local @import rules with whitespace or adjacent media queries are refused and spaced font imports inline', function (string $rule) {
     [$team, $member] = standaloneMember();
     seedStandaloneBundle($team, [
@@ -455,3 +454,21 @@ test('first-party font @import with space before semicolon or minified form is i
     'space before semicolon' => '@import "/__artfct/fonts/manrope.css" ;',
     'minified without space' => '@import"/__artfct/fonts/manrope.css";',
 ]);
+
+test('the shipped dashboard template packs cleanly into standalone HTML', function () {
+    [$team, $member] = standaloneMember();
+    $directory = resource_path('templates/dashboard/files');
+    $files = [];
+    foreach (['index.html', 'styles.css', 'app.js', 'data.json'] as $file) {
+        $files[$file] = (string) file_get_contents($directory.'/'.$file);
+    }
+    seedStandaloneBundle($team, $files);
+
+    $html = test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')->assertOk()->getContent();
+
+    expect(standaloneRelativeReferences($html))->toBe([])
+        ->and($html)->toContain('data:font/woff2;base64,')
+        ->and($html)->toContain('data:application/json;base64,')
+        ->and($html)->not->toContain('/__artfct/runtime.js')
+        ->and($html)->not->toContain('<script src');
+});

@@ -453,6 +453,10 @@ export default function ArtifactShow({
     }, [frameUrl]);
 
     const [theme] = useTheme();
+    const frameUrlRef = useRef(frameUrl);
+    useEffect(() => {
+        frameUrlRef.current = frameUrl;
+    }, [frameUrl]);
 
     useEffect(() => {
         const frameWindow = frameRef.current?.contentWindow;
@@ -571,8 +575,10 @@ export default function ArtifactShow({
                 let targetOrigin: string | null = null;
 
                 try {
-                    targetOrigin = new URL(frameUrl, window.location.origin)
-                        .origin;
+                    targetOrigin = new URL(
+                        frameUrlRef.current,
+                        window.location.origin,
+                    ).origin;
                 } catch {
                     targetOrigin = null;
                 }

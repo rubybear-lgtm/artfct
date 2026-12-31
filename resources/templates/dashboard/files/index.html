@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="color-scheme" content="light dark" />
+        <meta
+            name="description"
+            content="Living dashboard pairing data.json metrics with shared team status, owner, blocker, and evidence rows."
+        />
+        <meta
+            name="artfct:search"
+            content="living dashboard metrics checkout latency regional trend ranked bars status owner blocker evidence"
+        />
+        <title>Living dashboard</title>
+        <link rel="stylesheet" href="/__artfct/fonts/instrument-sans.css" />
+        <link rel="stylesheet" href="/__artfct/fonts/jetbrains-mono.css" />
+        <link rel="stylesheet" href="styles.css" />
+        <script src="/__artfct/runtime.js" defer></script>
+        <script src="app.js" defer></script>
+    </head>
+    <body>
+        <main class="shell">
+            <header class="hero">
+                <p class="eyebrow">Living report · data.json + shared db</p>
+                <h1 id="report-title">Loading report...</h1>
+                <p id="report-subtitle" class="subtitle"></p>
+                <div class="meta-bar">
+                    <span id="updated-badge" class="badge"></span>
+                    <span id="db-badge" class="badge">Connecting...</span>
+                </div>
+            </header>
+
+            <div id="data-error" class="error-banner" role="alert" hidden></div>
+
+            <section
+                class="kpis"
+                id="kpi-grid"
+                aria-label="Key metrics"
+            ></section>
+
+            <section class="panel" aria-labelledby="trend-heading">
+                <div class="panel-head">
+                    <h2 id="trend-heading">Trend</h2>
+                    <div id="trend-legend" class="legend"></div>
+                </div>
+                <div id="trend-chart" class="chart-host"></div>
+                <p id="trend-readout" class="readout" aria-live="polite">
+                    Focus or hover any point to inspect values.
+                </p>
+                <details class="table-twin">
+                    <summary>Show as table</summary>
+                    <div id="trend-table"></div>
+                </details>
+            </section>
+
+            <section class="panel" aria-labelledby="ranked-heading">
+                <div class="panel-head">
+                    <h2 id="ranked-heading">Breakdown</h2>
+                </div>
+                <div id="ranked-chart" class="chart-host"></div>
+                <p id="ranked-readout" class="readout" aria-live="polite">
+                    Focus or hover any bar to inspect values.
+                </p>
+                <details class="table-twin">
+                    <summary>Show as table</summary>
+                    <div id="ranked-table"></div>
+                </details>
+            </section>
+
+            <section class="panel" aria-labelledby="tracker-heading">
+                <div class="panel-head">
+                    <h2 id="tracker-heading">Shared workstream status</h2>
+                    <div
+                        class="filters"
+                        role="group"
+                        aria-label="Filter status"
+                    >
+                        <button
+                            type="button"
+                            class="filter-btn"
+                            data-filter="all"
+                            aria-pressed="true"
+                        >
+                            All
+                        </button>
+                        <button
+                            type="button"
+                            class="filter-btn"
+                            data-filter="on_track"
+                            aria-pressed="false"
+                        >
+                            On track
+                        </button>
+                        <button
+                            type="button"
+                            class="filter-btn"
+                            data-filter="at_risk"
+                            aria-pressed="false"
+                        >
+                            At risk
+                        </button>
+                        <button
+                            type="button"
+                            class="filter-btn"
+                            data-filter="done"
+                            aria-pressed="false"
+                        >
+                            Done
+                        </button>
+                    </div>
+                </div>
+                <div id="tracker-list" class="tracker-list"></div>
+            </section>
+        </main>
+    </body>
+</html>

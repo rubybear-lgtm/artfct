@@ -89,28 +89,74 @@ const RUNTIME_BODY: &str = r#"(function () {
     return path + sep + 'if_version=' + encodeURIComponent(String(ifVersion));
   }
 
+  function fetchSession() {
+    return window
+      .fetch(DB_BASE + '/session', { headers: { 'X-Artfct-Db': '1' } })
+      .then(function (res) {
+        if (!res.ok) return null;
+        return res.json().then(function (data) {
+          if (!data || !data.token) return null;
+          return data;
+        });
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
   function buildDbClient(session) {
     var token = session.token;
     var role = session.role || 'reader';
     var canWrite = role === 'writer';
+    var refreshing = null;
 
-    function req(method, path, body, ifVersion) {
+    function refreshToken() {
+      if (!refreshing) {
+        refreshing = fetchSession().then(
+          function (next) {
+            refreshing = null;
+            if (next && next.token) {
+              token = next.token;
+              return true;
+            }
+            return false;
+          },
+          function () {
+            refreshing = null;
+            return false;
+          }
+        );
+      }
+      return refreshing;
+    }
+
+    function send(method, path, body, ifVersion) {
       var headers = {
         Authorization: 'Bearer ' + token,
         'Content-Type': 'application/json',
         'X-Artfct-Db': '1',
       };
-      return window
-        .fetch(DB_BASE + withVersion(path, ifVersion), {
-          method: method,
-          headers: headers,
-          body: body === undefined ? undefined : JSON.stringify(body),
-        })
-        .then(function (res) {
-          return res.json().catch(function () { return null; }).then(function (payload) {
-            return { ok: res.ok, status: res.status, data: payload };
+      return window.fetch(DB_BASE + withVersion(path, ifVersion), {
+        method: method,
+        headers: headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    }
+
+    function req(method, path, body, ifVersion) {
+      return send(method, path, body, ifVersion).then(function (res) {
+        if (res.status === 401) {
+          return refreshToken().then(function (ok) {
+            if (!ok) return res;
+            return send(method, path, body, ifVersion);
           });
+        }
+        return res;
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (payload) {
+          return { ok: res.ok, status: res.status, data: payload };
         });
+      });
     }
 
     return Object.freeze({
@@ -150,18 +196,10 @@ const RUNTIME_BODY: &str = r#"(function () {
     if (name !== 'db') {
       return Promise.resolve(null);
     }
-    return window
-      .fetch(DB_BASE + '/session', { headers: { 'X-Artfct-Db': '1' } })
-      .then(function (res) {
-        if (!res.ok) return null;
-        return res.json().then(function (data) {
-          if (!data || !data.token) return null;
-          return buildDbClient(data);
-        });
-      })
-      .catch(function () {
-        return null;
-      });
+    return fetchSession().then(function (data) {
+      if (!data) return null;
+      return buildDbClient(data);
+    });
   }
 
   var hot = Object.freeze({

@@ -1,12 +1,16 @@
 :root {
-  --bone: #F7F5F2;
-  --paper: #FBFAF8;
-  --hairline: #DEDAD2;
-  --charcoal: #262624;
-  --oxblood: #701A24;
-  --serif: Georgia, "Times New Roman", serif;
-  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light dark;
+  --bone: light-dark(#F7F5F2, #161513);
+  --paper: light-dark(#FBFAF8, #1F1E1B);
+  --hairline: light-dark(#DEDAD2, #32302B);
+  --charcoal: light-dark(#262624, #ECEAE4);
+  --oxblood: light-dark(#701A24, #E06C79);
+  --serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 
 body {
   margin: 0;

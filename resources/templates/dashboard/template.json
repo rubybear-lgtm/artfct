@@ -1,0 +1,57 @@
+{
+    "artifact_type": "dashboard",
+    "content_kept_in": {
+        "database": ["items"],
+        "files": ["data.json"]
+    },
+    "db": {
+        "collections": {
+            "items": {
+                "index": "status"
+            }
+        },
+        "seed": [
+            {
+                "body": {
+                    "blocker": "None",
+                    "evidence": "p99 dropped from 228ms to 142ms after v4.2 rollout",
+                    "owner": "Platform",
+                    "status": "on_track",
+                    "title": "Checkout latency reduction"
+                },
+                "collection": "items",
+                "doc_id": "item-1"
+            },
+            {
+                "body": {
+                    "blocker": "Waiting on EU-West cache warm verification",
+                    "evidence": "Canary at 25% traffic with zero 5xx increase",
+                    "owner": "SRE",
+                    "status": "at_risk",
+                    "title": "Regional edge cache migration"
+                },
+                "collection": "items",
+                "doc_id": "item-2"
+            },
+            {
+                "body": {
+                    "blocker": "Pending design system chart token sign-off",
+                    "evidence": "8-slot light/dark CVD palette passes Machado + WCAG",
+                    "owner": "Design",
+                    "status": "done",
+                    "title": "Accessible dashboard token baseline"
+                },
+                "collection": "items",
+                "doc_id": "item-3"
+            }
+        ]
+    },
+    "description": "A living dashboard and report pairing sibling data.json metrics with shared team database status rows, zero-CDN responsive SVG charts, and light/dark theming.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "dashboard",
+    "requires": ["artifact-db"],
+    "sharing": "team",
+    "title": "Living dashboard",
+    "version": 1
+}

@@ -294,6 +294,12 @@ final class StandaloneBundlePacker
         $src = $script->getAttribute('src');
         $type = strtolower(trim($script->getAttribute('type')));
 
+        if (trim($src) === '/__artfct/runtime.js') {
+            $script->parentNode?->removeChild($script);
+
+            return;
+        }
+
         if ($type === 'module') {
             $this->refusals[] = "script [{$src}] is a module script, which cannot be packed.";
 
