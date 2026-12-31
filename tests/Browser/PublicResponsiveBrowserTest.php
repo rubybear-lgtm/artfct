@@ -41,6 +41,10 @@ test('public reading pages fit every viewport without sideways scrolling', funct
     assertPagesFitViewports([
         '/',
         '/docs',
+        '/connect',
+        '/connect/connect-antigravity',
+        '/connect/connect-windsurf',
+        '/connect/connect-other',
         '/blog',
         '/blog/what-is-an-ai-artifact',
         '/terms',
