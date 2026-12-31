@@ -89,9 +89,18 @@ final class GetGuidanceTool extends Tool
             }
 
             $team = McpContext::team();
-            $intentPayload['templates'] = $gates->enabled('artifact-templates', $team)
-                ? TemplateListing::summaries($catalog, $gates, $team)
-                : [];
+            if ($gates->enabled('artifact-templates', $team)) {
+                $availableTemplates = TemplateListing::summaries($catalog, $gates, $team);
+                $availableKeys = array_column($availableTemplates, 'key');
+                $intentPayload['templates'] = $availableTemplates;
+                $intentPayload['preferred_templates'] = array_values(array_intersect(
+                    $intentPayload['preferred_templates'] ?? [],
+                    $availableKeys,
+                ));
+            } else {
+                $intentPayload['templates'] = [];
+                $intentPayload['preferred_templates'] = [];
+            }
         }
 
         if ($topic === null) {

@@ -1268,7 +1268,8 @@ test('get_guidance routes every intent with recommended topics, rules, and featu
         ->and($gatedOff['intent'])->toBe($intent)
         ->and($gatedOff['recommended_topics'])->not->toBeEmpty()
         ->and($gatedOff['routing_rules'])->not->toBeEmpty()
-        ->and($gatedOff['templates'])->toBe([]);
+        ->and($gatedOff['templates'])->toBe([])
+        ->and($gatedOff['preferred_templates'])->toBe([]);
 
     foreach ($gatedOff['recommended_topics'] as $recommended) {
         expect(ArtifactGuidance::TOPICS)->toContain($recommended);

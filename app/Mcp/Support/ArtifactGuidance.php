@@ -79,7 +79,7 @@ final class ArtifactGuidance
         'board' => [
             'recommended_topics' => ['kanban', 'data', 'templates'],
             'routing_rules' => [
-                'Prefer pulling the kanban or announcements template via pull_template over hand-rolling board chrome.',
+                'When templates lists kanban or announcements as available, prefer pulling it via pull_template over hand-rolling board chrome.',
                 'Wait for user consent before writing to shared boards.',
             ],
             'preferred_templates' => ['kanban', 'announcements'],
@@ -87,7 +87,7 @@ final class ArtifactGuidance
         'wiki' => [
             'recommended_topics' => ['team-wiki', 'data', 'templates'],
             'routing_rules' => [
-                'Pull the team-wiki template via pull_template and keep pages in the wiki database.',
+                'When templates lists team-wiki as available, pull it via pull_template and keep pages in the wiki database.',
             ],
             'preferred_templates' => ['team-wiki'],
         ],
