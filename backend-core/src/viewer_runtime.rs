@@ -140,8 +140,8 @@ const RUNTIME_BODY: &str = r#"(function () {
       delete: function (collection, id, ifVersion) {
         return req('DELETE', '/' + encodeURIComponent(collection) + '/' + encodeURIComponent(id), undefined, ifVersion);
       },
-      batch: function (ops) {
-        return req('POST', '/batch', { ops: ops });
+      batch: function (writes) {
+        return req('POST', '/batch', { writes: writes });
       },
     });
   }

@@ -130,4 +130,40 @@ function bootRuntime({ fetchImpl, storageMap = new Map() } = {}) {
 	assert.equal(await artfct.use("db"), null);
 }
 
-console.log("PASS viewer_runtime.rs origin isolation, theme sync, hot reload, and null degradation");
+// 4. db.batch(writes) posts `{ writes: [...] }` matching BatchRequest on the server.
+{
+	const calls = [];
+	const { artfct } = bootRuntime({
+		fetchImpl: async (url, opts) => {
+			calls.push({ url, opts });
+
+			if (url === "/__artfct/db/session") {
+				return {
+					ok: true,
+					status: 200,
+					json: async () => ({ token: "tok-123", role: "writer" }),
+				};
+			}
+
+			return {
+				ok: true,
+				status: 200,
+				json: async () => ({ results: [] }),
+			};
+		},
+	});
+	const db = await artfct.use("db");
+
+	assert.ok(db && db.canWrite === true);
+	await db.batch([{ op: "set", collection: "cards", doc_id: "c1", data: { title: "Hi" } }]);
+	const batchCall = calls.find((c) => c.url === "/__artfct/db/batch");
+
+	assert.ok(batchCall, "Expected POST /__artfct/db/batch");
+	const payload = JSON.parse(batchCall.opts.body);
+
+	assert.ok(Array.isArray(payload.writes), "batch() must send { writes: [...] }");
+	assert.equal(payload.ops, undefined, "batch() must not send { ops }");
+	assert.equal(payload.writes[0].doc_id, "c1");
+}
+
+console.log("PASS viewer_runtime.rs origin isolation, theme sync, hot reload, db.batch, and null degradation");

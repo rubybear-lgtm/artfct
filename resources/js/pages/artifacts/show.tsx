@@ -181,6 +181,7 @@ export default function ArtifactShow({
      * regardless instead of leaving it up over a loaded page.
      */
     const [frameLoaded, setFrameLoaded] = useState(false);
+    const [frameLoadCount, setFrameLoadCount] = useState(0);
 
     useEffect(() => {
         const timer = window.setTimeout(() => setFrameLoaded(true), 15000);
@@ -454,7 +455,7 @@ export default function ArtifactShow({
     const [theme] = useTheme();
 
     useEffect(() => {
-        if (!frameLoaded) {
+        if (frameLoadCount === 0) {
             return;
         }
 
@@ -480,7 +481,7 @@ export default function ArtifactShow({
         } catch {
             // Ignore cross-origin postMessage failures when the frame is torn down.
         }
-    }, [frameLoaded, frameUrl, theme]);
+    }, [frameLoadCount, frameUrl, theme]);
 
     useEffect(() => {
         // The rendered props are the baseline: a verdict that differs from
@@ -893,7 +894,10 @@ export default function ArtifactShow({
                             </div>
                         )}
                         <iframe
-                            onLoad={() => setFrameLoaded(true)}
+                            onLoad={() => {
+                                setFrameLoaded(true);
+                                setFrameLoadCount((count) => count + 1);
+                            }}
                             ref={frameRef}
                             src={frameUrl}
                             title={name}
