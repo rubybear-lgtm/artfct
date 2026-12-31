@@ -1,0 +1,23 @@
+{
+    "artifact_type": "document",
+    "content_kept_in": {
+        "database": ["tweaks"],
+        "files": ["index.html", "tweaks.json"]
+    },
+    "db": {
+        "collections": {
+            "tweaks": {
+                "index": "customer_name"
+            }
+        },
+        "seed": []
+    },
+    "description": "A crisp single-page executive summary with live typography tweaks.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "one-pager-starter",
+    "requires": ["artifact-db"],
+    "sharing": "team",
+    "title": "One-pager brief",
+    "version": 1
+}

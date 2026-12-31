@@ -38,7 +38,7 @@ final class TemplatePuller
     ) {}
 
     /**
-     * @return array{id: string, template_key: string, template_version: int, title: string, sharing: string, created: bool}
+     * @return array{id: string, template_key: string, template_version: int, title: string, sharing: string, content_kept_in: string|array{files?: list<string>, database?: list<string>}, created: bool}
      *
      * @throws PullFailedException
      */
@@ -111,6 +111,7 @@ final class TemplatePuller
                     'template_version' => $template->version,
                     'title' => $pull->title ?? $template->title,
                     'sharing' => $sharing,
+                    'content_kept_in' => $template->contentKeptIn,
                     'created' => false,
                 ];
             }
@@ -201,6 +202,7 @@ final class TemplatePuller
                         'template_version' => $template->version,
                         'title' => $command->title ?? $template->title,
                         'sharing' => $sharing,
+                        'content_kept_in' => $template->contentKeptIn,
                         'created' => false,
                     ];
                 }
@@ -224,6 +226,7 @@ final class TemplatePuller
                 'template_version' => $template->version,
                 'title' => $published['title'],
                 'sharing' => $published['sharing'],
+                'content_kept_in' => $template->contentKeptIn,
                 'created' => true,
             ];
         } catch (PublishFailedException $exception) {

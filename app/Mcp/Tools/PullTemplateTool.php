@@ -142,6 +142,7 @@ final class PullTemplateTool extends FeatureFlaggedTool
             'template_version' => $result['template_version'],
             'title' => $result['title'],
             'sharing' => $result['sharing'],
+            'content_kept_in' => $result['content_kept_in'],
             'created' => $result['created'],
             'organization' => McpContext::team()->slug,
             'organization_name' => McpContext::team()->name,

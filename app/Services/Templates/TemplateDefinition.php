@@ -27,5 +27,7 @@ final class TemplateDefinition
         public readonly array $requires = [],
         public readonly ?array $db = null,
         public readonly ?string $skill = null,
+        /** @var string|array{files?: list<string>, database?: list<string>} */
+        public readonly string|array $contentKeptIn = 'html',
     ) {}
 }

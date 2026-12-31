@@ -1,5 +1,8 @@
 {
     "artifact_type": "dashboard",
+    "content_kept_in": {
+        "database": ["cards"]
+    },
     "db": {
         "collections": {
             "cards": {
@@ -31,7 +34,7 @@
             },
             {
                 "body": {
-                    "body": "A pulled board starts with these seed cards only — it never copies anyone else's live rows.",
+                    "body": "A pulled board starts with these seed cards only \u2014 it never copies anyone else's live rows.",
                     "column": "done",
                     "owner": "artfct",
                     "position": 1,
