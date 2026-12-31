@@ -295,7 +295,7 @@
             "name": "version",
             "in": "query",
             "required": false,
-            "description": "Optional pending version number returned by POST /v1/artifacts/{id}/versions. When supplied (version >= 2), scopes the upload strictly to that version so concurrent patches sharing identical bytes never cross over.",
+            "description": "Pending version number returned by POST /v1/artifacts/{id}/versions. When supplied (version >= 2), scopes the upload strictly to that version so concurrent patches sharing identical bytes never cross over. Required whenever multiple concurrent pending versions or base_version/patch publishes share an uploaded file; otherwise returns 409 version_conflict.",
             "schema": {
               "type": "integer",
               "minimum": 1

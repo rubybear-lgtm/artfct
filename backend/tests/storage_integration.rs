@@ -6646,9 +6646,10 @@ async fn duplicate_upload_and_identical_bytes_patches_stay_isolated() -> Result<
         "errors.json leaked into v2: {paths:?}"
     );
 
-    // 3. Two concurrent base_version publishes sharing an identical new file (style.css)
-    // uploaded WITHOUT ?version= attach the blob to both pending versions so the loser
-    // hits 409 stale_base instead of hanging at 204.
+    // 3. Two concurrent base_version publishes sharing an identical new file (style.css):
+    // both upload their distinct file first, an unversioned upload of style.css is refused
+    // with 409 version_conflict (neither promoted nor deleted), then ?version=3 promotes v3
+    // and ?version=2 hits 409 stale_base.
     let sid = create_and_upload_bundle(
         &context,
         &client,
@@ -6713,36 +6714,10 @@ async fn duplicate_upload_and_identical_bytes_patches_stay_isolated() -> Result<
     assert_eq!(ra["version"], 2);
     assert_eq!(rb["version"], 3);
 
-    // Unversioned upload of the shared new file must attach to BOTH v2 and v3.
-    let up_shared = client
+    // Upload each writer's distinct file first.
+    let up_a_distinct = client
         .put(format!(
-            "{}/v1/artifacts/{sid}/files/{shared_css_hash}",
-            context.base
-        ))
-        .bearer_auth(&context.token)
-        .header(reqwest::header::CONTENT_TYPE, "text/css; charset=utf-8")
-        .body(shared_css)
-        .send()
-        .await?;
-    assert_eq!(up_shared.status(), reqwest::StatusCode::NO_CONTENT);
-
-    // Writer B finishes first and promotes v3.
-    let up_b = client
-        .put(format!(
-            "{}/v1/artifacts/{sid}/files/{file_b_hash}",
-            context.base
-        ))
-        .bearer_auth(&context.token)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(file_b)
-        .send()
-        .await?;
-    assert_eq!(up_b.status(), reqwest::StatusCode::NO_CONTENT);
-
-    // Writer A's final upload must reject with 409 stale_base (never silent 204).
-    let up_a = client
-        .put(format!(
-            "{}/v1/artifacts/{sid}/files/{file_a_hash}",
+            "{}/v1/artifacts/{sid}/files/{file_a_hash}?version=2",
             context.base
         ))
         .bearer_auth(&context.token)
@@ -6750,8 +6725,65 @@ async fn duplicate_upload_and_identical_bytes_patches_stay_isolated() -> Result<
         .body(file_a)
         .send()
         .await?;
-    assert_eq!(up_a.status(), reqwest::StatusCode::CONFLICT);
-    let a_conflict: Value = up_a.json().await?;
+    assert_eq!(up_a_distinct.status(), reqwest::StatusCode::NO_CONTENT);
+
+    let up_b_distinct = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{file_b_hash}?version=3",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(file_b)
+        .send()
+        .await?;
+    assert_eq!(up_b_distinct.status(), reqwest::StatusCode::NO_CONTENT);
+
+    // Unversioned upload of the shared new file must fail closed with 409 version_conflict
+    // without promoting or deleting either pending version.
+    let up_ambiguous = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{shared_css_hash}",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "text/css; charset=utf-8")
+        .body(shared_css.clone())
+        .send()
+        .await?;
+    assert_eq!(up_ambiguous.status(), reqwest::StatusCode::CONFLICT);
+    let ambig_body: Value = up_ambiguous.json().await?;
+    assert_eq!(
+        ambig_body["error"]["code"], "version_conflict",
+        "{ambig_body}"
+    );
+
+    // Writer B uploads with ?version=3 and promotes v3.
+    let up_b_shared = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{shared_css_hash}?version=3",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "text/css; charset=utf-8")
+        .body(shared_css.clone())
+        .send()
+        .await?;
+    assert_eq!(up_b_shared.status(), reqwest::StatusCode::NO_CONTENT);
+
+    // Writer A uploads with ?version=2 and is rejected with 409 stale_base.
+    let up_a_shared = client
+        .put(format!(
+            "{}/v1/artifacts/{sid}/files/{shared_css_hash}?version=2",
+            context.base
+        ))
+        .bearer_auth(&context.token)
+        .header(reqwest::header::CONTENT_TYPE, "text/css; charset=utf-8")
+        .body(shared_css)
+        .send()
+        .await?;
+    assert_eq!(up_a_shared.status(), reqwest::StatusCode::CONFLICT);
+    let a_conflict: Value = up_a_shared.json().await?;
     assert_eq!(a_conflict["error"]["code"], "stale_base", "{a_conflict}");
 
     let (final_status, final_live) =
