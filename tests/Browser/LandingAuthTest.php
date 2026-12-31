@@ -43,9 +43,31 @@ test('guest sees the guest account controls on the landing page and shared heade
         ->assertNoJavaScriptErrors()
         ->assertSeeIn('@site-account', 'Sign in')
         ->assertSeeIn('@site-account', 'Start your 90-day free trial')
-        ->assertAttributeContains('@site-account-cta', 'href', '/login?screen_hint=sign-up')
-        ->assertAttributeDoesntContain('@site-signin', 'href', 'screen_hint');
+        ->assertAttributeContains('@site-account-cta', 'href', '/login?screen_hint=sign-up');
 });
+
+test('signed-out trial buttons open sign-up and sign-in links open sign-in', function (string $path, array $signUpLabels) {
+    $links = visit($path)
+        ->assertNoJavaScriptErrors()
+        ->script(<<<'JS'
+(() => [...document.querySelectorAll('a[href*="/login"]')]
+  .filter((link) => !link.closest('article'))
+  .map((link) => [
+    link.textContent.replace('→', '').trim(),
+    link.getAttribute('href').replace(window.location.origin, ''),
+  ]))()
+JS);
+
+    $labelsFor = fn (string $href): array => collect($links)
+        ->filter(fn (array $link): bool => $link[1] === $href)
+        ->pluck(0)->unique()->sort()->values()->all();
+
+    expect($labelsFor('/login?screen_hint=sign-up'))->toBe($signUpLabels)
+        ->and($labelsFor('/login'))->toBe(['Sign in']);
+})->with([
+    'landing' => ['/', ['Start your 90-day free trial', 'Try Pro free for 90 days', 'Use Free']],
+    'shared header' => ['/blog', ['Start your 90-day free trial']],
+]);
 
 test('signed-in user with a current team sees open console everywhere', function () {
     $team = landingAccountUserWithTeam();
