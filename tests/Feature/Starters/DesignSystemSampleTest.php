@@ -231,4 +231,15 @@ test('chart tokens in tokens.json are accepted when valid and warn when malforme
     expect($badWarnings)->not->toBeEmpty()
         ->and(implode(' ', $badWarnings))->toContain('--chart-series-99')
         ->and(implode(' ', $badWarnings))->toContain('--chart-series-1');
+
+    // Many bad chart tokens are capped with a summary line so MCP responses stay bounded.
+    $flood = designSystemTokens();
+    for ($i = 1; $i <= 30; $i++) {
+        $flood['color'][] = ['name' => "--chart-bad-{$i}", 'value' => 'var(--x)', 'usage' => 'Bad.'];
+    }
+    $floodWarnings = ArtifactContentWarnings::for([
+        ['path' => 'tokens.json', 'bytes' => json_encode($flood, JSON_THROW_ON_ERROR), 'content_type' => 'application/json'],
+    ]);
+    expect($floodWarnings)->toHaveCount(11)
+        ->and(end($floodWarnings))->toContain('20 more');
 });

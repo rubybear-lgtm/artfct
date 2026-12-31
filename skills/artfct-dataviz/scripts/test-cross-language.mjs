@@ -48,3 +48,21 @@ args.push("--all-pairs");
 }
 
 console.log(`${passed}/${fixture.vectors.length} cross-language palette vectors passed.`);
+
+// CLI parity checks: `--flag=value`, unknown flags, and valueless options must
+// match Python argparse exit codes identically.
+const cliCases = [
+	{ name: "equals syntax --mode=dark fails light palette", args: ["--mode=dark", "--surface=#161513", "--colors=#0f5ec4,#c84c09"], expectStatus: 1 },
+	{ name: "unknown flag rejected", args: ["--allpairs", "--colors", "#9e5c24,#0f5ec4,#6e7226"], expectStatus: 2 },
+	{ name: "valueless --surface rejected", args: ["--colors", "#0f5ec4,#c84c09", "--surface"], expectStatus: 2 },
+	{ name: "invalid --mode rejected", args: ["--mode", "sepia", "--colors", "#0f5ec4,#c84c09"], expectStatus: 2 },
+	{ name: "missing --colors rejected", args: ["--mode", "light"], expectStatus: 2 },
+];
+
+for (const cli of cliCases) {
+	const jsRun = spawnSync("node", [jsScript, ...cli.args], { encoding: "utf8" });
+	const pyRun = spawnSync("python3", [pyScript, ...cli.args], { encoding: "utf8" });
+	assert.equal(jsRun.status, cli.expectStatus, `JS CLI status mismatch for ${cli.name}: got ${jsRun.status}`);
+	assert.equal(pyRun.status, cli.expectStatus, `PY CLI status mismatch for ${cli.name}: got ${pyRun.status}`);
+	console.log(`PASS CLI ${cli.name} (JS == PY == ${cli.expectStatus})`);
+}

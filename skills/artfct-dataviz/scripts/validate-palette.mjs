@@ -8,6 +8,7 @@
  */
 
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
 const LIGHTNESS_BANDS = {
 	light: [0.35, 0.72],
@@ -246,25 +247,46 @@ export function validatePalette({ colors, mode = "light", surface, allPairs = fa
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-	const args = process.argv.slice(2);
-	let mode = "light";
-	let surface;
-	let colors = [];
-	let allPairs = false;
+	let values;
 
-	for (let i = 0; i < args.length; i += 1) {
-		if (args[i] === "--mode" && args[i + 1]) {
-mode = args[++i];
-} else if (args[i] === "--surface" && args[i + 1]) {
-surface = args[++i];
-} else if (args[i] === "--colors" && args[i + 1]) {
-colors = args[++i].split(",").map((s) => s.trim()).filter(Boolean);
-} else if (args[i] === "--all-pairs") {
-allPairs = true;
-}
+	try {
+		({ values } = parseArgs({
+			args: process.argv.slice(2),
+			strict: true,
+			allowPositionals: false,
+			options: {
+				mode: { type: "string", default: "light" },
+				surface: { type: "string" },
+				colors: { type: "string" },
+				"all-pairs": { type: "boolean", default: false },
+			},
+		}));
+	} catch (error) {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exit(2);
 	}
 
-	const result = validatePalette({ colors, mode, surface, allPairs });
+	if (values.mode !== "light" && values.mode !== "dark") {
+		console.error(`Invalid --mode value: ${values.mode} (expected light or dark)`);
+		process.exit(2);
+	}
+
+	if (typeof values.colors !== "string") {
+		console.error("Missing required --colors argument.");
+		process.exit(2);
+	}
+
+	const colors = values.colors
+		.split(",")
+		.map((s) => s.trim())
+		.filter(Boolean);
+
+	const result = validatePalette({
+		colors,
+		mode: values.mode,
+		surface: values.surface,
+		allPairs: Boolean(values["all-pairs"]),
+	});
 	console.log(JSON.stringify(result, null, 2));
 	process.exit(result.ok ? 0 : 1);
 }
