@@ -1369,7 +1369,7 @@ pub(crate) async fn list_org_artifacts<E: EngineEnv>(
                 "updated_at": item.updated_at,
                 "version": item.version,
                 "kind": item.kind,
-                "database": crate::artifact_db::database_metadata_from_manifest(item.manifest.as_deref()),
+                "database": crate::artifact_db::database_metadata_from_collections_json(item.db_collections.as_deref()),
             })
         })
         .collect();

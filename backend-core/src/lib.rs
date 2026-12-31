@@ -3319,7 +3319,7 @@ mod tests {
             version: 1,
             kind: Some("html".to_string()),
             expires_at: None,
-            manifest: None,
+            db_collections: None,
         }
     }
 
@@ -3344,7 +3344,7 @@ mod tests {
             version: 1,
             kind: Some("html".to_string()),
             expires_at: None,
-            manifest: None,
+            db_collections: None,
         }
     }
 

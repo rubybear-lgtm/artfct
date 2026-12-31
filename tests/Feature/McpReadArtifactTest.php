@@ -643,7 +643,8 @@ test('read_artifact surfaces database collections and sibling json/csv data file
         ->json('result.structuredContent');
 
     expect($textResponse['database'])->toBe(['collections' => ['parts' => ['index' => 'kind']]])
-        ->and($textResponse['data_files'])->toBe(['data.json', 'metrics.csv']);
+        ->and($textResponse['data_files'])->toBe(['data.json', 'metrics.csv'])
+        ->and($textResponse['data_files_total'])->toBe(2);
 
     Http::swap(new Factory);
     Http::fake(['worker.test/v1/artifacts/*/source*' => Http::response([
@@ -671,7 +672,25 @@ test('read_artifact surfaces database collections and sibling json/csv data file
         ->json('result.structuredContent');
 
     expect($sourceResponse['database'])->toBe(['collections' => ['parts' => ['index' => 'kind']]])
-        ->and($sourceResponse['data_files'])->toBe(['data.json', 'export.CSV']);
+        ->and($sourceResponse['data_files'])->toBe(['data.json', 'export.CSV'])
+        ->and($sourceResponse['data_files_total'])->toBe(2);
+});
+
+test('read_artifact caps data_files and reports data_files_total on large bundles', function () {
+    $team = Team::factory()->create(['slug' => 'rub-678-capped']);
+    $token = remoteMcpToken($team);
+    $shards = array_map(fn (int $i): string => sprintf('shards/part-%03d.json', $i), range(1, 50));
+    readArtifactFixture($team, 'Sharded report text.', worker: [
+        'files' => ['index.html', ...$shards],
+    ]);
+
+    $response = callReadArtifact($token, ['id' => READ_ARTIFACT_ID, 'limit' => 50])
+        ->assertOk()
+        ->json('result.structuredContent');
+
+    expect($response['data_files'])->toHaveCount(20)
+        ->and($response['data_files'][0])->toBe('shards/part-001.json')
+        ->and($response['data_files_total'])->toBe(50);
 });
 
 test('read_artifact returns null database and empty data_files for plain static artifacts', function () {
@@ -684,5 +703,6 @@ test('read_artifact returns null database and empty data_files for plain static 
         ->json('result.structuredContent');
 
     expect($response['database'])->toBeNull()
-        ->and($response['data_files'])->toBe([]);
+        ->and($response['data_files'])->toBe([])
+        ->and($response['data_files_total'])->toBe(0);
 });

@@ -617,6 +617,24 @@ pub(crate) fn database_metadata_from_manifest(manifest: Option<&str>) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// Projects the `database` metadata field from the SQL-extracted `db.collections`
+/// JSON fragment (`{"collections": ...}` or `null`), so list queries never
+/// fetch or parse full manifests (files + seed rows).
+pub(crate) fn database_metadata_from_collections_json(collections_json: Option<&str>) -> Value {
+    let Some(raw) = collections_json else {
+        return Value::Null;
+    };
+    let Ok(collections) = serde_json::from_str::<BTreeMap<String, DbCollectionDecl>>(raw) else {
+        return Value::Null;
+    };
+    if collections.is_empty() {
+        return Value::Null;
+    }
+    serde_json::json!({
+        "collections": collections,
+    })
+}
+
 /// Extracts file paths from a stored manifest JSON string, degrading safely to
 /// an empty list on missing or malformed JSON.
 pub(crate) fn manifest_file_paths(manifest: Option<&str>) -> Vec<String> {
@@ -1613,6 +1631,26 @@ mod tests {
             Value::Null
         );
         assert!(manifest_file_paths(Some("{not valid json")).is_empty());
+        assert_eq!(
+            database_metadata_from_collections_json(Some(
+                r#"{"parts":{"index":"kind"},"notes":{}}"#
+            )),
+            serde_json::json!({
+                "collections": {
+                    "parts": { "index": "kind" },
+                    "notes": { "index": null }
+                }
+            })
+        );
+        assert_eq!(database_metadata_from_collections_json(None), Value::Null);
+        assert_eq!(
+            database_metadata_from_collections_json(Some("{}")),
+            Value::Null
+        );
+        assert_eq!(
+            database_metadata_from_collections_json(Some("{bad json")),
+            Value::Null
+        );
     }
 
     #[test]
