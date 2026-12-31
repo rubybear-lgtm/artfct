@@ -87,6 +87,83 @@ pub(crate) async fn load_org_usage<D: SqlDb>(
     })
 }
 
+/// Limits and usage in one statement, for the quota check on the
+/// lock-serialized upload path where every round trip counts. The
+/// subqueries are the same statements `load_org_limits` and
+/// `load_org_usage` run separately; a missing limits row reads back as
+/// NULLs and takes the same env defaults.
+pub(crate) async fn load_org_limits_and_usage<D: SqlDb, E: EngineEnv>(
+    database: &D,
+    env: &E,
+    org: &str,
+) -> EngineResult<(quota::OrgLimits, quota::OrgUsage)> {
+    #[derive(Deserialize)]
+    struct LimitsUsageRow {
+        storage_bytes: Option<i64>,
+        artifacts_per_month: Option<i64>,
+        bundle_ceiling_bytes: Option<i64>,
+        read_only: Option<i64>,
+        usage_storage_bytes: Option<i64>,
+        artifacts_this_period: Option<i64>,
+    }
+    let storage_sql = pick_sql(
+        database.dialect(),
+        ORG_STORAGE_USAGE_SQL,
+        ORG_STORAGE_USAGE_SQL_PG,
+    );
+    let stmt = SqlStatement::new(format!(
+        "SELECT \
+           (SELECT storage_bytes FROM org_limits WHERE org_id = ?) AS storage_bytes, \
+           (SELECT artifacts_per_month FROM org_limits WHERE org_id = ?) AS artifacts_per_month, \
+           (SELECT bundle_ceiling_bytes FROM org_limits WHERE org_id = ?) AS bundle_ceiling_bytes, \
+           (SELECT read_only FROM org_limits WHERE org_id = ?) AS read_only, \
+           ({storage_sql}) AS usage_storage_bytes, \
+           ({ORG_ARTIFACTS_PERIOD_USAGE_SQL}) AS artifacts_this_period",
+    ))
+    .bind_str(org)
+    .bind_str(org)
+    .bind_str(org)
+    .bind_str(org)
+    .bind_str(org)
+    .bind_str(org)
+    .bind_str(quota::month_start(Utc::now()));
+    let row = database.query_first::<LimitsUsageRow>(stmt).await?;
+    let Some(row) = row else {
+        return Err(EngineError::new(
+            "org limits and usage query returned no row",
+        ));
+    };
+    let limits = match row.storage_bytes {
+        Some(storage_bytes) => quota::OrgLimits {
+            storage_bytes: storage_bytes.max(0) as u64,
+            artifacts_per_month: row.artifacts_per_month.unwrap_or(0).max(0) as u64,
+            bundle_ceiling_bytes: row.bundle_ceiling_bytes.unwrap_or(0).max(0) as u64,
+            read_only: row.read_only.unwrap_or(0) != 0,
+        },
+        None => quota::OrgLimits {
+            storage_bytes: env_u64(env, "ARTFCT_DEFAULT_STORAGE_BYTES", DEFAULT_STORAGE_BYTES),
+            artifacts_per_month: env_u64(
+                env,
+                "ARTFCT_DEFAULT_ARTIFACTS_PER_MONTH",
+                DEFAULT_ARTIFACTS_PER_MONTH,
+            ),
+            bundle_ceiling_bytes: env_u64(
+                env,
+                "ARTFCT_DEFAULT_BUNDLE_CEILING_BYTES",
+                DEFAULT_BUNDLE_CEILING_BYTES,
+            ),
+            read_only: false,
+        },
+    };
+    Ok((
+        limits,
+        quota::OrgUsage {
+            storage_bytes: row.usage_storage_bytes.unwrap_or(0).max(0) as u64,
+            artifacts_this_period: row.artifacts_this_period.unwrap_or(0).max(0) as u64,
+        },
+    ))
+}
+
 pub(crate) async fn quota_refusal<D: SqlDb, E: EngineEnv>(
     database: &D,
     env: &E,
@@ -94,8 +171,7 @@ pub(crate) async fn quota_refusal<D: SqlDb, E: EngineEnv>(
     incoming_bytes: u64,
     kind: quota::AddKind,
 ) -> EngineResult<Option<EngineResponse>> {
-    let limits = load_org_limits(database, env, org).await?;
-    let usage = load_org_usage(database, org).await?;
+    let (limits, usage) = load_org_limits_and_usage(database, env, org).await?;
     match quota::assert_can_add(&limits, &usage, incoming_bytes, kind) {
         quota::QuotaDecision::Allowed => Ok(None),
         quota::QuotaDecision::QuotaExceeded(reason) => quota_error_response(
@@ -883,6 +959,59 @@ pub(crate) async fn release_blob_if_unreferenced<D: SqlDb, B: BlobStore>(
             },
         )
         .await?;
+    }
+    Ok(())
+}
+
+/// Batched form of [`release_blob_if_unreferenced`] for a manifest-sized
+/// hash set: one chunked ref-count lookup, then object deletes followed
+/// by chunked metadata deletes for the hashes at zero. Per-blob ordering
+/// is preserved (every object goes before any metadata row, as the
+/// singular form deletes each object before its own row).
+pub(crate) async fn release_blobs_if_unreferenced<D: SqlDb, B: BlobStore>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
+    hashes: &[String],
+) -> EngineResult<()> {
+    #[derive(Deserialize)]
+    struct BlobCountRow {
+        content_hash: String,
+        ref_count: i64,
+    }
+    let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    for chunk in hashes.chunks(30) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut stmt = SqlStatement::new(format!(
+            "SELECT content_hash, ref_count FROM blobs WHERE content_hash IN ({placeholders})"
+        ));
+        for hash in chunk {
+            stmt = stmt.bind_str(hash);
+        }
+        for row in storage.database.query_all::<BlobCountRow>(stmt).await? {
+            counts.insert(row.content_hash, row.ref_count);
+        }
+    }
+    let mut zero: Vec<String> = Vec::new();
+    for hash in hashes {
+        if counts.get(hash).copied().unwrap_or(0) == 0 && !zero.contains(hash) {
+            zero.push(hash.clone());
+        }
+    }
+    for hash in &zero {
+        storage
+            .bucket
+            .delete(&format!("blobs/{hash}"))
+            .await
+            .map_err(EngineError::new)?;
+    }
+    for chunk in zero.chunks(30) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut stmt = SqlStatement::new(format!(
+            "DELETE FROM blobs WHERE content_hash IN ({placeholders})"
+        ));
+        for hash in chunk {
+            stmt = stmt.bind_str(hash);
+        }
+        storage.database.execute(stmt).await?;
     }
     Ok(())
 }

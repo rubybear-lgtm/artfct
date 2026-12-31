@@ -36,11 +36,15 @@ final class ArtifactPublisher
 
     private const UPLOAD_MAX_ATTEMPTS = 4;
 
-    private const UPLOAD_TIMEOUT_SECONDS = 8;
-
-    private const UPLOAD_CONNECT_TIMEOUT_SECONDS = 5;
-
-    private const UPLOAD_DEADLINE_SECONDS = 15;
+    /**
+     * Seconds kept in reserve between the publish budget deadline and
+     * Octane's `max_execution_time` (30s in `config/octane.php`), for the
+     * accounting writes and response rendering that run after the last
+     * Worker call. The budget itself is Octane's limit minus this margin,
+     * so the whole publish, including a request still in flight at the
+     * deadline, finishes before Octane can kill it.
+     */
+    private const PUBLISH_BUDGET_MARGIN_SECONDS = 3.0;
 
     public function __construct(
         private readonly PublishAccounting $accounting,
@@ -56,6 +60,7 @@ final class ArtifactPublisher
      */
     public function publish(ArtifactPublish $command): array
     {
+        $deadline = $this->publishDeadline();
         $team = $command->team;
         $actor = $command->actor;
         $files = $command->files;
@@ -173,10 +178,24 @@ final class ArtifactPublisher
                 ] + $payload;
             }
 
-            $created = Http::withToken($token)->timeout(10)->connectTimeout(5)->post(
-                $versionPublish ? $baseUrl.'/v1/artifacts/'.$artifactIdInput.'/versions' : $baseUrl.'/v1/artifacts',
-                $payload,
-            );
+            // The create gets whatever budget remains, not a fixed slice:
+            // a many-file create is legitimate work whose cost follows the
+            // manifest, and aborting it early only orphans the pending
+            // artifact the Worker may still finish. If the budget is
+            // already spent, fail structured instead of starting a call
+            // Octane would kill mid-flight.
+            $remaining = $this->remainingSeconds($deadline);
+            if ($remaining <= 0.05) {
+                $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, ['reference_id' => $referenceId], $createdArtifactId);
+            }
+
+            $created = Http::withToken($token)
+                ->timeout($remaining)
+                ->connectTimeout(min(5.0, $remaining))
+                ->post(
+                    $versionPublish ? $baseUrl.'/v1/artifacts/'.$artifactIdInput.'/versions' : $baseUrl.'/v1/artifacts',
+                    $payload,
+                );
 
             if ($created->successful()) {
                 $createdId = (string) $created->json('id');
@@ -213,7 +232,7 @@ final class ArtifactPublisher
                     $pendingUploads[] = ['hash' => $missing, 'url' => $uploadUrl, 'file' => $file];
                 }
 
-                $this->uploadMissingFiles($pendingUploads, $command, $token, $createdId, $createdVersion, $referenceId);
+                $this->uploadMissingFiles($pendingUploads, $command, $token, $createdId, $createdVersion, $referenceId, $deadline);
             }
         } catch (PublishFailedException $exception) {
             throw $exception;
@@ -355,22 +374,23 @@ final class ArtifactPublisher
      * not-found consequences, so reporting those first would send the
      * caller to retry a publish that can never succeed on that base.
      * Terminal failures are therefore recorded but not acted on until no
-     * retryable uploads remain that could reveal a stale_base. The whole
-     * upload is bounded by a deadline below the host request limit (and
-     * each PUT by its own timeout) so a hung PUT still ends in the
-     * structured error. PUTs are content-addressed and the Worker upload
-     * is idempotent (a completed pending upload answers 204, an in-flight
-     * one upserts its version_files row), so retrying a whole chunk is
-     * safe.
+     * retryable uploads remain that could reveal a stale_base. Every
+     * request, chunk and retry draws on the one publish budget (see
+     * {@see self::publishDeadline()}): a chunk is only started while
+     * budget remains, and each PUT's timeout is the time left, so a hung
+     * PUT still ends in the structured error and no in-flight request can
+     * outrun Octane's limit. PUTs are content-addressed and the Worker
+     * upload is idempotent (a completed pending upload answers 204, an
+     * in-flight one upserts its version_files row), so retrying a whole
+     * chunk is safe.
      *
      * @param  list<array{hash: string, url: string, file: array{path: string, bytes: string, content_type: string, sha256: string}}>  $pendingUploads
      *
      * @throws PublishFailedException
      */
-    private function uploadMissingFiles(array $pendingUploads, ArtifactPublish $command, string $token, string $createdId, int $createdVersion, string $referenceId): void
+    private function uploadMissingFiles(array $pendingUploads, ArtifactPublish $command, string $token, string $createdId, int $createdVersion, string $referenceId, int $deadline): void
     {
         $attempts = 0;
-        $deadline = hrtime(true) + self::UPLOAD_DEADLINE_SECONDS * 1_000_000_000;
         $firstTerminalResponse = null;
         $connectionFailed = false;
 
@@ -379,7 +399,8 @@ final class ArtifactPublisher
             $retryUploads = [];
 
             foreach (array_chunk($pendingUploads, self::UPLOAD_CONCURRENCY) as $chunk) {
-                if (hrtime(true) > $deadline) {
+                $remaining = $this->remainingSeconds($deadline);
+                if ($remaining <= 0.05) {
                     $connectionFailed = true;
                     $retryUploads = [];
 
@@ -387,12 +408,12 @@ final class ArtifactPublisher
                 }
 
                 try {
-                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token): void {
+                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token, $remaining): void {
                         foreach ($chunk as $index => $upload) {
                             $pool->as((string) $index)
                                 ->withToken($token)
-                                ->timeout(self::UPLOAD_TIMEOUT_SECONDS)
-                                ->connectTimeout(self::UPLOAD_CONNECT_TIMEOUT_SECONDS)
+                                ->timeout($remaining)
+                                ->connectTimeout(min(5.0, $remaining))
                                 ->withBody($upload['file']['bytes'], $upload['file']['content_type'])
                                 ->put($upload['url']);
                         }
@@ -447,7 +468,11 @@ final class ArtifactPublisher
             $pendingUploads = $retryUploads;
 
             if ($pendingUploads !== []) {
-                usleep((int) min(100_000 * 2 ** ($attempts - 1), 1_000_000));
+                $backoffUs = min(100_000 * 2 ** ($attempts - 1), 1_000_000);
+                $roomUs = (int) (($this->remainingSeconds($deadline) - 0.05) * 1_000_000);
+                if ($roomUs > 0) {
+                    usleep((int) min($backoffUs, $roomUs));
+                }
             }
         }
 
@@ -461,6 +486,27 @@ final class ArtifactPublisher
                 'reference_id' => $referenceId,
             ], $createdId);
         }
+    }
+
+    /**
+     * The one deadline every Worker call in this publish draws on,
+     * measured from `publish()` entry (the Worker phase of the request):
+     * Octane's `max_execution_time` minus the margin reserved for the
+     * accounting writes and response rendering after the last Worker
+     * call. Per-request timeouts are set to the time remaining, so the
+     * worst case ends at this deadline, inside Octane's limit.
+     */
+    private function publishDeadline(): int
+    {
+        $limitSeconds = (float) (config('octane.max_execution_time') ?: 30);
+        $budgetSeconds = max(1.0, $limitSeconds - self::PUBLISH_BUDGET_MARGIN_SECONDS);
+
+        return hrtime(true) + (int) ($budgetSeconds * 1_000_000_000);
+    }
+
+    private function remainingSeconds(int $deadline): float
+    {
+        return ($deadline - hrtime(true)) / 1_000_000_000;
     }
 
     /** Whether a failed upload carries the stale-base verdict for this publish. */

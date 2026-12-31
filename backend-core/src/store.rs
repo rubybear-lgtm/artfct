@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -552,54 +552,14 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
     }
 
     pub async fn acquire_content_lock(&self, content_hash: &str) -> Result<String, StoreError> {
-        let owner = Uuid::new_v4().simple().to_string();
-        let insert_lock = pick_sql(
-            self.dialect(),
-            "INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?)",
-            "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-        );
-        for attempt in 0..100 {
-            let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-            let now = Utc::now().to_rfc3339();
-            self.database
-                .batch(vec![
-                    SqlStatement::new(insert_lock)
-                        .bind_str(content_hash)
-                        .bind_str(&owner)
-                        .bind_str(&expires_at),
-                    SqlStatement::new(
-                        "UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash = ? AND (expires_at <= ? OR owner = ?)",
-                    )
-                    .bind_str(&owner)
-                    .bind_str(&expires_at)
-                    .bind_str(content_hash)
-                    .bind_str(&now)
-                    .bind_str(&owner),
-                ])
-                .await
-                .map_err(|error| StoreError::Backend(error.to_string()))?;
-            let held = match self
-                .database
-                .query_first::<LockOwnerRow>(
-                    SqlStatement::new("SELECT owner FROM blob_locks WHERE content_hash = ?")
-                        .bind_str(content_hash),
-                )
-                .await
-            {
-                Ok(value) => value,
-                Err(error) => {
-                    let _ = self.release_content_lock(content_hash, &owner).await;
-                    return Err(StoreError::Backend(error.to_string()));
-                }
-            };
-            if held.is_some_and(|value| value.owner == owner) {
-                return Ok(owner);
-            }
-            if attempt < 99 {
-                self.database.sleep_ms(25).await;
-            }
-        }
-        Err(StoreError::Contention)
+        let locks = self
+            .acquire_content_locks(&[content_hash.to_string()])
+            .await?;
+        Ok(locks
+            .into_iter()
+            .next()
+            .expect("one requested hash yields one lock")
+            .1)
     }
 
     pub async fn release_content_lock(
@@ -618,6 +578,15 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         Ok(())
     }
 
+    /// Acquires every hash in sorted order under one owner token, in chunked
+    /// multi-row statements instead of one round trip per hash. A 500-file
+    /// manifest therefore costs a handful of statements, not a thousand,
+    /// which is what keeps a many-file create inside the caller's time
+    /// budget when each database call is slow. Hashes already held stay
+    /// held while the rest retry, exactly as the per-hash loop behaved:
+    /// waits always move forward in sorted order, so no acquisition cycle
+    /// can form. On contention after 100 rounds, or on any backend error,
+    /// every hash taken so far is released before returning.
     pub async fn acquire_content_locks(
         &self,
         content_hashes: &[String],
@@ -625,30 +594,136 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         let mut hashes = content_hashes.to_vec();
         hashes.sort();
         hashes.dedup();
-        let mut held = Vec::with_capacity(hashes.len());
-        for hash in hashes {
-            match self.acquire_content_lock(&hash).await {
-                Ok(owner) => held.push((hash, owner)),
-                Err(error) => {
-                    for (held_hash, owner) in &held {
-                        let _ = self.release_content_lock(held_hash, owner).await;
+        if hashes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let owner = Uuid::new_v4().simple().to_string();
+        let mut held: HashSet<String> = HashSet::new();
+        let mut pending: Vec<String> = hashes.clone();
+        let mut attempt = 0;
+        while !pending.is_empty() {
+            attempt += 1;
+            for chunk in pending.chunks(LOCK_ACQUIRE_CHUNK) {
+                let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
+                let now = Utc::now().to_rfc3339();
+                let insert_sql = match self.dialect() {
+                    SqlDialect::Sqlite => format!(
+                        "INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES {}",
+                        multi_row_placeholders(chunk.len())
+                    ),
+                    SqlDialect::Postgres => format!(
+                        "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES {} ON CONFLICT DO NOTHING",
+                        multi_row_placeholders(chunk.len())
+                    ),
+                };
+                let mut insert = SqlStatement::new(insert_sql);
+                for hash in chunk {
+                    insert = insert.bind_str(hash).bind_str(&owner).bind_str(&expires_at);
+                }
+                let mut steal = SqlStatement::new(format!(
+                    "UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash IN ({}) AND (expires_at <= ? OR owner = ?)",
+                    in_placeholders(chunk.len())
+                ))
+                .bind_str(&owner)
+                .bind_str(&expires_at);
+                for hash in chunk {
+                    steal = steal.bind_str(hash);
+                }
+                let steal = steal.bind_str(&now).bind_str(&owner);
+                if let Err(error) = self.database.batch(vec![insert, steal]).await {
+                    let _ = self
+                        .release_content_locks(
+                            &held
+                                .iter()
+                                .map(|hash| (hash.clone(), owner.clone()))
+                                .collect::<Vec<_>>(),
+                        )
+                        .await;
+                    return Err(StoreError::Backend(error.to_string()));
+                }
+                let mut select = SqlStatement::new(format!(
+                    "SELECT content_hash, owner FROM blob_locks WHERE content_hash IN ({})",
+                    in_placeholders(chunk.len())
+                ));
+                for hash in chunk {
+                    select = select.bind_str(hash);
+                }
+                let rows = match self.database.query_all::<LockOwnerHashRow>(select).await {
+                    Ok(rows) => rows,
+                    Err(error) => {
+                        let _ = self
+                            .release_content_locks(
+                                &held
+                                    .iter()
+                                    .map(|hash| (hash.clone(), owner.clone()))
+                                    .collect::<Vec<_>>(),
+                            )
+                            .await;
+                        return Err(StoreError::Backend(error.to_string()));
                     }
-                    return Err(error);
+                };
+                for row in rows {
+                    if row.owner == owner {
+                        held.insert(row.content_hash);
+                    }
                 }
             }
+            pending.retain(|hash| !held.contains(hash));
+            if pending.is_empty() {
+                break;
+            }
+            if attempt >= 100 {
+                let _ = self
+                    .release_content_locks(
+                        &held
+                            .iter()
+                            .map(|hash| (hash.clone(), owner.clone()))
+                            .collect::<Vec<_>>(),
+                    )
+                    .await;
+                return Err(StoreError::Contention);
+            }
+            self.database.sleep_ms(25).await;
         }
-        Ok(held)
+        Ok(hashes
+            .into_iter()
+            .map(|hash| (hash, owner.clone()))
+            .collect())
     }
 
+    /// Releases locks in chunked `DELETE ... IN` statements grouped by
+    /// owner instead of one round trip per hash. A failed chunk falls back
+    /// to per-hash deletes so the first error still surfaces and every
+    /// other lock is still released, as the per-hash loop behaved.
     pub async fn release_content_locks(
         &self,
         locks: &[(String, String)],
     ) -> Result<(), StoreError> {
-        let mut first_error = None;
-        for (hash, owner) in locks {
-            if let Err(error) = self.release_content_lock(hash, owner).await {
-                if first_error.is_none() {
-                    first_error = Some(error);
+        if locks.is_empty() {
+            return Ok(());
+        }
+        let mut first_error: Option<StoreError> = None;
+        for (owner, hashes) in lock_groups_by_owner(locks) {
+            for chunk in hashes.chunks(LOCK_RELEASE_CHUNK) {
+                let mut delete = SqlStatement::new(format!(
+                    "DELETE FROM blob_locks WHERE owner = ? AND content_hash IN ({})",
+                    in_placeholders(chunk.len())
+                ))
+                .bind_str(&owner);
+                for hash in chunk {
+                    delete = delete.bind_str(hash.as_str());
+                }
+                if let Err(error) = self.database.execute(delete).await {
+                    if first_error.is_none() {
+                        first_error = Some(StoreError::Backend(error.to_string()));
+                    }
+                    for hash in chunk {
+                        if let Err(error) = self.release_content_lock(hash, &owner).await {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -672,40 +747,75 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         content_hash: &str,
         declared_size: usize,
     ) -> Result<bool, StoreError> {
+        Ok(self
+            .blobs_reusable_in_org(org, &[(content_hash.to_string(), declared_size)])
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or(false))
+    }
+
+    /// Batch form of [`Self::blob_reusable_in_org`]: one chunked `IN`
+    /// query for the whole manifest instead of one query per file, with
+    /// the object-presence check still applied per matched hash. Results
+    /// follow the input order, duplicates included. The `(hash, size)`
+    /// pair must match a blob row exactly, as the single form required.
+    pub async fn blobs_reusable_in_org(
+        &self,
+        org: &str,
+        files: &[(String, usize)],
+    ) -> Result<Vec<bool>, StoreError> {
         #[derive(Deserialize)]
         struct PresenceRow {
-            #[allow(dead_code)]
-            present: i64,
+            content_hash: String,
+            size_bytes: i64,
         }
-        let row = self
-            .database
-            .query_first::<PresenceRow>(
-                SqlStatement::new(
-                    "SELECT 1 AS present FROM blobs b \
-                     WHERE b.content_hash = ? AND b.size_bytes = ? AND ( \
-                       EXISTS ( \
-                         SELECT 1 FROM version_files vf \
-                         JOIN artifact_versions v ON v.id = vf.version_id \
-                         JOIN artifacts a ON a.row_id = v.artifact_row_id \
-                         WHERE vf.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
-                       ) OR EXISTS ( \
-                         SELECT 1 FROM files f \
-                         JOIN artifacts a ON a.row_id = f.artifact_row_id \
-                         WHERE f.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
-                       ) \
-                     ) LIMIT 1",
-                )
-                .bind_str(content_hash)
-                .bind_i64(declared_size as i64)
-                .bind_str(org)
-                .bind_str(org),
-            )
-            .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        if row.is_none() {
-            return Ok(false);
+        let mut matched: HashSet<(String, usize)> = HashSet::new();
+        for chunk in files.chunks(REUSABLE_CHUNK) {
+            let mut stmt = SqlStatement::new(format!(
+                "SELECT b.content_hash AS content_hash, b.size_bytes AS size_bytes FROM blobs b \
+                 WHERE b.content_hash IN ({}) AND ( \
+                   EXISTS ( \
+                     SELECT 1 FROM version_files vf \
+                     JOIN artifact_versions v ON v.id = vf.version_id \
+                     JOIN artifacts a ON a.row_id = v.artifact_row_id \
+                     WHERE vf.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
+                   ) OR EXISTS ( \
+                     SELECT 1 FROM files f \
+                     JOIN artifacts a ON a.row_id = f.artifact_row_id \
+                     WHERE f.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
+                   ) \
+                 )",
+                in_placeholders(chunk.len())
+            ));
+            for (hash, _) in chunk {
+                stmt = stmt.bind_str(hash);
+            }
+            let rows = stmt.bind_str(org).bind_str(org);
+            let rows = self
+                .database
+                .query_all::<PresenceRow>(rows)
+                .await
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            for row in rows {
+                matched.insert((row.content_hash, row.size_bytes.max(0) as usize));
+            }
         }
-        self.blob_exists(content_hash).await
+        let mut present: HashMap<String, bool> = HashMap::new();
+        for (hash, _) in files {
+            if matched.iter().any(|(matched_hash, _)| matched_hash == hash)
+                && !present.contains_key(hash)
+            {
+                present.insert(hash.clone(), self.blob_exists(hash).await?);
+            }
+        }
+        Ok(files
+            .iter()
+            .map(|(hash, size)| {
+                matched.contains(&(hash.clone(), *size))
+                    && present.get(hash).copied().unwrap_or(false)
+            })
+            .collect())
     }
 
     pub async fn execute_batch(&self, statements: Vec<SqlStatement>) -> Result<(), StoreError> {
@@ -1241,8 +1351,61 @@ struct D1CountRow {
     count: i64,
 }
 #[derive(Debug, Deserialize)]
-struct LockOwnerRow {
+struct LockOwnerHashRow {
+    content_hash: String,
     owner: String,
+}
+
+/// Hashes per multi-row lock statement. 25 hashes bind 75 parameters on
+/// the insert, inside the parameter limits of both engines (D1 binds far
+/// fewer parameters per statement than SQLite or Postgres).
+const LOCK_ACQUIRE_CHUNK: usize = 25;
+
+/// Hashes per batched lock release (`owner = ?` plus the `IN` list).
+const LOCK_RELEASE_CHUNK: usize = 50;
+
+/// Hashes per batched reuse query (the `IN` list plus two org binds).
+const REUSABLE_CHUNK: usize = 30;
+
+/// Groups lock pairs by owner for batched release statements.
+fn lock_groups_by_owner(locks: &[(String, String)]) -> Vec<(String, Vec<String>)> {
+    let mut by_owner: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (hash, owner) in locks {
+        by_owner
+            .entry(owner.clone())
+            .or_default()
+            .push(hash.clone());
+    }
+    by_owner.into_iter().collect()
+}
+
+/// The chunked `DELETE` statements that release `locks`, for callers that
+/// fold the release into a batch they are already running (the upload
+/// path stores the file and frees its locks in one transaction).
+pub(crate) fn release_lock_statements(locks: &[(String, String)]) -> Vec<SqlStatement> {
+    let mut statements = Vec::new();
+    for (owner, hashes) in lock_groups_by_owner(locks) {
+        for chunk in hashes.chunks(LOCK_RELEASE_CHUNK) {
+            let mut delete = SqlStatement::new(format!(
+                "DELETE FROM blob_locks WHERE owner = ? AND content_hash IN ({})",
+                in_placeholders(chunk.len())
+            ))
+            .bind_str(&owner);
+            for hash in chunk {
+                delete = delete.bind_str(hash.as_str());
+            }
+            statements.push(delete);
+        }
+    }
+    statements
+}
+
+fn in_placeholders(count: usize) -> String {
+    vec!["?"; count].join(",")
+}
+
+fn multi_row_placeholders(rows: usize) -> String {
+    vec!["(?, ?, ?)"; rows].join(", ")
 }
 #[derive(Debug, Deserialize)]
 struct D1SummaryRow {
