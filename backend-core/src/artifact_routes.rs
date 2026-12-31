@@ -1521,6 +1521,31 @@ async fn existing_permanent_by_content<D: SqlDb, B: BlobStore>(
         .map_err(Into::into)
 }
 
+/// The response for a live artifact with this content, or `None` to create one.
+///
+/// Hard delete and revoke do not wait for the locks create holds here, so the
+/// match can go away before its files are checked, and they then look like
+/// files the caller must upload. Hard delete removes all of an artifact's rows
+/// in one batch before it touches stored files, so if the match is still there
+/// after the check, the check saw a live artifact.
+pub(crate) async fn live_match_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
+    storage: &store::DbBlobArtifactStore<'_, D, B>,
+    env: &E,
+    org: &str,
+    bundle_hash: &str,
+    viewer: &Viewer<'_>,
+) -> EngineResult<Option<EngineResponse>> {
+    let Some(existing) = existing_permanent_by_content(storage, org, bundle_hash, viewer).await?
+    else {
+        return Ok(None);
+    };
+    let response = existing_artifact_response(storage, env, org, &existing).await?;
+    let still_live = existing_permanent_by_content(storage, org, bundle_hash, viewer)
+        .await?
+        .is_some_and(|row| row.id == existing.id);
+    Ok(still_live.then_some(response))
+}
+
 pub(crate) async fn existing_permanent_response<D: SqlDb, B: BlobStore, E: EngineEnv>(
     storage: &store::DbBlobArtifactStore<'_, D, B>,
     env: &E,
@@ -1905,8 +1930,9 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
     let existing_lookup = if manifest.db.is_some() {
         Ok(None)
     } else {
-        existing_permanent_by_content(
+        live_match_response(
             &storage,
+            env,
             &org,
             content_hash,
             &Viewer::from_credential(&credential),
@@ -1914,15 +1940,13 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
         .await
     };
     match existing_lookup {
-        Ok(Some(existing)) => {
-            let response = existing_artifact_response(&storage, env, &org, &existing).await;
+        Ok(Some(response)) => {
             let release = storage
                 .release_content_lock(&bundle_lock.0, &bundle_lock.1)
                 .await;
             let org_release = storage
                 .release_content_lock(&org_key, &org_lock_owner)
                 .await;
-            let response = response?;
             release.map_err(|error| EngineError::new(error.to_string()))?;
             org_release.map_err(|error| EngineError::new(error.to_string()))?;
             return Ok(response);
