@@ -61,6 +61,12 @@ JS);
   // Site chrome trial / signup CTA.
   click('[data-testid="site-account-cta"]');
 
+  // Returning users signing in are not a signup.
+  click('[data-testid="site-signin"]');
+
+  // A sign-up link inside an article, as artfct-pstack.md uses.
+  click('main a[href*="screen_hint=sign-up"]');
+
   // Inject a GitHub CTA so the test does not depend on markdown link order.
   const github = document.createElement('a');
   github.id = 'test-github-cta';
@@ -100,9 +106,7 @@ JS);
     expect($state['loaded'])->toBeTrue()
         ->and($state['persistence'])->toBe('memory')
         ->and($state['events'])->not->toBeEmpty()
-        ->and($kinds)->toContain('connect')
-        ->and($kinds)->toContain('signup')
-        ->and($kinds)->toContain('github');
+        ->and($kinds)->toBe(['connect', 'signup', 'signup', 'github']);
 
     foreach ($state['events'] as $event) {
         expect($event['properties']['source_path'] ?? null)->toBe('/blog/artfct-pstack')
