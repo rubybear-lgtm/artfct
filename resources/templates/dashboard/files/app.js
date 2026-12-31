@@ -470,7 +470,7 @@
             })
             .then(function (data) {
                 if (!data || typeof data !== 'object') {
-                    throw new Error('Malformed data.json');
+                    throw new Error('Malformed dashboard data payload');
                 }
                 state.data = data;
                 titleEl.textContent = data.title || 'Living dashboard';

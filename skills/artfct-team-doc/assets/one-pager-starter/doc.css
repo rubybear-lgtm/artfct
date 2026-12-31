@@ -159,7 +159,7 @@ html.sheet-a4 .sheet--fixed {
   margin: 0.8em 0;
   padding: 0.6em 0.8em;
   border-left: 3px solid var(--doc-accent);
-  background: #f5f3ee;
+  background: light-dark(#f5f3ee, #262521);
 }
 
 .doc-body pre {
@@ -167,7 +167,7 @@ html.sheet-a4 .sheet--fixed {
   padding: 0.6em 0.8em;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  background: #f5f3ee;
+  background: light-dark(#f5f3ee, #262521);
   font-size: 9pt;
 }
 
@@ -254,14 +254,15 @@ html.sheet-a4 .sheet--fixed {
   width: 100%;
   padding: 0.4em;
   font: inherit;
+  color: var(--doc-ink);
   border: 1px solid var(--doc-rule);
-  background: #fff;
+  background: light-dark(#fff, #262521);
 }
 
 .tweak-field-error,
 .tweak-error {
   margin: 0.3em 0 0;
-  color: #701a24;
+  color: light-dark(#701a24, #f0949d);
   font-size: 9pt;
 }
 
@@ -269,8 +270,8 @@ html.sheet-a4 .sheet--fixed {
   max-width: 8.5in;
   margin: 1em auto;
   padding: 0.6em 0.8em;
-  border: 1px solid #701a24;
-  background: #fff;
+  border: 1px solid light-dark(#701a24, #f0949d);
+  background: var(--doc-paper);
 }
 
 .tweak-panel button {

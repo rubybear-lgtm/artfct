@@ -83,3 +83,26 @@ test('ArtifactContentWarnings validates chart palettes in tokens.json and flags 
         ->toContain('protanopia_collision')
         ->toContain('deuteranopia_collision');
 });
+
+test('ArtifactContentWarnings preserves sparse --chart-series-N slot numbers in palette violation warnings', function () {
+    $sparseTokens = json_encode([
+        'color' => [
+            ['name' => '--chart-surface', 'value' => '#fbfaf8'],
+            ['name' => '--chart-series-1', 'value' => '#9e5c24'],
+            ['name' => '--chart-series-4', 'value' => '#6e7226'],
+        ],
+    ], JSON_THROW_ON_ERROR);
+
+    $warnings = ArtifactContentWarnings::for([
+        [
+            'path' => 'tokens.json',
+            'content_type' => 'application/json',
+            'bytes' => $sparseTokens,
+        ],
+    ]);
+
+    $joined = implode("\n", $warnings);
+
+    expect($joined)->toContain('`--chart-series-1` and `--chart-series-4`')
+        ->not->toContain('`--chart-series-2`');
+});

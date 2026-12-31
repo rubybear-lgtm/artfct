@@ -159,7 +159,7 @@ html.sheet-a4 .sheet--fixed {
   margin: 0.8em 0;
   padding: 0.6em 0.8em;
   border-left: 3px solid var(--doc-accent);
-  background: #f5f3ee;
+  background: light-dark(#f5f3ee, #262521);
 }
 
 .doc-body pre {
@@ -167,7 +167,7 @@ html.sheet-a4 .sheet--fixed {
   padding: 0.6em 0.8em;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  background: #f5f3ee;
+  background: light-dark(#f5f3ee, #262521);
   font-size: 9pt;
 }
 
