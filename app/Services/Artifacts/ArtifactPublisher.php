@@ -136,7 +136,7 @@ final class ArtifactPublisher
             if ($versionPublish && $command->mode === 'patch') {
                 $payload['mode'] = 'patch';
                 if ($command->remove !== []) {
-                    $payload['remove'] = array_values($command->remove);
+                    $payload['remove'] = $command->remove;
                 }
             }
 
@@ -227,14 +227,20 @@ final class ArtifactPublisher
         $this->telemetry($command, 'success', $artifactId);
         // Daily quota: new artifacts always count. Version publishes count only
         // when the Worker wrote a new version (HTTP 201); identical-content
-        // no-ops return 200 and must not burn the cap.
+        // no-ops return 200 and must not burn the cap. In patch mode the
+        // request only holds partial files (or none for remove-only patches),
+        // so fingerprint the resulting version id to prevent bypassing the cap.
+        $accountingFiles = $command->mode === 'patch' && $created->status() === 201
+            ? [['path' => '__patch_version__', 'sha256' => hash('sha256', "patch:{$artifactId}:v{$version}")]]
+            : array_values($files);
+
         $this->accounting->record(
             team: $team,
             actor: $actor,
             artifactId: $artifactId,
             version: $version,
             created: $wasCreated,
-            files: array_values($files),
+            files: $accountingFiles,
             countsTowardDaily: ! $versionPublish || $created->status() === 201,
             source: $command->source,
             clientName: $command->clientName,
@@ -242,7 +248,13 @@ final class ArtifactPublisher
             userAgent: $command->userAgent,
         );
 
-        $artifactType = $this->types->record($team, $artifactId, $typeSourceBytes, $command->declaredType);
+        $artifactType = $this->types->record(
+            $team,
+            $artifactId,
+            $typeSourceBytes,
+            $command->declaredType,
+            keepExistingWhenEmpty: $command->mode === 'patch',
+        );
 
         $result = [
             'id' => $artifactId,

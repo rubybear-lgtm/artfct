@@ -210,7 +210,11 @@ final class DeployArtifactTool extends Tool
         }
 
         $bundle = $hasFiles
-            ? $this->bundleFromFiles($validated['files'], $validated['entrypoint'] ?? self::DEFAULT_ENTRYPOINT, requireEntrypoint: $mode !== 'patch')
+            ? $this->bundleFromFiles(
+                $validated['files'],
+                $validated['entrypoint'] ?? ($mode === 'patch' ? '' : self::DEFAULT_ENTRYPOINT),
+                requireEntrypoint: $mode !== 'patch',
+            )
             : ($mode === 'patch'
                 ? ['entrypoint' => $validated['entrypoint'] ?? '', 'files' => []]
                 : $this->bundleFromHtml(trim($validated['html'])));
@@ -257,14 +261,16 @@ final class DeployArtifactTool extends Tool
         $team = McpContext::team();
         $actor = McpContext::actor();
         $httpRequest = McpContext::httpRequest();
-        $titleProvided = array_key_exists('title', $validated);
-        $descriptionProvided = array_key_exists('description', $validated);
+        $titleProvided = array_key_exists('title', $validated) && ($mode !== 'patch' || $validated['title'] !== null);
+        $descriptionProvided = array_key_exists('description', $validated) && ($mode !== 'patch' || $validated['description'] !== null);
         $title = $titleProvided
             ? ($validated['title'] ?? $this->extractTitle($entryBytes))
-            : $this->extractTitle($entryBytes);
-        $fallbackDescription = ExtractionHeuristics::metaContent($entryBytes, 'description')
-            ?? ExtractionHeuristics::metaContent($entryBytes, 'artfct:search')
-            ?? $title;
+            : ($mode === 'patch' && $entryBytes === '' ? '' : $this->extractTitle($entryBytes));
+        $fallbackDescription = $mode === 'patch' && $entryBytes === ''
+            ? ''
+            : (ExtractionHeuristics::metaContent($entryBytes, 'description')
+                ?? ExtractionHeuristics::metaContent($entryBytes, 'artfct:search')
+                ?? $title);
         $description = $descriptionProvided
             ? ($validated['description'] ?? $fallbackDescription)
             : $fallbackDescription;
@@ -452,7 +458,11 @@ final class DeployArtifactTool extends Tool
             return "The entrypoint [{$entrypoint}] must be one of the files in the bundle.";
         }
 
-        return ['entrypoint' => $requireEntrypoint ? $entrypoint : '', 'files' => $files];
+        if (! $requireEntrypoint && $entrypoint !== '' && ! $this->isValidPath($entrypoint)) {
+            return "Invalid entrypoint path [{$entrypoint}]: use a relative path without a leading slash, `..`, empty segments, backslashes or colons.";
+        }
+
+        return ['entrypoint' => $entrypoint, 'files' => $files];
     }
 
     /**

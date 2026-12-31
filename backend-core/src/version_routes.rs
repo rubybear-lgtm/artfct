@@ -644,7 +644,7 @@ async fn create_version<E: EngineEnv>(
         );
     }
 
-    let (manifest, bundle_hash) = if mode == "patch" {
+    let (manifest, bundle_hash, patch_base_version) = if mode == "patch" {
         let live_version = artifact.current_version.max(1) as u32;
         let Some(current_row) =
             load_version(storage.database, &artifact.row_id, live_version).await?
@@ -667,12 +667,12 @@ async fn create_version<E: EngineEnv>(
             entrypoint_override,
             db_override,
         ) {
-            Ok(value) => value,
+            Ok((m, h)) => (m, h, Some(live_version)),
             Err(code) => return manifest_error_response(code),
         }
     } else {
         match validate_permanent_manifest(&raw) {
-            Ok(value) => value,
+            Ok((m, h)) => (m, h, None),
             Err(code) => return manifest_error_response(code),
         }
     };
@@ -760,6 +760,43 @@ async fn create_version<E: EngineEnv>(
         "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id, path) DO UPDATE SET content_hash = EXCLUDED.content_hash, content_type = EXCLUDED.content_type, size_bytes = EXCLUDED.size_bytes",
     );
     let operation: EngineResult<EngineResponse> = async {
+        if let Some(merged_base) = patch_base_version {
+            let Some(locked_artifact) = live_artifact(env, &artifact_org, artifact_id).await? else {
+                return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+            };
+            let locked_live_version = locked_artifact.current_version.max(1) as u32;
+            if locked_live_version != merged_base {
+                return json_error(
+                    ErrorCode::VersionConflict,
+                    "Another version was published while preparing this patch. Retry from the latest version.",
+                    409,
+                );
+            }
+            #[derive(Deserialize)]
+            struct InflightCountRow {
+                count: i64,
+            }
+            let inflight = storage
+                .database
+                .query_first::<InflightCountRow>(
+                    SqlStatement::new(
+                        "SELECT COUNT(*) AS count FROM artifact_versions WHERE artifact_row_id = ? AND version > ? AND (expires_at IS NULL OR expires_at > ?)",
+                    )
+                    .bind_str(&artifact.row_id)
+                    .bind_i64(merged_base as i64)
+                    .bind_str(&now),
+                )
+                .await?
+                .map(|row| row.count)
+                .unwrap_or(0);
+            if inflight > 0 {
+                return json_error(
+                    ErrorCode::VersionConflict,
+                    "Another version or patch is already in progress for this artifact. Retry once it finishes.",
+                    409,
+                );
+            }
+        }
         let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
         if content_hash == artifact.content_hash {
             return JsonResponseDefinition::json(

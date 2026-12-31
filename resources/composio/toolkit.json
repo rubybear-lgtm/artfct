@@ -78,6 +78,20 @@
                         "minimum": 1,
                         "type": ["integer", "null"]
                     },
+                    "mode": {
+                        "description": "With `artifact_id`: `replace` (default) replaces the whole bundle; `patch` carries over unchanged files and only adds/overwrites `files` and deletes paths in `remove`.",
+                        "enum": ["replace", "patch"],
+                        "type": ["string", "null"]
+                    },
+                    "remove": {
+                        "description": "With `artifact_id` and `mode: \"patch\"`: relative file paths to remove from the bundle (cannot remove the entrypoint without replacing it).",
+                        "items": {
+                            "maxLength": 255,
+                            "type": "string"
+                        },
+                        "maxItems": 500,
+                        "type": ["array", "null"]
+                    },
                     "sharing": {
                         "description": "Who can open it: team (default, everyone on your team), private (only you and team admins) or public (anyone with the link). A version published with `artifact_id` never changes sharing.",
                         "enum": ["private", "team", "public"],
