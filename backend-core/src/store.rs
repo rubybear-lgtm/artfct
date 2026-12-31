@@ -861,30 +861,45 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         );
         let db_collections_expr = pick_sql(
             dialect,
-            "json_extract(a.manifest, '$.db.collections')",
-            "a.manifest::jsonb #>> '{db,collections}'",
+            "CASE WHEN m.manifest LIKE '%\"db\"%' AND json_valid(m.manifest) THEN json_extract(m.manifest, '$.db.collections') ELSE NULL END",
+            "CASE WHEN m.manifest LIKE '%\"db\"%' THEN CASE WHEN pg_input_is_valid(m.manifest, 'jsonb') THEN m.manifest::jsonb #>> '{db,collections}' ELSE NULL END ELSE NULL END",
         );
         let size_expr = pick_sql(
             dialect,
             "COALESCE(SUM(f.size_bytes), 0)",
             "COALESCE(SUM(f.size_bytes)::BIGINT, 0)",
         );
+        let outer_order_by = order_by.replace("a.", "page.");
+        // Keep the query a plain `SELECT` (so `artfct-server` skips a serializable
+        // transaction) and fence the manifest projection outside the `LIMIT ?`
+        // subquery so Postgres never detoasts/casts manifests beyond the page
+        // size and `pg_input_is_valid` prevents NUL/malformed JSON from 500ing
+        // the entire workspace list.
         let query = format!(
-            "SELECT a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
-             p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
-             a.title, a.description, \
-             a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, \
-             {db_collections_expr} AS db_collections, \
-             a.current_version, COALESCE(a.updated_at, a.created_at) AS updated_at, \
-             (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
-             FROM artifacts a \
-             JOIN orgs o ON o.id = a.org_id \
-             LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
-             WHERE {} \
-             ORDER BY {} \
-             LIMIT ?",
+            "SELECT page.id, page.org, page.content_hash, page.created_at, page.revoked_at, \
+             page.agent, page.repo_url, page.commit_sha, page.model, \
+             page.title, page.description, \
+             page.tier, page.user_id, page.edit_access, page.entrypoint, page.expires_at, \
+             (SELECT {db_collections_expr} FROM artifacts m WHERE m.row_id = page.row_id) AS db_collections, \
+             page.current_version, page.updated_at, page.size_bytes \
+             FROM (\
+                 SELECT a.row_id, a.id, o.slug AS org, a.content_hash, a.created_at, a.revoked_at, \
+                 p.agent, p.repo_url, p.commit_sha, {model_expr} AS model, \
+                 a.title, a.description, \
+                 a.tier, a.user_id, a.edit_access, a.entrypoint, a.expires_at, \
+                 a.current_version, COALESCE(a.updated_at, a.created_at) AS updated_at, \
+                 (SELECT {size_expr} FROM files f WHERE f.artifact_row_id = a.row_id) AS size_bytes \
+                 FROM artifacts a \
+                 JOIN orgs o ON o.id = a.org_id \
+                 LEFT JOIN provenance p ON p.artifact_row_id = a.row_id \
+                 WHERE {} \
+                 ORDER BY {} \
+                 LIMIT ?\
+             ) page \
+             ORDER BY {}",
             clauses.join(" AND "),
-            order_by
+            order_by,
+            outer_order_by,
         );
         stmt.sql = query.into();
         stmt = stmt.bind_i64(fetch_limit);
