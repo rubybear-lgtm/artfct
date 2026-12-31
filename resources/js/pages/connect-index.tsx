@@ -157,7 +157,7 @@ export default function ConnectIndex({
                     </section>
                 ))}
 
-                <section className="mt-16 grid items-center gap-7 rounded-[14px] border border-border bg-paper p-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+                <section className="mt-16 grid grid-cols-1 items-center gap-7 rounded-[14px] border border-border bg-paper p-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
                     <div>
                         <h2 className="font-serif text-[26px] leading-tight font-normal">
                             Agent not listed?
