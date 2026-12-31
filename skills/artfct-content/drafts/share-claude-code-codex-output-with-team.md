@@ -23,7 +23,7 @@ One afternoon with a coding agent can produce a diff, a debugging transcript, a 
 
 | | Claude Code | Codex |
 | --- | --- | --- |
-| What can be shared | A cloud or Remote Control session | A local thread, from the ChatGPT desktop app for macOS |
+| What can be shared | A cloud or Remote Control session. [`/remote-control`](https://code.claude.com/docs/en/remote-control) connects a running terminal session | A local thread, from the ChatGPT desktop app for macOS |
 | What the link shows | The conversation, including later messages until sharing stops | A read-only snapshot that later messages do not change |
 | Commands and tool output | Included | Left out, although file changes and diffs can appear |
 | Who can open it | On Team and Enterprise, members of the organization, who also need access to any private repository a cloud session used. On Pro, Max and Ultra, anyone with the link who is signed in to Claude | In a workspace, its signed-in members, or only invited people and groups. On a personal account, anyone with the link |
@@ -31,7 +31,7 @@ One afternoon with a coding agent can produce a diff, a debugging transcript, a 
 
 A Claude Code link can expose file contents and credentials that appeared along the way. Codex redacts known secret patterns, but messages, images and diffs can still hold sensitive details. In both cases, read the shared view before sending it.
 
-**An export** fits a session with no link, such as one that ran only in a terminal. `/export` saves the conversation as plain text in Claude Code and as [Markdown in Codex](https://learn.chatgpt.com/docs/developer-commands).
+**An export** fits a session you cannot share by link, or a reader who cannot open the link. `/export` saves the conversation as plain text in Claude Code and as [Markdown in Codex](https://learn.chatgpt.com/docs/developer-commands).
 
 **A Claude artifact** fits a team that works mainly in Claude. On a paid Claude plan, Claude Code can publish a page, update it at the same link, and [share it](https://code.claude.com/docs/en/artifacts) with the organization or, where allowed, publicly. The page stays in Claude's own library, which other vendors' tools do not index (see [Artfct vs your AI tool's own sharing](https://artfct.dev/blog/artfct-vs-your-ai-tools-own-sharing)).
 
@@ -50,7 +50,7 @@ For the line between raw chat history and a finished deliverable, see [what is a
 
 ## How do you share Claude Code or Codex output through Artfct?
 
-Sharing finished output across tools takes one install of [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5) per agent and a browser sign-in—nothing to host yourself and no API key to paste. A free Artfct account covers one person; shared team workspaces require a paid plan or a 90-day trial ([plans and pricing](https://artfct.dev/#plans)).
+Sharing finished output across tools takes one install of [the Artfct plugin](https://artfct.dev/blog/artfct-plugin-v1-5) per agent and a browser sign-in. There is nothing to host yourself and no API key to paste. A free Artfct account covers one person; shared team workspaces require a paid plan or a 90-day trial ([plans and pricing](https://artfct.dev/#plans)).
 
 1. **Connect Claude Code and Codex to the same workspace.** Follow the [Claude Code setup guide](https://artfct.dev/connect/connect-claude-code) and the [Codex setup guide](https://artfct.dev/connect/connect-codex). Each one installs a plugin and opens a browser sign-in.
 2. **Publish the finished output.** Ask Claude Code or Codex to publish the report, mockup, table, or decision brief to Artfct. The agent saves the deliverable and returns a team-scoped link that opens in any browser after sign-in.
@@ -91,11 +91,11 @@ Yes, as a read-only snapshot. In the ChatGPT desktop app for macOS, open the loc
 
 ### How do I share a Claude Code session with a teammate?
 
-For a cloud or Remote Control session, select **Share** at the top of the session, choose **Team** or **Public**, whichever the plan offers, and copy the link. For a session that ran only in a terminal, use `/export` to save the conversation, or `/copy` for the last response. Setting the session back to **Private** stops sharing.
+For a cloud or Remote Control session, select **Share** at the top of the session, choose **Team** or **Public**, whichever the plan offers, and copy the link. If the session is running in a terminal, run `/remote-control` in it first. That starts a Remote Control session with the conversation so far, which can then be shared. Remote Control needs a paid Claude plan and a claude.ai sign-in, and on Team and Enterprise an Owner must turn it on. Without it, use `/export` to save the conversation, or `/copy` for the last response. Setting the session back to **Private** stops sharing.
 
 ### Can two people use the same Claude Code session?
 
-A shared link lets a teammate read a Claude Code session, and Anthropic's documentation describes it only as reading. It covers cloud and Remote Control sessions, so a session that runs only in a terminal has to be exported. To hand the work over, share the branch along with the transcript or a short written summary, and let the teammate start a session of their own.
+A shared link lets a teammate read a Claude Code session, and Anthropic's documentation describes it only as reading. It covers cloud and Remote Control sessions, and `/remote-control` turns a running terminal session into one of those. To hand the work over, share the branch along with the transcript or a short written summary, and let the teammate start a session of their own.
 
 ### Can someone without Claude open a shared Claude Code session?
 
