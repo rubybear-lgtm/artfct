@@ -926,11 +926,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4
         with:
           path: frankenphp
-          key: ${{ runner.os }}-frankenphp-${{ hashFiles('composer.lock') }}
+          key: ${{ runner.os }}-frankenphp-v2-${{ hashFiles('composer.lock') }}
 
       - name: Install the FrankenPHP binary
         if: steps.frankenphp-cache.outputs.cache-hit != 'true'
-        run: php artisan octane:install --server=frankenphp --no-interaction
+        # `octane:install` looks up the release without a token, so runners that
+        # share an address hit GitHub's anonymous rate limit and get a 403.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo php/frankenphp \
+            --pattern frankenphp-linux-x86_64-gnu --output frankenphp
+          gh attestation verify frankenphp --repo php/frankenphp
+          chmod +x frankenphp
+
+      - name: Check that FrankenPHP runs
+        run: ./frankenphp version
 
       - name: Run the tenant isolation suite against Octane
         env:
