@@ -53,4 +53,4 @@ Use this when the person wants to see a customer email before sending it. Email 
 - Do not use the doc starter, so skip steps 3 to 6 of the flow. Write one `index.html` with the email in a centered table, styled `width: 100%; max-width: 600px`, so it fits a phone.
 - Use inline `style=` attributes and no scripts. Bundle image files with the page and give them `max-width: 100%`.
 - Leave out external links and images from other sites. Tell the sender to add the real links in their email client.
-- Follow the "Brand and voice" post for voice and color.
+- Follow the "Brand and voice" post for voice and color, and apply its colors with inline styles.
