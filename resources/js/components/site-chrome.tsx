@@ -31,7 +31,7 @@ export function useAccountNav(): {
         return {
             isAuthenticated: false,
             accountLabel: 'Start your 90-day free trial',
-            accountUrl: login.url(),
+            accountUrl: login.url({ query: { screen_hint: 'sign-up' } }),
         };
     }
 

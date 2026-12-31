@@ -306,12 +306,10 @@ const GUIDES: {
 function PricingSection({
     accountLabel,
     accountUrl,
-    signUpUrl,
     freePlanSummary,
 }: {
     accountLabel: string;
     accountUrl: string;
-    signUpUrl: string;
     freePlanSummary: string;
 }) {
     const [yearly, setYearly] = useState(false);
@@ -355,7 +353,7 @@ function PricingSection({
                         <li>Publish what they make: {freePlanSummary}</li>
                     </ul>
                     <Button asChild className="btn btn-ghost">
-                        <Link href={signUpUrl} data-testid="landing-free-plan">
+                        <Link href={accountUrl} data-testid="landing-free-plan">
                             Use Free
                         </Link>
                     </Button>
@@ -460,9 +458,6 @@ export default function Landing({
 }: LandingProps) {
     const navMenu = useRef<HTMLDetailsElement>(null);
     const { isAuthenticated, accountLabel, accountUrl } = useAccountNav();
-    const signUpUrl = isAuthenticated
-        ? accountUrl
-        : login.url({ query: { screen_hint: 'sign-up' } });
 
     // Keep :root.landing-page in sync on client navigations (RUB-476). Blade
     // only sets it on the first server render of this component.
@@ -661,7 +656,6 @@ export default function Landing({
                     <PricingSection
                         accountLabel={accountLabel}
                         accountUrl={accountUrl}
-                        signUpUrl={signUpUrl}
                         freePlanSummary={freePlanSummary}
                     />
 
