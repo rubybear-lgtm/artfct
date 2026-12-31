@@ -17,7 +17,9 @@ interface BlogPageProps {
 }
 
 export default function Blog({ posts }: BlogPageProps) {
-    useEffect(() => bindContentCtaTracking(), []);
+    useEffect(() => {
+        return bindContentCtaTracking();
+    }, []);
 
     return (
         <SitePage active="blog">

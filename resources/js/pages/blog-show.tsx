@@ -82,7 +82,9 @@ function ArticleBody({ blocks, slug }: { blocks: Block[]; slug: string }) {
 }
 
 export default function BlogShow({ post, relatedPosts = [] }: BlogShowProps) {
-    useEffect(() => bindContentCtaTracking(), []);
+    useEffect(() => {
+        return bindContentCtaTracking();
+    }, []);
 
     return (
         <SitePage active="blog">

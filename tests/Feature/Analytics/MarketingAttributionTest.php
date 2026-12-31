@@ -109,8 +109,10 @@ test('browser analytics keeps memory persistence and defines content_cta_clicked
         ->and($source)->not->toContain('localStorage.setItem');
 
     $blogShow = File::get(base_path('resources/js/pages/blog-show.tsx'));
+    $blogIndex = File::get(base_path('resources/js/pages/blog.tsx'));
     expect($blogShow)->toContain('bindContentCtaTracking')
-        ->and($blogShow)->toContain('useEffect(() => bindContentCtaTracking(), [])');
+        ->and($blogShow)->toContain('return bindContentCtaTracking();')
+        ->and($blogIndex)->toContain('return bindContentCtaTracking();');
 
     $firstTouch = File::get(base_path('app/Services/Analytics/FirstTouchAttribution.php'));
     expect($firstTouch)->not->toContain('artfct_ft')

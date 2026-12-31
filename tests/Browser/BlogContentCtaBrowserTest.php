@@ -104,3 +104,75 @@ test('blog pages count connect, sign-up and GitHub clicks but not sign-in', func
         ['connect', 'signup', 'github'],
     ],
 ]);
+
+test('navigating from the blog index to an article does not double-count a GitHub click', function () {
+    enableBlogContentCtaAnalytics();
+
+    $page = visit('/blog')->assertNoJavaScriptErrors()->wait(1);
+
+    $page->page()->context()->addInitScript(<<<'JS'
+(() => {
+  window.__posthogEvents = [];
+  let posthogInstance;
+  Object.defineProperty(window, 'posthog', {
+    configurable: true,
+    get() {
+      return posthogInstance;
+    },
+    set(value) {
+      posthogInstance = value;
+      value?.on?.('eventCaptured', (event) => {
+        window.__posthogEvents.push(event);
+      });
+    },
+  });
+})()
+JS);
+
+    $page->page()->reload();
+    $page->assertNoJavaScriptErrors()->wait(2);
+
+    $page->script(<<<'JS'
+(() => {
+  const github = document.querySelector('footer a[href*="github.com"]');
+  if (!github) {
+    throw new Error('Missing footer GitHub link');
+  }
+  github.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  github.click();
+})()
+JS);
+    $page->wait(1);
+
+    $afterIndex = $page->script(<<<'JS'
+(() => (window.__posthogEvents || []).filter((event) => event.event === 'content_cta_clicked').length)()
+JS);
+
+    $page->click('a[href*="/blog/artfct-pstack"]');
+    $page->assertPathIs('/blog/artfct-pstack')->assertNoJavaScriptErrors()->wait(2);
+
+    $page->script(<<<'JS'
+(() => {
+  const github = document.querySelector('main a[href*="github.com/artfct-dev/artfct-pstack"]');
+  if (!github) {
+    throw new Error('Missing article GitHub link');
+  }
+  github.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  github.click();
+})()
+JS);
+    $page->wait(1);
+
+    $state = $page->script(<<<'JS'
+(() => ({
+  persistence: window.posthog?.config?.persistence ?? null,
+  kinds: (window.__posthogEvents || [])
+    .filter((event) => event.event === 'content_cta_clicked')
+    .map((event) => event.properties?.destination_kind ?? null),
+}))()
+JS);
+
+    expect($afterIndex)->toBe(1)
+        ->and($state['persistence'])->toBe('memory')
+        ->and($state['kinds'])->toBe(['github', 'github']);
+});
