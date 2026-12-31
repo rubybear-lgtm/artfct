@@ -99,7 +99,7 @@ final class ArtifactGuidance
             'preferred_templates' => [],
         ],
         'other' => [
-            'recommended_topics' => ['design', 'publish', 'templates'],
+            'recommended_topics' => ['design', 'publish', 'templates', 'team-doc'],
             'routing_rules' => [
                 'Follow strict zero-external-origin CSP (bundle JS/CSS/assets, use /__artfct/fonts/) and check for duplicates before publishing.',
                 'For a flier, one-page layout or email preview, read the team-doc topic.',

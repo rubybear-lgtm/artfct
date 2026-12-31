@@ -1075,9 +1075,11 @@ test('the team doc guidance no longer describes the removed starters or their tw
 });
 
 test('the other intent points fliers, one-pagers and email previews at the team-doc topic', function () {
-    $rules = implode(' ', ArtifactGuidance::intent('other')['routing_rules']);
+    $other = ArtifactGuidance::intent('other');
+    $rules = implode(' ', $other['routing_rules']);
 
-    expect($rules)->toContain('flier')
+    expect($other['recommended_topics'])->toContain('team-doc')
+        ->and($rules)->toContain('flier')
         ->toContain('one-page')
         ->toContain('email preview')
         ->toContain('team-doc');
@@ -1150,7 +1152,7 @@ function teamDocSection(string $heading): string
 test('the team doc guidance gives a flier its own type scale and an email preview a fluid width', function () {
     expect(teamDocSection('Flier'))->toContain('one-page layout')
         ->toContain('second `<style>` block')
-        ->toContain('at least 54pt')
+        ->toContain('at least 54pt on `.doc-title h1`')
         ->and(teamDocSection('Email preview'))->toContain('width: 100%; max-width: 600px')
         ->toContain('Do not use the doc starter');
 });

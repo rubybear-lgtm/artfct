@@ -7,7 +7,7 @@ use App\Enums\TeamRole;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Models\FeatureRelease;
 use App\Models\Team;
-use App\Services\Artifacts\FakeArtifactDirectory;
+use App\Services\Artifacts\HttpArtifactDirectory;
 use App\Services\Billing\FakeUsage;
 use App\Services\FeatureFlags;
 use Illuminate\Http\Client\Request;
@@ -75,7 +75,8 @@ test('pulling a removed starter says it was not found and creates nothing', func
 
     $response = callCatalogTool($token, 'pull_template', ['template' => $key])
         ->assertJsonPath('result.isError', true)
-        ->assertJsonPath('result.structuredContent.code', 'template_not_found');
+        ->assertJsonPath('result.structuredContent.code', 'template_not_found')
+        ->assertJsonPath('result.structuredContent.next_action', 'list_templates');
 
     expect($response->json('result.content.0.text'))->toContain("There is no template [{$key}]");
     Http::assertNothingSent();
@@ -86,13 +87,19 @@ test('an artifact pulled from a removed starter still opens in the viewer', func
     $team = catalogTeam();
     $member = memberOfTeam($team, TeamRole::Member);
 
-    /** @var FakeArtifactDirectory $directory */
-    $directory = app(ArtifactDirectory::class);
-    $directory->seedArtifact([
-        'id' => ARTIFACT_LINK_ID, 'org_id' => $team->slug, 'user_id' => 1, 'title' => 'Spring offer',
+    // The HTTP directory, because the fake one drops the template source.
+    configureSigning(testSigningKey());
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->instance(ArtifactDirectory::class, HttpArtifactDirectory::default());
+    $artifact = [
+        'id' => ARTIFACT_LINK_ID, 'org_id' => $team->slug, 'user_id' => '1', 'title' => 'Spring offer',
         'description' => 'Pulled before the removal.', 'content_hash' => md5($key), 'revoked_at' => null,
-        'created_at' => now()->subMonth()->toIso8601String(), 'sharing' => 'team',
+        'created_at' => now()->subMonth()->toIso8601String(), 'sharing' => 'team', 'version' => 1,
         'provenance' => ['agent' => 'cursor', 'tool' => 'pull_template', 'source_path' => "template:{$key}@1"],
+    ];
+    Http::fake([
+        'worker.test/v1/artifacts/'.ARTIFACT_LINK_ID => Http::response($artifact),
+        'worker.test/v1/artifacts/'.ARTIFACT_LINK_ID.'/versions' => Http::response(['versions' => []]),
     ]);
 
     test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID)

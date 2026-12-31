@@ -13,6 +13,8 @@ Use this when the person asks you to publish a memo, letter, short report or one
 - **Letter:** a letter to one named reader.
 - **Short report:** findings with a short summary and a few sections.
 - **One-page brief:** a brief that fits one Letter sheet.
+- **Flier:** one sheet to hand out or pin up. See "Flier" below.
+- **Email preview:** how a customer email will look. See "Email preview" below.
 
 ## Flow
 
@@ -43,7 +45,7 @@ Use this for a one-pager or one-page brief. It is the doc starter with `<main cl
 
 Use this for a single sheet that someone hands out or pins up. Start from the one-page layout, with these differences:
 
-- Memo type is too small to read from a distance. Add a second `<style>` block after `doc.css` and any brand block, and set larger sizes there: the headline at least 54pt, the facts at least 20pt, other text at least 14pt.
+- Memo type is too small to read from a distance. Add a second `<style>` block after `doc.css` and any brand block, and set larger sizes there: at least 54pt on `.doc-title h1`, 20pt on `.doc-body table`, and 14pt on `.doc-kicker`, `.doc-byline`, `.doc-body` and `.doc-footer`.
 - Write one dominant headline. Group what, when, where, cost and one way to act in a table in the body.
 - Use flat color blocks instead of photos or gradients, and check that the sheet still reads in grayscale.
 - Keep everything at least 4 percent of the page from each edge, and check the sheet in both Letter and A4.
@@ -54,6 +56,6 @@ Use this for a single sheet that someone hands out or pins up. Start from the on
 Use this when the person wants to see a customer email before sending it. Email is not sent from Artfct: the sender copies the text and layout into their own email client. Say so, and never claim that it was sent.
 
 - Do not use the doc starter, so skip steps 3 to 6 of the flow. Write one `index.html` with the email in a centered table, styled `width: 100%; max-width: 600px`, so it fits a phone.
-- Use inline `style=` attributes and no scripts. Give images `max-width: 100%` and bundle their files.
-- External links and images do not belong in the preview. Tell the sender to add the real links in their email client.
+- Use inline `style=` attributes and no scripts. Bundle image files with the page and give them `max-width: 100%`.
+- Leave out external links and images from other sites. Tell the sender to add the real links in their email client.
 - Follow the "Brand and voice" post for voice and color.
