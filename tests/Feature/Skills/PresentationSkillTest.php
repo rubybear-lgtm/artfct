@@ -2,7 +2,7 @@
 
 /*
  * RUB-555 / spec 33: the presentation skill is the slide deck skill. It starts
- * from the deck starter (spec 31) and deploys a slide_deck bundle. These tests
+ * from the deck starter (spec 31) and publishes a slide_deck. These tests
  * read the skill text and check the paths and tokens it names.
  */
 
@@ -14,24 +14,20 @@ function presentationSkill(): string
     return (string) file_get_contents(PRESENTATION_SKILL_DIR.'/SKILL.md');
 }
 
-test('the skill copies the three starter files and fills only index.html', function () {
+test('the skill pulls the starter and fills only index.html', function () {
     $skill = presentationSkill();
 
-    expect($skill)->toContain('assets/deck-starter/index.html')
-        ->and($skill)->toContain('assets/deck-starter/deck.css')
-        ->and($skill)->toContain('assets/deck-starter/app.js')
+    expect($skill)->toContain('`template: "deck-starter"`')
+        ->and($skill)->toContain('leave `deck.css` and `app.js` unchanged')
+        ->and($skill)->not->toContain('assets/deck-starter')
         ->and($skill)->toMatch('/only `index\.html`/')
         ->and(strtolower($skill))->not->toContain('move the script body');
 });
 
-test('the skill deploys a files bundle with entrypoint index.html and artifact_type slide_deck', function () {
-    $skill = presentationSkill();
-
-    expect($skill)->toContain('"files"')
-        ->and($skill)->toContain('"entrypoint": "index.html"')
-        ->and($skill)->toContain('"artifact_type": "slide_deck"')
-        ->and($skill)->toContain('"deck.css":')
-        ->and($skill)->toContain('"app.js":');
+test('the skill publishes a new deck once, with the pull, and never deploys it again', function () {
+    expect(presentationSkill())->toContain('This publishes the new deck, so keep its `id`')
+        ->toContain('do not pull again')
+        ->toContain('Do not deploy the deck afterwards');
 });
 
 test('the old template is gone and nothing names it', function () {
@@ -89,14 +85,14 @@ test('the skill searches for an existing deck before creating one', function () 
         ->and($skill)->toContain('confirm with the person that it is their own deck');
 });
 
-test('the skill runs one findability search after deploying', function () {
+test('the skill runs one findability search after publishing', function () {
     $skill = presentationSkill();
-    $deployStepAt = strpos($skill, '**Deploy** with `deploy_artifact`');
+    $fillStepAt = strpos($skill, '**Fill the slides** with `edit_artifact`');
     $searchStepAt = strpos($skill, '**Check it can be found.**');
 
-    expect($deployStepAt)->not->toBeFalse()
+    expect($fillStepAt)->not->toBeFalse()
         ->and($searchStepAt)->not->toBeFalse()
-        ->and($searchStepAt)->toBeGreaterThan($deployStepAt)
+        ->and($searchStepAt)->toBeGreaterThan($fillStepAt)
         ->and($skill)->toMatch('/\*\*Check it can be found\.\*\*[^\n]*one findability search[^\n]*search_artifacts/')
         ->and($skill)->toContain('report that to the person rather than retrying silently');
 });

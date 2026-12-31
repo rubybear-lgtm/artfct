@@ -325,10 +325,11 @@ test('the team doc guidance puts the brand style block before the slots and the 
 
 test('the starter files the team doc guidance names exist', function () {
     foreach (['index.html', 'doc.css', 'export.js'] as $name) {
-        expect(base_path("skills/artfct-team-doc/assets/doc-starter/{$name}"))->toBeFile();
+        expect(resource_path("templates/doc-starter/files/{$name}"))->toBeFile();
     }
 
-    expect(teamDocGuidance())->toContain('skills/artfct-team-doc/assets/doc-starter/');
+    expect(teamDocGuidance())->toContain('`template: "doc-starter"`')
+        ->not->toContain('assets/');
 });
 
 /*

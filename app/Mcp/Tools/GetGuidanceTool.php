@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when you are about to author, publish, search, comment, use a board\'s data, pull a template or set up Artfct. Pass intent (dashboard, report, diagram, deck, doc, board, wiki, mockup, other) for recommended topics, routing rules and available templates in one call, or pass topic (publish, search, collaborate, data, onboarding, templates, kanban, team-wiki, announcements, handoffs, context-post, team-doc, handoff, design, diagrams, dataviz, editorial). Pass host with onboarding, the app you run in.')]
+#[Description('Use when you are about to author, publish, search, comment, use a board\'s data, pull a template or set up Artfct. Call it before you write the page, not after. Pass intent (dashboard, report, diagram, deck, doc, board, wiki, mockup, other) for recommended topics, routing rules and available templates in one call, or pass topic (publish, search, collaborate, data, onboarding, templates, kanban, team-wiki, announcements, handoffs, context-post, team-doc, handoff, design, diagrams, dataviz, editorial). Pass host with onboarding, the app you run in.')]
 #[Name('get_guidance')]
 #[Title('Get guidance')]
 #[IsReadOnly]
@@ -38,7 +38,7 @@ final class GetGuidanceTool extends Tool
         'artfct' => [
             'contractVersion' => '1.0.0',
             'guidanceVersion' => '1.21.0',
-            'toolVersion' => '1.2.0',
+            'toolVersion' => '1.2.1',
             'owner' => 'artfct-mcp',
             'requiredScopes' => [],
             'compatibility' => 'stable',
