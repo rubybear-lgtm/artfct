@@ -332,13 +332,13 @@ async fn decrement_and_release<D: SqlDb, B: BlobStore>(
     Ok(())
 }
 
-async fn find_upload_target<D: SqlDb>(
+async fn find_upload_targets<D: SqlDb>(
     database: &D,
     org: &str,
     artifact_id: &str,
     content_hash: &str,
     requested_version: Option<u32>,
-) -> EngineResult<Option<UploadArtifactRow>> {
+) -> EngineResult<Vec<UploadArtifactRow>> {
     let dialect = database.dialect();
     if let Some(version) = requested_version.filter(|version| *version > 1) {
         let exact_sql = pick_sql(
@@ -346,7 +346,7 @@ async fn find_upload_target<D: SqlDb>(
             "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.version = ? LIMIT 1",
             "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.version = ? LIMIT 1",
         );
-        return database
+        return Ok(database
             .query_first::<UploadArtifactRow>(
                 SqlStatement::new(exact_sql)
                     .bind_str(artifact_id)
@@ -354,31 +354,40 @@ async fn find_upload_target<D: SqlDb>(
                     .bind_str(content_hash)
                     .bind_i64(version as i64),
             )
-            .await
-            .map_err(Into::into);
+            .await?
+            .into_iter()
+            .collect());
     }
     let pending_sql = pick_sql(
         dialect,
-        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version DESC LIMIT 1",
-        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version DESC LIMIT 1",
+        "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id, json_each(v.manifest, '$.files') mf WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version ASC",
+        "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, v.expires_at AS expires_at, v.manifest AS manifest, v.id AS version_id, v.version AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN artifact_versions v ON v.artifact_row_id = a.row_id CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? AND v.expires_at IS NOT NULL AND (v.version > a.current_version OR v.expected_base_version IS NOT NULL) ORDER BY v.version ASC",
     );
     let pending = database
-        .query_first::<UploadArtifactRow>(
+        .query_all::<UploadArtifactRow>(
             SqlStatement::new(pending_sql)
                 .bind_str(artifact_id)
                 .bind_str(org)
                 .bind_str(content_hash),
         )
         .await?;
-    if pending.is_some() {
-        return Ok(pending);
+    let mut seen_versions = std::collections::HashSet::new();
+    let deduped_pending = pending
+        .into_iter()
+        .filter(|row| match row.version_id.as_deref() {
+            Some(version_id) => seen_versions.insert(version_id.to_string()),
+            None => true,
+        })
+        .collect::<Vec<_>>();
+    if !deduped_pending.is_empty() {
+        return Ok(deduped_pending);
     }
     let current_sql = pick_sql(
         dialect,
         "SELECT a.row_id, json_extract(mf.value, '$.content_type') AS content_type, json_extract(mf.value, '$.size_bytes') AS expected_size, a.expires_at AS expires_at, a.manifest AS manifest, NULL AS version_id, NULL AS version FROM artifacts a, json_each(a.manifest, '$.files') mf JOIN blobs b ON b.content_hash = ? JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND o.slug = ? AND json_extract(mf.value, '$.sha256') = ? LIMIT 1",
         "SELECT a.row_id, mf.value ->> 'content_type' AS content_type, (mf.value ->> 'size_bytes')::BIGINT AS expected_size, a.expires_at AS expires_at, a.manifest AS manifest, NULL AS version_id, NULL AS version FROM artifacts a JOIN orgs o ON o.id = a.org_id JOIN blobs b ON b.content_hash = ? CROSS JOIN LATERAL jsonb_array_elements(a.manifest::jsonb -> 'files') AS mf(value) WHERE a.id = ? AND o.slug = ? AND mf.value ->> 'sha256' = ? LIMIT 1",
     );
-    database
+    Ok(database
         .query_first::<UploadArtifactRow>(
             SqlStatement::new(current_sql)
                 .bind_str(content_hash)
@@ -386,8 +395,9 @@ async fn find_upload_target<D: SqlDb>(
                 .bind_str(org)
                 .bind_str(content_hash),
         )
-        .await
-        .map_err(Into::into)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 pub(crate) async fn upload_permanent_file<E: EngineEnv>(
@@ -460,47 +470,54 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             }
         },
     };
-    let Some(row) = find_upload_target(
+    let targets = find_upload_targets(
         database,
         &artifact_org,
         artifact_id,
         content_hash,
         requested_version,
     )
-    .await?
-    else {
+    .await?;
+    let Some(first_row) = targets.first() else {
         return json_error(
             ErrorCode::ArtifactNotFound,
             "Artifact not found or already uploaded.",
             404,
         );
     };
-    if row.version_id.is_some() && row.expires_at.is_none() {
+    if targets.len() == 1 && first_row.version_id.is_some() && first_row.expires_at.is_none() {
         return EmptyResponseDefinition {
             status: 204,
             headers: Vec::new(),
         }
         .into_response();
     }
-    let mut lock_keys = serde_json::from_str::<PermanentManifest>(&row.manifest)
-        .map(|manifest| {
-            manifest
-                .files
-                .into_iter()
-                .map(|file| file.sha256)
-                .collect::<Vec<_>>()
-        })
-        .map_err(|error| EngineError::new(error.to_string()))?;
-    if row.version_id.is_some() {
+    let is_pending_version = first_row.version_id.is_some();
+    let row = first_row;
+    let mut lock_keys = Vec::new();
+    for target in &targets {
+        let hashes = serde_json::from_str::<PermanentManifest>(&target.manifest)
+            .map(|manifest| {
+                manifest
+                    .files
+                    .into_iter()
+                    .map(|file| file.sha256)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| EngineError::new(error.to_string()))?;
+        lock_keys.extend(hashes);
+    }
+    if is_pending_version {
         lock_keys.push(artifact_lock_key(&row.row_id));
     }
-    let expiring_v1 =
-        row.version_id.is_none() && upload_expired(row.expires_at.as_deref(), Utc::now());
+    let expiring_v1 = !is_pending_version && upload_expired(row.expires_at.as_deref(), Utc::now());
     if expiring_v1 {
         lock_keys =
             org_admin::artifact_version_hashes(database, artifact_id, &artifact_org).await?;
     }
     lock_keys.push(org_quota_lock_key(&artifact_org));
+    lock_keys.sort();
+    lock_keys.dedup();
     let locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
         Err(store::StoreError::Contention) => return retryable_contention_response(),
@@ -519,78 +536,61 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         return Ok(refusal);
     }
     let dialect = storage.dialect();
-    if upload_expired(row.expires_at.as_deref(), Utc::now()) {
+    if !is_pending_version && upload_expired(row.expires_at.as_deref(), Utc::now()) {
         let recompute_sql = pick_sql(
             dialect,
             "UPDATE blobs SET ref_count = (SELECT COUNT(*) FROM artifact_versions v, json_each(v.manifest, '$.files') mf WHERE json_extract(mf.value, '$.sha256') = blobs.content_hash) WHERE content_hash = ?",
             "UPDATE blobs SET ref_count = (SELECT COUNT(*) FROM artifact_versions v CROSS JOIN LATERAL jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value) WHERE mf.value ->> 'sha256' = blobs.content_hash) WHERE content_hash = ?",
         );
         let cleanup: EngineResult<EngineResponse> = async {
-            if let Some(version_id) = &row.version_id {
-                let manifest = serde_json::from_str::<PermanentManifest>(&row.manifest)?;
-                database
-                    .execute(
-                        SqlStatement::new("DELETE FROM version_files WHERE version_id = ?")
-                            .bind_str(version_id),
+            database
+                .execute(
+                    SqlStatement::new(
+                        "DELETE FROM version_files WHERE version_id IN (SELECT id FROM artifact_versions WHERE artifact_row_id = ?)",
                     )
-                    .await?;
-                database
-                    .execute(
-                        SqlStatement::new("DELETE FROM artifact_versions WHERE id = ?")
-                            .bind_str(version_id),
-                    )
-                    .await?;
-                decrement_and_release(&storage, &manifest).await?;
-            } else {
-                database
-                    .execute(
-                        SqlStatement::new(
-                            "DELETE FROM version_files WHERE version_id IN (SELECT id FROM artifact_versions WHERE artifact_row_id = ?)",
-                        )
+                    .bind_str(&row.row_id),
+                )
+                .await?;
+            database
+                .execute(
+                    SqlStatement::new("DELETE FROM artifact_versions WHERE artifact_row_id = ?")
                         .bind_str(&row.row_id),
+                )
+                .await?;
+            database
+                .execute(
+                    SqlStatement::new("DELETE FROM files WHERE artifact_row_id = ?")
+                        .bind_str(&row.row_id),
+                )
+                .await?;
+            database
+                .execute(
+                    SqlStatement::new("DELETE FROM provenance WHERE artifact_row_id = ?")
+                        .bind_str(&row.row_id),
+                )
+                .await?;
+            database
+                .execute(
+                    SqlStatement::new(
+                        "DELETE FROM artifact_docs WHERE org_id = ? AND artifact_id = ?",
                     )
-                    .await?;
+                    .bind_str(&artifact_org)
+                    .bind_str(artifact_id),
+                )
+                .await?;
+            database
+                .execute(
+                    SqlStatement::new("DELETE FROM artifacts WHERE row_id = ?")
+                        .bind_str(&row.row_id),
+                )
+                .await?;
+            for hash in &lock_keys {
                 database
-                    .execute(
-                        SqlStatement::new("DELETE FROM artifact_versions WHERE artifact_row_id = ?")
-                            .bind_str(&row.row_id),
-                    )
+                    .execute(SqlStatement::new(recompute_sql).bind_str(hash))
                     .await?;
-                database
-                    .execute(
-                        SqlStatement::new("DELETE FROM files WHERE artifact_row_id = ?")
-                            .bind_str(&row.row_id),
-                    )
-                    .await?;
-                database
-                    .execute(
-                        SqlStatement::new("DELETE FROM provenance WHERE artifact_row_id = ?")
-                            .bind_str(&row.row_id),
-                    )
-                    .await?;
-                database
-                    .execute(
-                        SqlStatement::new(
-                            "DELETE FROM artifact_docs WHERE org_id = ? AND artifact_id = ?",
-                        )
-                        .bind_str(&artifact_org)
-                        .bind_str(artifact_id),
-                    )
-                    .await?;
-                database
-                    .execute(
-                        SqlStatement::new("DELETE FROM artifacts WHERE row_id = ?")
-                            .bind_str(&row.row_id),
-                    )
-                    .await?;
-                for hash in &lock_keys {
-                    database
-                        .execute(SqlStatement::new(recompute_sql).bind_str(hash))
-                        .await?;
-                }
-                for hash in &lock_keys {
-                    release_blob_if_unreferenced(&storage, hash).await?;
-                }
+            }
+            for hash in &lock_keys {
+                release_blob_if_unreferenced(&storage, hash).await?;
             }
             json_error(ErrorCode::ArtifactNotFound, "Artifact upload expired.", 404)
         }
@@ -599,6 +599,48 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         let response = cleanup?;
         release_result.map_err(|error| EngineError::new(error.to_string()))?;
         return Ok(response);
+    }
+    let mut unexpired_targets = Vec::new();
+    if is_pending_version {
+        let now_check = Utc::now();
+        for target in &targets {
+            let Some(version_id) = target.version_id.as_deref() else {
+                continue;
+            };
+            if upload_expired(target.expires_at.as_deref(), now_check) {
+                #[derive(Deserialize)]
+                struct ExpiresRow {
+                    expires_at: Option<String>,
+                }
+                let current_expires = database
+                    .query_first::<ExpiresRow>(
+                        SqlStatement::new("SELECT expires_at FROM artifact_versions WHERE id = ?")
+                            .bind_str(version_id),
+                    )
+                    .await?;
+                if let Some(current) = current_expires {
+                    if current.expires_at.is_some()
+                        && upload_expired(current.expires_at.as_deref(), now_check)
+                    {
+                        if let Err(error) =
+                            cleanup_pending_version(&storage, version_id, &target.manifest).await
+                        {
+                            let _ = storage.release_content_locks(&locks).await;
+                            return Err(error);
+                        }
+                    } else if current.expires_at.is_none() {
+                        unexpired_targets.push(target);
+                    }
+                }
+                continue;
+            }
+            unexpired_targets.push(target);
+        }
+        if unexpired_targets.is_empty() {
+            let release_result = storage.release_content_locks(&locks).await;
+            release_result.map_err(|error| EngineError::new(error.to_string()))?;
+            return json_error(ErrorCode::ArtifactNotFound, "Artifact upload expired.", 404);
+        }
     }
     let bytes = match req.read_body(MAX_FILE_BYTES).await {
         Ok(bytes) => bytes,
@@ -634,7 +676,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             422,
         );
     }
-    let content_type = row.content_type;
+    let content_type = row.content_type.clone();
     if let Err(error) = storage
         .bucket
         .put(
@@ -648,7 +690,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         return Err(EngineError::new(error));
     }
     let now = Utc::now().to_rfc3339();
-    if let Some(version_id) = row.version_id.clone() {
+    if is_pending_version {
         let upsert_vf_pending = pick_sql(
             dialect,
             "INSERT OR REPLACE INTO version_files (version_id, path, content_hash, content_type, size_bytes) SELECT v.id, json_extract(mf.value, '$.path'), ?, json_extract(mf.value, '$.content_type'), json_extract(mf.value, '$.size_bytes') FROM artifact_versions v, json_each(v.manifest, '$.files') mf WHERE v.id = ? AND json_extract(mf.value, '$.sha256') = ? AND (v.expires_at IS NULL OR v.expires_at > ?)",
@@ -659,88 +701,110 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
             "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
+        let target_count = targets.len();
         let pending: EngineResult<Option<EngineResponse>> = async {
-            database
-                .execute(
-                    SqlStatement::new(upsert_vf_pending)
-                        .bind_str(content_hash)
-                        .bind_str(&version_id)
-                        .bind_str(content_hash)
-                        .bind_str(&now),
-                )
-                .await?;
-            let Some(completion) = database
-                .query_first::<VersionCompletionRow>(
-                    SqlStatement::new(completion_sql).bind_str(&version_id),
-                )
-                .await?
-            else {
-                return Ok(Some(json_error(
-                    ErrorCode::VersionConflict,
-                    "Another version was published while preparing this upload.",
-                    409,
-                )?));
-            };
-            if completion.expires_at.is_none() {
-                return Ok(None);
-            }
-            let expected_base = completion
-                .expected_base_version
-                .and_then(|value| u32::try_from(value).ok());
-            let live_version = completion.current_version.max(1) as u32;
-            if let Some(expected) = expected_base {
-                if live_version != expected {
-                    cleanup_pending_version(&storage, &version_id, &row.manifest).await?;
-                    return Ok(Some(stale_base_error_response(expected, live_version)?));
-                }
-            }
-            if completion.expected > 0 && completion.present >= completion.expected {
-                let version = row.version.unwrap_or(1).max(1) as u32;
-                let statements = version_routes::promotion_statements(
-                    &row.row_id,
-                    &version_id,
-                    version,
-                    live_version,
-                    &now,
-                    !same_org,
-                    expected_base,
-                );
-                if let Err(error) = storage.execute_batch(statements).await {
-                    let message = error.to_string();
-                    if let Some(expected) = expected_base {
-                        if version_routes::is_stale_base_guard_violation(&message) {
-                            #[derive(Deserialize)]
-                            struct LiveVersionRow {
-                                current_version: i64,
-                            }
-                            let latest = database
-                                .query_first::<LiveVersionRow>(
-                                    SqlStatement::new(
-                                        "SELECT current_version FROM artifacts WHERE row_id = ?",
-                                    )
-                                    .bind_str(&row.row_id),
-                                )
-                                .await?
-                                .map(|item| item.current_version.max(1) as u32)
-                                .unwrap_or(live_version);
-                            cleanup_pending_version(&storage, &version_id, &row.manifest).await?;
-                            return Ok(Some(stale_base_error_response(expected, latest)?));
-                        }
+            let mut stale_conflict: Option<EngineResponse> = None;
+            let mut any_progressed = false;
+            for target in &unexpired_targets {
+                let Some(version_id) = target.version_id.as_deref() else {
+                    continue;
+                };
+                database
+                    .execute(
+                        SqlStatement::new(upsert_vf_pending)
+                            .bind_str(content_hash)
+                            .bind_str(version_id)
+                            .bind_str(content_hash)
+                            .bind_str(&now),
+                    )
+                    .await?;
+                let Some(completion) = database
+                    .query_first::<VersionCompletionRow>(
+                        SqlStatement::new(completion_sql).bind_str(version_id),
+                    )
+                    .await?
+                else {
+                    if target_count == 1 {
+                        return Ok(Some(json_error(
+                            ErrorCode::VersionConflict,
+                            "Another version was published while preparing this upload.",
+                            409,
+                        )?));
                     }
-                    return Err(EngineError::new(message));
+                    continue;
+                };
+                if completion.expires_at.is_none() {
+                    any_progressed = true;
+                    continue;
                 }
-                emit_artifact_version_created(
-                    env,
-                    &artifact_org,
-                    &completion.artifact_id,
-                    version,
-                    permanent_tier_from_database(&sharing::honoured_tier(
+                let expected_base = completion
+                    .expected_base_version
+                    .and_then(|value| u32::try_from(value).ok());
+                let live_version = completion.current_version.max(1) as u32;
+                if let Some(expected) = expected_base {
+                    if live_version != expected {
+                        cleanup_pending_version(&storage, version_id, &target.manifest).await?;
+                        stale_conflict = Some(stale_base_error_response(expected, live_version)?);
+                        continue;
+                    }
+                }
+                if completion.expected > 0 && completion.present >= completion.expected {
+                    let version = target.version.unwrap_or(1).max(1) as u32;
+                    let statements = version_routes::promotion_statements(
+                        &target.row_id,
+                        version_id,
+                        version,
+                        live_version,
+                        &now,
+                        !same_org,
+                        expected_base,
+                    );
+                    if let Err(error) = storage.execute_batch(statements).await {
+                        let message = error.to_string();
+                        if let Some(expected) = expected_base {
+                            if version_routes::is_stale_base_guard_violation(&message) {
+                                #[derive(Deserialize)]
+                                struct LiveVersionRow {
+                                    current_version: i64,
+                                }
+                                let latest = database
+                                    .query_first::<LiveVersionRow>(
+                                        SqlStatement::new(
+                                            "SELECT current_version FROM artifacts WHERE row_id = ?",
+                                        )
+                                        .bind_str(&target.row_id),
+                                    )
+                                    .await?
+                                    .map(|item| item.current_version.max(1) as u32)
+                                    .unwrap_or(live_version);
+                                cleanup_pending_version(&storage, version_id, &target.manifest)
+                                    .await?;
+                                stale_conflict =
+                                    Some(stale_base_error_response(expected, latest)?);
+                                continue;
+                            }
+                        }
+                        return Err(EngineError::new(message));
+                    }
+                    emit_artifact_version_created(
                         env,
-                        completion.tier.clone(),
-                    )),
-                    &credential.org_id,
-                    &credential.user_id,
-                );
+                        &artifact_org,
+                        &completion.artifact_id,
+                        version,
+                        permanent_tier_from_database(&sharing::honoured_tier(
+                            env,
+                            completion.tier.clone(),
+                        )),
+                        &credential.org_id,
+                        &credential.user_id,
+                    );
+                    any_progressed = true;
+                } else {
+                    any_progressed = true;
+                }
+            }
+            if target_count == 1 || !any_progressed {
+                return Ok(stale_conflict);
             }
             Ok(None)
         }
