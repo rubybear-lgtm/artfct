@@ -19,6 +19,8 @@ mod auth;
 mod edit_routes;
 mod entry_routes;
 mod governance_routes;
+#[cfg(test)]
+mod live_match_tests;
 mod markdown;
 mod org_admin;
 mod preview;
