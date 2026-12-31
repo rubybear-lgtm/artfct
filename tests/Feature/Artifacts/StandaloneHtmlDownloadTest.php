@@ -395,3 +395,30 @@ test('an unknown /__artfct/fonts/ stylesheet is refused when packing standalone 
         ->assertStatus(422)
         ->assertHeaderMissing('Content-Disposition');
 });
+
+test('first-party /__artfct/fonts/ @import rules are inlined as data URIs in standalone downloads', function () {
+    [$team, $member] = standaloneMember();
+    seedStandaloneBundle($team, [
+        'index.html' => '<!doctype html><html><head><style>@import "/__artfct/fonts/manrope.css"; body { font-family: Manrope; }</style><link rel="stylesheet" href="app.css"></head><body><h1>Offline Font Import</h1></body></html>',
+        'app.css' => "@import url('/__artfct/fonts/newsreader.css');\nh1 { font-family: Newsreader; }",
+    ]);
+
+    $html = test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')->assertOk()->getContent();
+
+    expect($html)->toContain("font-family: 'Manrope'")
+        ->and($html)->toContain("font-family: 'Newsreader'")
+        ->and($html)->toContain('data:font/woff2;base64,')
+        ->and($html)->not->toContain('/__artfct/fonts/manrope.css')
+        ->and($html)->not->toContain('/__artfct/fonts/newsreader.css');
+});
+
+test('an unknown first-party /__artfct/ @import is refused when packing standalone downloads', function () {
+    [$team, $member] = standaloneMember();
+    seedStandaloneBundle($team, [
+        'index.html' => '<!doctype html><html><head><style>@import "/__artfct/fonts/unknown.css";</style></head><body><h1>Missing</h1></body></html>',
+    ]);
+
+    test()->actingAs($member)->get('/a/'.ARTIFACT_LINK_ID.'/download.html')
+        ->assertStatus(422)
+        ->assertHeaderMissing('Content-Disposition');
+});

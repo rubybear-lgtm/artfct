@@ -418,13 +418,36 @@ final class StandaloneBundlePacker
 
     private function inlineCss(string $css, string $baseDirectory): string
     {
-        if (preg_match_all('/@import\s+(?:url\(\s*)?["\']?([^"\')\s;]+)/i', $css, $imports) !== false) {
-            foreach ($imports[1] as $import) {
+        $css = (string) preg_replace_callback(
+            '/@import\s+(?:url\(\s*(["\']?)([^"\')\s]+)\1\s*\)|(["\'])([^"\']+)\3)(?:\s+[^;{}]+)?(?:;|$)/i',
+            function (array $match): string {
+                $import = trim($match[2] !== '' ? $match[2] : ($match[4] ?? ''));
+
+                if (str_starts_with($import, '/__artfct/fonts/')) {
+                    $inlined = $this->inlineFirstPartyFontStylesheet($import);
+                    if ($inlined === null) {
+                        $this->refusals[] = "stylesheet @import [{$import}] is not a packable first-party font stylesheet.";
+
+                        return $match[0];
+                    }
+
+                    return $inlined;
+                }
+
+                if (str_starts_with($import, '/__artfct/')) {
+                    $this->refusals[] = "stylesheet @import [{$import}] cannot be packed.";
+
+                    return $match[0];
+                }
+
                 if ($this->isLocal($import)) {
                     $this->refusals[] = "stylesheet @import [{$import}] cannot be packed.";
                 }
-            }
-        }
+
+                return $match[0];
+            },
+            $css,
+        );
 
         return (string) preg_replace_callback(
             '/url\(\s*(["\']?)([^"\')]*?)\1\s*\)/i',
