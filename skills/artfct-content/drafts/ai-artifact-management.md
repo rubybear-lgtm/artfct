@@ -31,11 +31,11 @@ Five decisions cover the life of an artifact. They apply equally to a folder and
 
 | Step | The decision | A workable default |
 | --- | --- | --- |
-| 1. Keep | Does this output deserve a permanent place? | Keep it if someone else will need it again |
-| 2. Save | Where does the one official copy live? | One shared place, with a title that names the subject |
-| 3. Update | Who refreshes it, and how? | One named owner, always at the same address |
-| 4. Search | When do people and AI tools check it? | Before starting any new report or analysis |
-| 5. Retire | What makes it out of date? | A replacement exists, or the decision it supported is closed |
+| Keep | Does this output deserve a permanent place? | Keep it if someone else will need it again |
+| Save | Where does the one official copy live? | One shared place, with a title that names the subject |
+| Update | Who refreshes it, and how? | One named owner, always at the same address |
+| Search | When do people and AI tools check it? | Before starting any new report or analysis |
+| Retire | What makes it out of date? | A replacement exists, or the decision it supported is closed |
 
 ### 1. Decide which outputs to keep
 
@@ -70,8 +70,9 @@ A changed question is different from a changed answer. New data for the same rep
 The habit only holds if the AI tools have it too. A person may remember that a report exists, while an assistant starts every session without knowing. A short rule in the project instructions that each tool reads puts the habit in writing:
 
 ```text
-Before writing a report, comparison or plan, search our shared library for
-existing work on the topic. If you find some, name it and build on it.
+Before writing a report, comparison or plan, search our
+shared library for existing work on the topic.
+If you find some, name it and build on it.
 ```
 
 This works only when the tool can reach the place where the work is saved, which is the question to settle before choosing one. [Finding the report your team already wrote](https://artfct.dev/blog/finding-what-your-ai-already-made) explains how that search behaves.
@@ -114,9 +115,9 @@ The case for a dedicated library gets stronger as three things become true: the 
 Artfct is a dedicated library of this kind. Each teammate [connects their own AI tool](https://artfct.dev/connect) with a browser sign-in, and from then on the steps above are ordinary requests:
 
 ```text
-Publish this vendor comparison to Artfct as "Analytics vendor comparison".
+Publish this to Artfct as "Analytics vendor comparison".
 Search Artfct for anything we have on analytics vendors.
-Update the analytics vendor comparison in Artfct with these new prices.
+Update our analytics vendor comparison with these prices.
 ```
 
 - **Save.** An HTML page or Markdown document gets one link. Publishing identical content again returns the same artifact rather than a duplicate.
@@ -150,7 +151,7 @@ Publish the new version at the same address instead of saving a new file. In Art
 
 ### Can teammates on different AI tools find the same artifact?
 
-Yes, when the artifact is saved somewhere both tools can reach and both people have access. A vendor's own share link lets people open the work, but vendors do not index each other's output. In Artfct, each teammate connects their own tool, and those tools search the same team library. Artifacts marked private stay out of other people's results.
+Yes, when the artifact is saved somewhere both tools can reach and both people have access. A vendor's own share link lets people open the work, but vendors do not index each other's output. In Artfct, each teammate connects their own tool, and those tools search the same team library. An artifact marked private stays with its owner and the team's administrators.
 
 ### Is a shared drive enough for managing AI artifacts?
 
