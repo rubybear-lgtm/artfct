@@ -1321,3 +1321,34 @@ test('get_guidance refuses an unknown intent or missing topic and intent', funct
 
     expect($empty->json('result.content.0._meta.artfct.errorCode'))->toBe('invalid_request');
 });
+
+test('get_guidance omits unavailable templates from preferred_templates', function () {
+    $team = Team::factory()->create();
+    $token = remoteMcpToken($team);
+
+    FeatureRelease::query()->updateOrCreate(
+        ['key' => 'artifact-templates', 'environment' => app()->environment()],
+        ['state' => FeatureReleaseState::Released, 'selected_team_ids' => []],
+    );
+    FeatureRelease::query()->updateOrCreate(
+        ['key' => 'artifact-db', 'environment' => app()->environment()],
+        ['state' => FeatureReleaseState::Off, 'selected_team_ids' => []],
+    );
+    app(FeatureFlags::class)->flush();
+
+    $result = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'get_guidance', 'arguments' => ['intent' => 'board']],
+    ])->assertOk()->assertJsonPath('result.isError', false)->json('result.structuredContent');
+
+    $unavailableKeys = array_column(
+        array_values(array_filter(
+            $result['templates'],
+            static fn (array $template): bool => ! $template['available'],
+        )),
+        'key',
+    );
+
+    expect($unavailableKeys)->toContain('kanban', 'announcements')
+        ->and(array_values(array_intersect($result['preferred_templates'], $unavailableKeys)))->toBe([]);
+});
