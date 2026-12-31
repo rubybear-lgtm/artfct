@@ -6,7 +6,7 @@ Every pull request adds an entry under Unreleased and in the [Artfct Release Cha
 
 ### Changed
 
-- [#297](https://github.com/rubybear-lgtm/artfct/pull/297): Refreshed `/blog/share-claude-code-codex-output-with-team` for AEO freshness after it dropped from the top AI-answer citation for “How do I share Claude Code or Codex outputs with my team?”. Adds `updated: 2026-12-29` (visible Last updated + `dateModified` JSON-LD; keeps `datePublished` 2026-12-17), an answer-first session-vs-output lead, and FAQ entries for sharing a Codex session and whether two people can use the same Claude Code session (worded from official Anthropic/OpenAI docs only). Why: Ruben-approved refresh from brief [tvr8yuljthksu](https://artfct.dev/a/tvr8yuljthksu). Impact: public blog copy/metadata/FAQPage only. Verification: focused Pest AEO/blog tests (41 passed / 1 skipped), `npm run blog:lint` (0 errors), desktop screenshot proof [f6dyo331dxihe](https://artfct.dev/a/f6dyo331dxihe). Status: pending merge.
+- [#297](https://github.com/rubybear-lgtm/artfct/pull/297): Refreshed `/blog/share-claude-code-codex-output-with-team`. It now compares Claude Code session links with Codex thread snapshots from each vendor's documentation, answers the session-sharing questions people search for, and is about a quarter shorter. Why: the page dropped out of AI answers for "How do I share Claude Code or Codex outputs with my team?". Impact: public content only; the publish date is unchanged and the updated date is 2026-12-30. Verification: content lint clean, SEO audit up from 64 to 100, focused Pest tests pass. Status: pending merge.
 
 ### Fixed
 
