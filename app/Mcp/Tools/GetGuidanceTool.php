@@ -94,7 +94,7 @@ final class GetGuidanceTool extends Tool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'topic' => $schema->string()->enum(ArtifactGuidance::TOPICS)->description('publish, search, collaborate, data or onboarding.')->required(),
+            'topic' => $schema->string()->enum(ArtifactGuidance::TOPICS)->description(implode(', ', ArtifactGuidance::TOPICS).'.')->required(),
             'host' => $schema->string()->enum(array_keys(ArtifactGuidance::HOST_MODES))->description('Only for onboarding: the app you run in. Use portable, or leave it out, if you are not sure.'),
         ];
     }
