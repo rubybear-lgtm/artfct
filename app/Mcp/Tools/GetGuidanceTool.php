@@ -94,7 +94,7 @@ final class GetGuidanceTool extends Tool
                 $availableKeys = array_column($availableTemplates, 'key');
                 $intentPayload['templates'] = $availableTemplates;
                 $intentPayload['preferred_templates'] = array_values(array_intersect(
-                    $intentPayload['preferred_templates'] ?? [],
+                    $intentPayload['preferred_templates'],
                     $availableKeys,
                 ));
             } else {
