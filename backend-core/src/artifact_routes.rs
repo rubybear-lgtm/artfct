@@ -401,6 +401,22 @@ async fn find_upload_targets<D: SqlDb>(
         .collect())
 }
 
+/// Locks for one file upload: the content hash being stored, plus the
+/// artifact lock when the upload belongs to a pending version. The artifact
+/// lock serializes same-artifact pending uploads and promotion, the quota
+/// lock (pushed by the caller) serializes the quota check, and the hash lock
+/// serializes this blob's put against release/cleanup for the same hash.
+/// Operations that lock whole manifest sets contend on these shared keys, so
+/// other manifest hashes need not be locked here. The expiring-v1 path is
+/// the exception: it deletes and recomputes every version hash.
+fn upload_lock_keys(content_hash: &str, artifact_row_id: Option<&str>) -> Vec<String> {
+    let mut keys = vec![content_hash.to_string()];
+    if let Some(row_id) = artifact_row_id {
+        keys.push(artifact_lock_key(row_id));
+    }
+    keys
+}
+
 pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     path: &str,
     req: &EngineRequest,
@@ -507,27 +523,15 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     }
     let is_pending_version = first_row.version_id.is_some();
     let row = first_row;
-    let mut lock_keys = Vec::new();
-    for target in &targets {
-        let hashes = serde_json::from_str::<PermanentManifest>(&target.manifest)
-            .map(|manifest| {
-                manifest
-                    .files
-                    .into_iter()
-                    .map(|file| file.sha256)
-                    .collect::<Vec<_>>()
-            })
-            .map_err(|error| EngineError::new(error.to_string()))?;
-        lock_keys.extend(hashes);
-    }
-    if is_pending_version {
-        lock_keys.push(artifact_lock_key(&row.row_id));
-    }
     let expiring_v1 = !is_pending_version && upload_expired(row.expires_at.as_deref(), Utc::now());
-    if expiring_v1 {
-        lock_keys =
-            org_admin::artifact_version_hashes(database, artifact_id, &artifact_org).await?;
-    }
+    let mut lock_keys = if expiring_v1 {
+        org_admin::artifact_version_hashes(database, artifact_id, &artifact_org).await?
+    } else {
+        upload_lock_keys(
+            content_hash,
+            is_pending_version.then_some(row.row_id.as_str()),
+        )
+    };
     lock_keys.push(org_quota_lock_key(&artifact_org));
     lock_keys.sort();
     lock_keys.dedup();
@@ -2512,6 +2516,16 @@ mod tests {
     fn metadata_read_excludes_revoked_artifacts() {
         assert!(super::METADATA_BY_ID_SQL.contains("a.revoked_at IS NULL"));
         assert!(super::METADATA_BY_ID_SQL_PG.contains("a.revoked_at IS NULL"));
+    }
+
+    #[test]
+    fn upload_lock_keys_are_the_hash_plus_the_artifact_lock_for_pending_versions() {
+        let hash = "a".repeat(64);
+        assert_eq!(
+            upload_lock_keys(&hash, Some("row-1")),
+            vec![hash.clone(), artifact_lock_key("row-1")]
+        );
+        assert_eq!(upload_lock_keys(&hash, None), vec![hash]);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use App\Services\Billing\QuotaExceededException;
 use App\Services\Collections\CollectionService;
 use App\Services\Indexing\ExtractionHeuristics;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -31,6 +32,10 @@ use RuntimeException;
  */
 final class ArtifactPublisher
 {
+    private const UPLOAD_CONCURRENCY = 8;
+
+    private const UPLOAD_MAX_ATTEMPTS = 4;
+
     public function __construct(
         private readonly PublishAccounting $accounting,
         private readonly CollectionService $collections,
@@ -90,6 +95,8 @@ final class ArtifactPublisher
         if (! $versionPublish && $command->sharing === 'public' && ! $team->allowsPublicSharing()) {
             $this->fail($command, 'public_sharing_disabled', 'Public sharing is disabled for this workspace.');
         }
+
+        $referenceId = (string) Str::uuid();
 
         try {
             $payload = [
@@ -165,54 +172,44 @@ final class ArtifactPublisher
             );
 
             if ($created->successful()) {
-                $uploaded = [];
+                $createdId = (string) $created->json('id');
+                $createdVersion = (int) $created->json('version');
+
+                // The Worker reserved this version number when the create
+                // POST returned (MAX(version) + 1, including pending rows),
+                // and a pending version only promotes once every file is
+                // uploaded. A failed upload therefore leaves the previous
+                // version authoritative (the pending one expires unpromoted
+                // after an hour), and the consumed number is never reused:
+                // gaps in version numbers after a failed attempt are expected.
+                /** @var list<array{hash: string, url: string, file: array{path: string, bytes: string, content_type: string, sha256: string}}> $pendingUploads */
+                $pendingUploads = [];
+                $seenHashes = [];
                 foreach ((array) $created->json('missing_files', []) as $missing) {
-                    $file = collect($files)->firstWhere('sha256', $missing);
-                    if ($file === null || isset($uploaded[$missing])) {
+                    if (! is_string($missing) || isset($seenHashes[$missing])) {
                         continue;
                     }
-                    $uploaded[$missing] = true;
+                    $file = collect($files)->firstWhere('sha256', $missing);
+                    if ($file === null) {
+                        continue;
+                    }
+                    $seenHashes[$missing] = true;
 
-                    $uploadUrl = $baseUrl.'/v1/artifacts/'.$created->json('id').'/files/'.$missing;
-                    $createdVersion = (int) $created->json('version');
+                    $uploadUrl = $baseUrl.'/v1/artifacts/'.$createdId.'/files/'.$missing;
                     if ($versionPublish && $createdVersion > 1) {
                         $uploadUrl .= '?version='.$createdVersion;
                     }
 
-                    $upload = Http::withToken($token)
-                        ->withBody($file['bytes'], $file['content_type'])
-                        ->put($uploadUrl);
-
-                    if (! $upload->successful()) {
-                        if ($versionPublish && $upload->status() === 409) {
-                            $errorCode = $upload->json('error.code');
-                            $details = is_array($upload->json('error.details')) ? $upload->json('error.details') : [];
-                            if ($errorCode === 'stale_base') {
-                                $liveVersion = (int) ($details['live_version'] ?? 0);
-                                if ($command->baseVersion !== null) {
-                                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
-                                        'artifact_id' => $artifactIdInput,
-                                        'base_version' => $command->baseVersion,
-                                        'live_version' => $liveVersion,
-                                        'current_version' => $liveVersion,
-                                    ], $artifactIdInput);
-                                }
-
-                                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, [], $artifactIdInput);
-                            }
-
-                            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $artifactIdInput);
-                        }
-
-                        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content.', true, null, [], (string) $created->json('id'));
-                    }
+                    $pendingUploads[] = ['hash' => $missing, 'url' => $uploadUrl, 'file' => $file];
                 }
+
+                $this->uploadMissingFiles($pendingUploads, $command, $token, $createdId, $createdVersion, $referenceId);
             }
         } catch (PublishFailedException $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
             report($exception);
-            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, [], $artifactIdInput);
+            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, ['reference_id' => $referenceId], $artifactIdInput);
         }
 
         /** @var Response $created */
@@ -338,6 +335,144 @@ final class ArtifactPublisher
     }
 
     /**
+     * Uploads every file the Worker reported missing, in bounded-parallel
+     * chunks. Retryable contention (HTTP 503 with `retryable: true`) and
+     * pooled connection failures requeue the affected files for the next
+     * round; the first terminal failure in chunk order fails the publish.
+     * PUTs are content-addressed and the Worker upload is idempotent (a
+     * completed pending upload answers 204, an in-flight one upserts its
+     * version_files row), so retrying a whole chunk is safe.
+     *
+     * @param  list<array{hash: string, url: string, file: array{path: string, bytes: string, content_type: string, sha256: string}}>  $pendingUploads
+     *
+     * @throws PublishFailedException
+     */
+    private function uploadMissingFiles(array $pendingUploads, ArtifactPublish $command, string $token, string $createdId, int $createdVersion, string $referenceId): void
+    {
+        $versionPublish = $command->artifactId !== null;
+        $attempts = 0;
+
+        while ($pendingUploads !== []) {
+            $attempts++;
+            $retryUploads = [];
+            $terminalResponse = null;
+            $connectionFailed = false;
+
+            foreach (array_chunk($pendingUploads, self::UPLOAD_CONCURRENCY) as $chunk) {
+                try {
+                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token): void {
+                        foreach ($chunk as $index => $upload) {
+                            $pool->as((string) $index)
+                                ->withToken($token)
+                                ->withBody($upload['file']['bytes'], $upload['file']['content_type'])
+                                ->put($upload['url']);
+                        }
+                    });
+                } catch (ConnectionException) {
+                    if ($attempts < self::UPLOAD_MAX_ATTEMPTS) {
+                        $retryUploads = [...$retryUploads, ...$chunk];
+
+                        continue;
+                    }
+
+                    $connectionFailed = true;
+
+                    break;
+                }
+
+                foreach ($chunk as $index => $upload) {
+                    $response = $responses[$index] ?? null;
+
+                    if (! $response instanceof Response) {
+                        // Pooled connection failures resolve as values in
+                        // the results, not as thrown exceptions.
+                        if ($attempts < self::UPLOAD_MAX_ATTEMPTS) {
+                            $retryUploads[] = $upload;
+
+                            continue;
+                        }
+
+                        $connectionFailed = true;
+
+                        break;
+                    }
+
+                    if ($response->successful()) {
+                        continue;
+                    }
+
+                    if ($attempts < self::UPLOAD_MAX_ATTEMPTS && $this->isRetryableUploadContention($response)) {
+                        $retryUploads[] = $upload;
+
+                        continue;
+                    }
+
+                    $terminalResponse = $response;
+
+                    break;
+                }
+
+                if ($terminalResponse !== null || $connectionFailed) {
+                    break;
+                }
+            }
+
+            if ($terminalResponse !== null) {
+                if ($versionPublish && $terminalResponse->status() === 409) {
+                    $errorCode = $terminalResponse->json('error.code');
+                    $details = is_array($terminalResponse->json('error.details')) ? $terminalResponse->json('error.details') : [];
+                    if ($errorCode === 'stale_base') {
+                        $liveVersion = (int) ($details['live_version'] ?? 0);
+                        if ($command->baseVersion !== null) {
+                            $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                                'artifact_id' => $command->artifactId,
+                                'base_version' => $command->baseVersion,
+                                'live_version' => $liveVersion,
+                                'current_version' => $liveVersion,
+                            ], $command->artifactId);
+                        }
+
+                        $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, [], $command->artifactId);
+                    }
+
+                    $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $command->artifactId);
+                }
+
+                $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content.', true, null, [
+                    'artifact_id' => $createdId,
+                    'version' => $createdVersion,
+                    'reference_id' => $referenceId,
+                ], $createdId);
+            }
+
+            if ($connectionFailed) {
+                $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, [
+                    'version' => $createdVersion,
+                    'reference_id' => $referenceId,
+                ], $createdId);
+            }
+
+            $pendingUploads = $retryUploads;
+
+            if ($pendingUploads !== []) {
+                usleep((int) min(100_000 * 2 ** ($attempts - 1), 1_000_000));
+            }
+        }
+    }
+
+    /** Whether a failed upload is Worker-side lock contention worth a retry. */
+    private function isRetryableUploadContention(Response $response): bool
+    {
+        if ($response->status() !== 503) {
+            return false;
+        }
+
+        $details = $response->json('error.details');
+
+        return is_array($details) && ($details['retryable'] ?? null) === true;
+    }
+
+    /**
      * The artifact's title after the publish. An update that sends no title
      * keeps the stored one, which only the Worker knows: never report a title
      * guessed from the new content, because it was not saved.
@@ -360,6 +495,9 @@ final class ArtifactPublisher
      */
     private function fail(ArtifactPublish $command, string $code, string $message, bool $retryable = false, ?string $nextAction = null, array $details = [], ?string $artifactId = null): never
     {
+        if ($artifactId !== null && ! isset($details['artifact_id'])) {
+            $details['artifact_id'] = $artifactId;
+        }
         if ($code !== 'configuration_error') {
             $outcome = match ($code) {
                 'upstream_unavailable', 'deployment_rejected' => 'error',
