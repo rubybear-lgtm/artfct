@@ -52,7 +52,7 @@ https://{$ARTFCT_ARTIFACT_HOST} {
 
 	@first_party_assets {
 		method GET HEAD
-		path /__artfct/fonts/*
+		path /__artfct/fonts/* /__artfct/runtime.js
 	}
 	handle @first_party_assets {
 		reverse_proxy {$ARTFCT_ENGINE:engine:8080} {
