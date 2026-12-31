@@ -1,5 +1,7 @@
 <?php
 
+use App\Enums\FeatureReleaseState;
+use App\Models\FeatureRelease;
 use App\Models\Team;
 use App\Services\FeatureFlags;
 use App\Services\Templates\TemplateCatalog;
@@ -28,6 +30,23 @@ test('every shipped template including all 6 promoted starters passes TemplateCa
         expect($definition)->not->toBeNull()
             ->and($definition->contentKeptIn)->not->toBeEmpty();
     }
+
+    $postStarter = $catalog->find('post-starter');
+    expect($postStarter?->requires)->toBe(['artifact-db'])
+        ->and($postStarter?->db)->toBeArray()
+        ->and(array_keys($postStarter?->db['collections'] ?? []))->toBe(['post', 'post.reads'])
+        ->and($postStarter?->contentKeptIn)->toBe(['database' => ['post', 'post.reads'], 'files' => ['index.html']]);
+
+    $onePagerStarter = $catalog->find('one-pager-starter');
+    expect($onePagerStarter?->requires)->toBe(['artifact-db'])
+        ->and($onePagerStarter?->db)->toBeArray()
+        ->and(array_keys($onePagerStarter?->db['collections'] ?? []))->toBe(['tweaks'])
+        ->and($onePagerStarter?->contentKeptIn)->toBe(['database' => ['tweaks'], 'files' => ['index.html', 'tweaks.json']]);
+
+    expect(file_get_contents(resource_path('templates/deck-starter/skill/SKILL.md')))
+        ->toBe(file_get_contents(base_path('skills/presentation/SKILL.md')))
+        ->and(file_get_contents(resource_path('templates/deck-starter/files/SKILL.md')))
+        ->toBe(file_get_contents(base_path('skills/presentation/SKILL.md')));
 });
 
 test('promoted starter files stay byte-for-byte synced with skills/ assets', function (string $key, string $sourceDir) {
@@ -43,6 +62,11 @@ test('promoted starter files stay byte-for-byte synced with skills/ assets', fun
 })->with(array_map(fn (string $key, string $dir): array => [$key, $dir], array_keys(PROMOTED_STARTERS), PROMOTED_STARTERS));
 
 test('TemplateListing and get_guidance(intent) include content_kept_in metadata', function () {
+    FeatureRelease::factory()->create([
+        'key' => 'artifact-templates',
+        'state' => FeatureReleaseState::Released,
+    ]);
+
     $team = Team::factory()->create();
     $summaries = TemplateListing::summaries(TemplateCatalog::default(), app(FeatureFlags::class), $team);
 

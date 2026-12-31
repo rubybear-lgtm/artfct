@@ -1,11 +1,36 @@
 {
     "artifact_type": "post",
-    "content_kept_in": "html",
+    "content_kept_in": {
+        "database": ["post", "post.reads"],
+        "files": ["index.html"]
+    },
+    "db": {
+        "collections": {
+            "post": {
+                "index": "kind"
+            },
+            "post.reads": {
+                "index": "reader"
+            }
+        },
+        "seed": [
+            {
+                "body": {
+                    "kind": "decision",
+                    "owner": "",
+                    "replaced_by": null,
+                    "status": "draft"
+                },
+                "collection": "post",
+                "doc_id": "details"
+            }
+        ]
+    },
     "description": "A decision, announcement, or brand note formatted for team discovery.",
     "edit_access": "edit",
     "entrypoint": "index.html",
     "key": "post-starter",
-    "requires": [],
+    "requires": ["artifact-db"],
     "sharing": "team",
     "title": "Team context post",
     "version": 1
