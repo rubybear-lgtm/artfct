@@ -29,7 +29,7 @@ re-read it with db_list and ask to retry rather than overwriting.
     into the session; say when nothing relevant exists.
 2.  Publish-worthy rule. Eligible news includes decisions, launches,
     outages, changes of date or owner, and agreements worth remembering. Do not post working notes, speculation, or anything sensitive
-    or private. If the person requested a post and facts are unclear, ask before posting.
+    or private. If the person requested a post and facts are unclear, ask before posting. Otherwise skip uncertain items.
 3.  Post conventions. Title under 80 chars stating the news; body with the facts
     (what, who, when, plus a link or id when one exists); exactly one tag;
     published_at set to now. Create with db_set. Edit only your own posts, as a

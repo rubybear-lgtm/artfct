@@ -1357,3 +1357,29 @@ test('get_guidance omits unavailable templates from preferred_templates', functi
     expect($unavailableKeys)->toContain('kanban', 'announcements')
         ->and(array_values(array_intersect($result['preferred_templates'], $unavailableKeys)))->toBe([]);
 });
+
+/** Every document that tells an agent how to change a live page carries the same check before the write. */
+test('guidance that covers writes checks the target and audience first', function (string $path) {
+    expect(file_get_contents(base_path($path)))
+        ->toContain('`get_artifact` without `version`')
+        ->toContain('Check the artifact ID and current `sharing` against the approved target and audience')
+        ->toContain('stop and ask again');
+})->with([
+    ...array_map(
+        fn (string $topic): string => "resources/guidance/{$topic}.md",
+        ['publish', 'collaborate', 'data', 'templates', 'kanban', 'team-wiki', 'announcements', 'handoffs', 'context-post', 'team-doc', 'handoff'],
+    ),
+    'skills/presentation/SKILL.md',
+]);
+
+test('guidance never treats browsing, drafting or a matching title as approval', function (string $topic, string $rule) {
+    expect(ArtifactGuidance::topic($topic)['text'])->toContain($rule);
+})->with([
+    ['templates', 'A request to browse templates does not authorize a copy'],
+    ['publish', 'Drafting, previewing or preparing a file does not authorize publishing'],
+    ['publish', 'If they say no or do not answer, leave it unpublished'],
+    ['publish', '`expected_sharing: "public"`'],
+    ['collaborate', '`expected_sharing: "public"`'],
+    ['handoff', 'A matching title alone does not authorize an update'],
+    ['handoffs', 'asked you to work from this board or approved the change'],
+]);
