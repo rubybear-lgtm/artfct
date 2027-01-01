@@ -220,7 +220,7 @@ test('free plan bundle above tenant ceiling returns bundle_too_large before Work
     Http::assertNothingSent();
 });
 
-test('worker quota refusal returns only the base error fields', function () {
+test('worker quota refusal preserves actionable fields and safe diagnostics', function () {
     configureSigning(testSigningKey());
     config(['services.worker.base_url' => 'https://worker.test']);
 
@@ -240,14 +240,14 @@ test('worker quota refusal returns only the base error fields', function () {
     ])->assertOk();
 
     expect($response->json('result.isError'))->toBeTrue()
-        ->and($response->json('result.structuredContent'))->toBe([
-            'code' => 'quota_exceeded',
-            'retryable' => false,
-            'next_action' => 'get_usage',
-        ])
+        ->and($response->json('result.structuredContent.code'))->toBe('quota_exceeded')
+        ->and($response->json('result.structuredContent.retryable'))->toBeFalse()
+        ->and($response->json('result.structuredContent.next_action'))->toBe('get_usage')
+        ->and($response->json('result.structuredContent.worker_status'))->toBe(403)
+        ->and($response->json('result.structuredContent.worker_code'))->toBe('quota_exceeded')
         ->and($response->json('result.content.0.text'))->toContain('This workspace has reached a limit.');
 
-    $response->assertJsonMissingPath('result.content.0._meta.artfct.details');
+    $response->assertJsonPath('result.content.0._meta.artfct.details.worker_status', 403);
     Http::assertSentCount(1);
 });
 
@@ -271,13 +271,14 @@ test('worker bundle refusal maps to deployment_rejected', function () {
     ])->assertOk();
 
     expect($response->json('result.isError'))->toBeTrue()
-        ->and($response->json('result.structuredContent'))->toBe([
-            'code' => 'deployment_rejected',
-            'retryable' => false,
-        ])
+        ->and($response->json('result.structuredContent.code'))->toBe('deployment_rejected')
+        ->and($response->json('result.structuredContent.retryable'))->toBeFalse()
+        ->and($response->json('result.structuredContent.worker_status'))->toBe(413)
+        ->and($response->json('result.structuredContent.worker_code'))->toBe('bundle_too_large')
+        ->and($response->json('result.structuredContent.reference_id'))->toBeString()
         ->and($response->json('result.content.0.text'))->toContain('The artifact service could not accept this deployment.');
 
-    $response->assertJsonMissingPath('result.content.0._meta.artfct.details');
+    $response->assertJsonPath('result.content.0._meta.artfct.details.worker_status', 413);
     Http::assertSentCount(1);
 });
 

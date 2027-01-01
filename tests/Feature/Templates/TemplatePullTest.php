@@ -421,3 +421,24 @@ test('pull_cleanup_uses_minted_delete_token_when_caller_lacks_artifacts_delete',
         return ($claims['scope'] ?? null) === 'artifacts:delete';
     });
 });
+
+test('a transient Worker create failure preserves diagnostic metadata on a template pull', function () {
+    $team = Team::factory()->create(['plan' => Plan::Team]);
+    releaseTemplates($team);
+    $token = pullToken($team, ['artifacts:deploy', 'artifacts:read', 'data:read', 'data:write']);
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(App\Services\Billing\UsageContract::class, FakeUsage::class);
+    Http::fake(['worker.test/v1/artifacts' => Http::response(['error' => ['code' => 'internal_error']], 500)]);
+
+    test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => ['name' => 'pull_template', 'arguments' => [
+            'template' => 'fixture', 'sharing' => 'private', 'request_id' => 'rub710-pull',
+        ]],
+    ])->assertOk()->assertJsonPath('result.isError', true)
+        ->assertJsonPath('result.structuredContent.code', 'upstream_unavailable')
+        ->assertJsonPath('result.structuredContent.retryable', true)
+        ->assertJsonPath('result.structuredContent.worker_status', 500);
+    expect(TemplatePullRecord::query()->where('request_id', 'rub710-pull')->exists())->toBeFalse();
+    Http::assertSentCount(1);
+});
