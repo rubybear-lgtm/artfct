@@ -11,6 +11,8 @@ use RuntimeException;
  */
 final class PublishFailedException extends RuntimeException
 {
+    public const PUBLIC_CONFIRMATION_MESSAGE = 'The artifact is public or its sharing or title changed. Read get_artifact again and confirm the intended page and public audience with the person if they have not approved it. For a public artifact, pass expected_sharing: "public" (and optionally expected_title) only after confirming.';
+
     /**
      * @param  array<string, mixed>  $details
      */

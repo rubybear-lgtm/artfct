@@ -30,12 +30,13 @@ function versionedArtifact(): array
         'id' => VERSIONED_ARTIFACT_ID,
         'org_id' => $team->slug,
         'user_id' => $member->id,
-        'title' => 'Quarterly report',
+        'title' => 'Quarterly report v3',
         'description' => 'The quarterly report.',
         'content_hash' => str_repeat('a', 64),
         'created_at' => now()->subDays(3)->toIso8601String(),
         'revoked_at' => null,
         'provenance' => ['agent' => 'claude-code', 'repo_url' => null],
+        'can_change_sharing' => true,
     ]);
     $directory->seedVersions(VERSIONED_ARTIFACT_ID, [
         [
@@ -243,4 +244,42 @@ test('the console index carries the data the History link is conditioned on', fu
             // tests/Browser/ArtifactVersionsBrowserTest.php.
             ->where('artifacts.0.revoked_at', null)
             ->where('artifacts.1.revoked_at', fn ($value): bool => $value !== null));
+});
+
+test('console restore requires the public audience confirmation supplied by the person', function () {
+    [$team, $member, $directory] = versionedArtifact();
+    test()->actingAs($member)->get(versionsUrl($team))
+        ->assertInertia(fn (Assert $page) => $page->where('sharing', 'team'));
+
+    expect($directory->updateSharing($team->slug, VERSIONED_ARTIFACT_ID, ['sharing' => 'public'])['status'])->toBe('updated');
+
+    // A form rendered while team-only cannot quietly republish as public.
+    test()->actingAs($member)->post(restoreUrl($team, 2), ['expected_sharing' => 'team'])
+        ->assertRedirect(versionsUrl($team))
+        ->assertSessionHas('inertia.flash_data.toast', [
+            'type' => 'error',
+            'message' => 'The artifact is public or its title changed. Check the current page and audience before restoring.',
+        ]);
+    expect($directory->listVersions($team->slug, VERSIONED_ARTIFACT_ID)['current_version'])->toBe(3);
+
+    test()->actingAs($member)->get(versionsUrl($team))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('sharing', 'public')
+            ->where('title', 'Quarterly report v3')
+            ->where('expectedTitle', 'Quarterly report v3'));
+
+    test()->actingAs($member)->post(restoreUrl($team, 2))
+        ->assertRedirect(versionsUrl($team))
+        ->assertSessionHas('inertia.flash_data.toast', [
+            'type' => 'error',
+            'message' => 'The artifact is public or its title changed. Check the current page and audience before restoring.',
+        ]);
+    expect($directory->listVersions($team->slug, VERSIONED_ARTIFACT_ID)['current_version'])->toBe(3);
+    expect(AuditEvent::query()->where('event_type', AuditEventType::ArtifactVersionRestored)->exists())->toBeFalse();
+
+    test()->actingAs($member)->post(restoreUrl($team, 2), [
+        'expected_sharing' => 'public',
+        'expected_title' => 'Quarterly report v3',
+    ])->assertRedirect(versionsUrl($team));
+    expect($directory->listVersions($team->slug, VERSIONED_ARTIFACT_ID)['current_version'])->toBe(4);
 });

@@ -48,7 +48,7 @@ test('deploy_artifact without base_version keeps compatibility behavior while st
     Http::assertSent(fn (Request $req): bool => $req->method() === 'POST'
         && str_ends_with($req->url(), '/versions')
         && ! array_key_exists('base_version', $req->data())
-        && $req['require_public_confirmation'] === false);
+        && $req['require_public_confirmation'] === true);
 });
 
 test('deploy_artifact with artifact_id and no base_version fails closed when strict-write-guards is enabled', function () {
@@ -77,7 +77,7 @@ test('deploy_artifact with artifact_id and no base_version fails closed when str
     Http::assertNothingSent();
 });
 
-test('deploy_artifact forwards base_version and require_public_confirmation directly to Worker without pre-flight GET', function () {
+test('deploy_artifact forwards base_version directly to Worker without pre-flight GET', function () {
     configureArtifactLinks();
     config(['services.worker.base_url' => 'https://worker.test']);
     app()->bind(UsageContract::class, FakeUsage::class);
@@ -118,7 +118,7 @@ test('deploy_artifact forwards base_version and require_public_confirmation dire
 
     expect($refused->json('result.content.0._meta.artfct.errorCode'))->toBe('public_overwrite_requires_confirmation');
 
-    // No racy pre-flight GET was made; only POST /versions with base_version and strict guard flag.
+    // No racy pre-flight GET was made; only POST /versions with base_version and an always-on legacy confirmation flag.
     Http::assertSentCount(1);
     Http::assertSent(fn (Request $req): bool => $req->method() === 'POST'
         && str_ends_with($req->url(), '/versions')
@@ -126,7 +126,7 @@ test('deploy_artifact forwards base_version and require_public_confirmation dire
         && $req['require_public_confirmation'] === true);
 });
 
-test('edit_artifact forwards expected_sharing, expected_title, and strict-write-guards flag and surfaces public overwrite refusal', function (bool $strict) {
+test('edit_artifact forwards expected_sharing and expected_title and always-on legacy flag and surfaces public overwrite refusal regardless of strict-write-guards', function (bool $strict) {
     configureArtifactLinks();
     config(['services.worker.base_url' => 'https://worker.test']);
     app()->bind(UsageContract::class, FakeUsage::class);
@@ -175,8 +175,66 @@ test('edit_artifact forwards expected_sharing, expected_title, and strict-write-
         && str_ends_with($req->url(), '/edits')
         && $req['expected_sharing'] === 'team'
         && $req['expected_title'] === 'Wrong Title'
-        && $req['require_public_confirmation'] === $strict);
+        && $req['require_public_confirmation'] === true);
 })->with([
-    'compatibility window (flag off)' => [false],
-    'strict enforcement (flag on)' => [true],
+    'strict-write-guards off' => [false],
+    'strict-write-guards on' => [true],
 ]);
+
+test('final upload public confirmation refusal is preserved over a sibling missing upload', function () {
+    configureArtifactLinks();
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->bind(UsageContract::class, FakeUsage::class);
+
+    $team = Team::factory()->create(['slug' => 'rub-706-upload-refusal']);
+    $token = remoteMcpToken($team);
+    $html = '<!doctype html><html><body><h1>Changed</h1></body></html>';
+    $css = 'body { color: red; }';
+    $htmlHash = hash('sha256', $html);
+    $cssHash = hash('sha256', $css);
+
+    Http::fake([
+        'worker.test/v1/artifacts/'.GUARD_ARTIFACT_ID.'/versions' => Http::response([
+            'id' => GUARD_ARTIFACT_ID,
+            'version' => 2,
+            'created' => true,
+            'missing_files' => [$htmlHash, $cssHash],
+        ], 201),
+        'worker.test/v1/artifacts/'.GUARD_ARTIFACT_ID.'/files/'.$htmlHash.'*' => Http::response([], 404),
+        'worker.test/v1/artifacts/'.GUARD_ARTIFACT_ID.'/files/'.$cssHash.'*' => Http::response([
+            'error' => [
+                'code' => 'version_conflict',
+                'message' => 'Confirm the public audience with the person.',
+                'details' => [
+                    'reason' => 'public_overwrite_requires_confirmation',
+                    'live_sharing' => 'public',
+                    'live_title' => 'Public Launch',
+                ],
+            ],
+        ], 409),
+    ]);
+
+    $response = test()->withToken($token)->postJson('/mcp', [
+        'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+        'params' => [
+            'name' => 'deploy_artifact',
+            'arguments' => [
+                'artifact_id' => GUARD_ARTIFACT_ID,
+                'base_version' => 1,
+                'files' => [
+                    ['path' => 'index.html', 'content' => $html],
+                    ['path' => 'style.css', 'content' => $css],
+                ],
+            ],
+        ],
+    ])->assertOk()->assertJsonPath('result.isError', true);
+
+    expect($response->json('result.content.0._meta.artfct.errorCode'))->toBe('public_overwrite_requires_confirmation')
+        ->and($response->json('result.content.0._meta.artfct.retryable'))->toBeFalse()
+        ->and($response->json('result.content.0._meta.artfct.nextAction'))->toBe('get_artifact')
+        ->and($response->json('result.structuredContent.phase'))->toBe('upload')
+        ->and($response->json('result.structuredContent.worker_status'))->toBe(409)
+        ->and($response->json('result.structuredContent.worker_code'))->toBe('version_conflict')
+        ->and($response->json('result.structuredContent.reference_id'))->toBeString()->not->toBeEmpty()
+        ->and($response->json('result.structuredContent.version'))->toBe(2);
+});

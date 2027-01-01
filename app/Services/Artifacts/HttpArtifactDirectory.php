@@ -255,14 +255,22 @@ final class HttpArtifactDirectory implements ArtifactDirectory
         return $response->json() ?: null;
     }
 
-    public function restoreVersion(string $orgSlug, string $artifactId, int $version): array
-    {
+    public function restoreVersion(
+        string $orgSlug,
+        string $artifactId,
+        int $version,
+        ?string $expectedSharing = null,
+        ?string $expectedTitle = null,
+    ): array {
         if (! $this->baseUrl) {
             return ['status' => 'not_found', 'version' => null];
         }
 
         $response = Http::withToken(WorkerCredential::forOrg($orgSlug))
-            ->post(rtrim($this->baseUrl, '/')."/v1/artifacts/{$artifactId}/versions/{$version}/restore");
+            ->post(rtrim($this->baseUrl, '/')."/v1/artifacts/{$artifactId}/versions/{$version}/restore", array_filter([
+                'expected_sharing' => $expectedSharing,
+                'expected_title' => $expectedTitle,
+            ], static fn ($value) => $value !== null));
 
         if ($response->successful()) {
             return [
@@ -274,7 +282,9 @@ final class HttpArtifactDirectory implements ArtifactDirectory
         return match ($response->status()) {
             403 => ['status' => 'forbidden', 'version' => null],
             404 => ['status' => 'not_found', 'version' => null],
-            409 => ['status' => 'conflict', 'version' => null],
+            409 => ['status' => $response->json('error.details.reason') === 'public_overwrite_requires_confirmation'
+                ? 'public_confirmation_required'
+                : 'conflict', 'version' => null],
             default => throw new HttpResponseException(response()->json(['error' => 'Artifact service error'], 502)),
         };
     }

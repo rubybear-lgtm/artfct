@@ -46,7 +46,6 @@ final class ArtifactEditor
         ?string $clientName,
         ?string $expectedSharing = null,
         ?string $expectedTitle = null,
-        bool $requirePublicConfirmation = true,
         ?array $handoffFence = null,
     ): array {
         try {
@@ -81,7 +80,8 @@ final class ArtifactEditor
                     'provenance' => $provenance,
                     'expected_sharing' => $expectedSharing,
                     'expected_title' => $expectedTitle,
-                    'require_public_confirmation' => $requirePublicConfirmation,
+                    // Compatibility with an older Worker during deployment.
+                    'require_public_confirmation' => true,
                     'handoff_fence' => $handoffFence,
                 ], fn (mixed $value): bool => $value !== null),
             );
@@ -181,7 +181,7 @@ final class ArtifactEditor
             $code === 'validation_failed' => new PublishFailedException((string) ($response->json('error.message') ?? "The edit to {$file} failed validation."), 'validation_failed', false, 'read_artifact', array_filter(['artifact_id' => $artifactId, 'path' => $path], fn (mixed $v): bool => $v !== null), $artifactId),
             $code === 'quota_exceeded' => new PublishFailedException('This workspace has reached a limit. Use get_usage to see which.', 'quota_exceeded', false, 'get_usage', [], $artifactId),
             $code === 'forbidden' => new PublishFailedException('You can only edit artifacts you own or that are shared with you for editing.', 'edit_forbidden', false, null, [], $artifactId),
-            $code === 'version_conflict' && ($details['reason'] ?? null) === 'public_overwrite_requires_confirmation' => new PublishFailedException((string) ($response->json('error.message') ?? 'Updating a live public artifact requires expected_sharing: "public".'), 'public_overwrite_requires_confirmation', false, 'get_artifact', $details, $artifactId),
+            $code === 'version_conflict' && ($details['reason'] ?? null) === 'public_overwrite_requires_confirmation' => new PublishFailedException(PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, 'public_overwrite_requires_confirmation', false, 'get_artifact', $details, $artifactId),
             $code === 'version_conflict' => new PublishFailedException('Another version was being published at the same time. Check the live version with get_artifact, then retry.', 'version_conflict', true, 'get_artifact', [], $artifactId),
             $response->status() === 404 => new PublishFailedException('That artifact was not found in the authenticated workspace.', 'artifact_not_found', false, null, [], $artifactId),
             $response->status() === 413 => new PublishFailedException('The edited file or bundle would be too large.', 'payload_too_large', false, null, [], $artifactId),

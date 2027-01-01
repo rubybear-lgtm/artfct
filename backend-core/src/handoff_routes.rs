@@ -257,6 +257,8 @@ async fn load_protected_board<E: EngineEnv>(
 pub(crate) struct RequestIdentity {
     operation: String,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    compatible_fingerprints: Vec<String>,
 }
 
 impl RequestIdentity {
@@ -264,31 +266,72 @@ impl RequestIdentity {
         use sha2::{Digest, Sha256};
         // MCP regenerates provenance when the same actor reconnects. It is
         // recorded on the version but does not change the requested mutation.
-        let mutation = raw
-            .as_object()
-            .ok_or_else(|| EngineError::new("Expected a mutation object"))?
-            .iter()
-            .filter(|(field, _)| field.as_str() != "provenance")
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let bytes = serde_json::to_vec(&(target, mutation))?;
+        let fingerprint = |raw: &Value| -> EngineResult<String> {
+            let mutation = raw
+                .as_object()
+                .ok_or_else(|| EngineError::new("Expected a mutation object"))?
+                .iter()
+                .filter(|(field, _)| field.as_str() != "provenance")
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let bytes = serde_json::to_vec(&(target, mutation))?;
+            Ok(format!("{:x}", Sha256::digest(bytes)))
+        };
+        let primary = fingerprint(raw)?;
+        let mut compatible_fingerprints = Vec::new();
+        if matches!(operation, "deploy_artifact" | "edit_artifact") {
+            // Older Laravel versions always sent the strict-write-guards
+            // boolean, and existing handoff records hashed it. The Worker no
+            // longer treats this transport flag as part of the mutation.
+            // Accept only that field's three historical forms; all actual
+            // mutation and confirmation parameters must still match.
+            for flag in [None, Some(false), Some(true)] {
+                let mut legacy = raw.clone();
+                let object = legacy
+                    .as_object_mut()
+                    .ok_or_else(|| EngineError::new("Expected a mutation object"))?;
+                if let Some(value) = flag {
+                    object.insert("require_public_confirmation".to_string(), json!(value));
+                } else {
+                    object.remove("require_public_confirmation");
+                }
+                let alternative = fingerprint(&legacy)?;
+                if alternative != primary {
+                    compatible_fingerprints.push(alternative);
+                }
+            }
+        }
         Ok(Self {
             operation: operation.into(),
-            fingerprint: format!("{:x}", Sha256::digest(bytes)),
+            fingerprint: primary,
+            compatible_fingerprints,
         })
     }
 
     fn encode(&self, response: &Value) -> EngineResult<String> {
-        Ok(serde_json::to_string(
-            &json!({"identity": self, "response": response}),
-        )?)
+        Ok(serde_json::to_string(&json!({
+            "identity": {"operation": self.operation, "fingerprint": self.fingerprint},
+            "response": response
+        }))?)
     }
 
     fn replay(&self, stored: &str) -> EngineResult<EngineResponse> {
         let mut record: Value = serde_json::from_str(stored)?;
-        if self.fingerprint.is_empty()
-            || record.get("identity") != Some(&json!(self))
-            || record.get("response").is_none()
-        {
+        let identity = record.get("identity");
+        let stored_operation = identity
+            .and_then(|value| value.get("operation"))
+            .and_then(Value::as_str);
+        let stored_fingerprint = identity
+            .and_then(|value| value.get("fingerprint"))
+            .and_then(Value::as_str);
+        let same_mutation = stored_operation == Some(self.operation.as_str())
+            && stored_fingerprint.is_some_and(|stored| {
+                stored == self.fingerprint.as_str()
+                    || self
+                        .compatible_fingerprints
+                        .iter()
+                        .any(|candidate| candidate == stored)
+            });
+        if self.fingerprint.is_empty() || !same_mutation || record.get("response").is_none() {
             return handoff_error(
                 "idempotency_conflict",
                 "This key is already in use. Use a new key for a different request.",
@@ -1485,6 +1528,39 @@ mod tests {
                 original,
                 RequestIdentity::new(op, "target", &request).unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn legacy_confirmation_flag_does_not_break_fenced_replay() {
+        for operation in ["deploy_artifact", "edit_artifact"] {
+            let original = json!({
+                "base_version": 1,
+                "expected_sharing": "team",
+                "handoff_fence": {"claim_id": "abc"},
+            });
+            let variants = [
+                original.clone(),
+                json!({"base_version": 1, "expected_sharing": "team", "handoff_fence": {"claim_id":"abc"}, "require_public_confirmation":false}),
+                json!({"base_version": 1, "expected_sharing": "team", "handoff_fence": {"claim_id":"abc"}, "require_public_confirmation":true}),
+            ];
+            for old in &variants {
+                let identity = RequestIdentity::new(operation, "target", old).unwrap();
+                // Persistent record in the exact v1.22 shape.
+                let stored = json!({
+                    "identity": {"operation": operation, "fingerprint": identity.fingerprint},
+                    "response": {"version": 2},
+                })
+                .to_string();
+                for new in &variants {
+                    let retry = RequestIdentity::new(operation, "target", new).unwrap();
+                    assert_eq!(retry.replay(&stored).unwrap().status, 200);
+                }
+                let mut different = original.clone();
+                different["expected_sharing"] = json!("public");
+                let retry = RequestIdentity::new(operation, "target", &different).unwrap();
+                assert_eq!(retry.replay(&stored).unwrap().status, 409);
+            }
         }
     }
 

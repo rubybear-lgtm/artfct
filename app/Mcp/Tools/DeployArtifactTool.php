@@ -51,7 +51,7 @@ final class DeployArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.23.0',
+            'guidanceVersion' => '1.24.0',
             'toolVersion' => '1.2.2',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
@@ -324,7 +324,6 @@ final class DeployArtifactTool extends Tool
                 remove: $remove,
                 expectedSharing: $validated['expected_sharing'] ?? null,
                 expectedTitle: $validated['expected_title'] ?? null,
-                requirePublicConfirmation: $strictWriteGuards,
                 handoffFence: isset($validated['handoff_fence']) ? [
                     'board_id' => (string) $validated['handoff_fence']['board_id'],
                     'doc_id' => (string) $validated['handoff_fence']['doc_id'],
@@ -436,7 +435,7 @@ final class DeployArtifactTool extends Tool
             'artifact_id' => $schema->string()->max(128)->description('To update an artifact you published before, pass its id; this publishes a new version with the same link instead of a new artifact. Omitted title, description, sharing, edit_access and collection keep their previous values.')->nullable(),
             'artifact_type' => $schema->string()->enum(ArtifactType::values())->description('What this is: report, table, document, mockup, slide_deck, dashboard, post, design_system or other. Optional; inferred from the content when omitted, and a later version keeps a type you declared.')->nullable(),
             'base_version' => $schema->integer()->min(1)->description('Pass with `artifact_id`: the version your change is built on (from get_artifact or read_artifact). Enforced atomically by the Worker; if the artifact moved on, nothing is published and stale_base returns live_version. Required when strict write guards are enabled.')->nullable(),
-            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('With `artifact_id`: pass `"public"` to confirm overwriting a live `public` artifact (required when strict write guards are enabled).')->nullable(),
+            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('With `artifact_id`: pass `"public"` to confirm overwriting a live `public` artifact (required for live public artifacts).')->nullable(),
             'expected_title' => $schema->string()->max(200)->description('Optional with `artifact_id` and `expected_sharing: "public"`: confirms the live public artifact title matches before overwriting.')->nullable(),
             'mode' => $schema->string()->enum(['replace', 'patch'])->description('With `artifact_id`: `replace` (default) replaces the whole bundle; `patch` carries over unchanged files and only adds/overwrites `files` and deletes paths in `remove`.')->nullable(),
             'remove' => $schema->array()->items($schema->string()->max(255))->max(self::MAX_BUNDLE_FILES)->description('With `artifact_id` and `mode: "patch"`: relative file paths to remove from the bundle (cannot remove the entrypoint without replacing it).')->nullable(),

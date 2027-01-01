@@ -33,8 +33,6 @@ struct EditRequest {
     expected_sharing: Option<String>,
     #[serde(default)]
     expected_title: Option<String>,
-    #[serde(default)]
-    require_public_confirmation: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -560,7 +558,6 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             artifact.title.as_deref(),
             request.expected_sharing.as_deref(),
             request.expected_title.as_deref(),
-            request.require_public_confirmation,
         ) {
             return error_with_details(ErrorCode::VersionConflict, &message, 409, details);
         }
@@ -619,7 +616,14 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             .provenance
             .clone()
             .unwrap_or_else(|| serde_json::json!({}));
-        let mut statements = vec![
+        let mut statements = crate::version_routes::public_overwrite_transaction_guard(
+            &artifact.row_id,
+            &now,
+            request.expected_sharing.as_deref(),
+            request.expected_title.as_deref(),
+            events::regulated_mode_enabled(env),
+        );
+        statements.extend([
             cross_org_guard_statement(
                 &artifact.row_id,
                 &now,
@@ -653,7 +657,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             SqlStatement::new(insert_version_files)
                 .bind_str(&version_id)
                 .bind_str(&manifest_json),
-        ];
+        ]);
         for file in &manifest.files {
             statements.push(
                 SqlStatement::new(
@@ -727,6 +731,18 @@ pub(crate) async fn post_edits<E: EngineEnv>(
         if let Err(error) = storage.execute_batch(statements).await {
             release_blob_if_unreferenced(&storage, &file_hash).await?;
             let message = error.to_string();
+            if crate::version_routes::is_public_overwrite_guard_violation(&message) {
+                return crate::version_routes::public_overwrite_commit_refusal(
+                    env,
+                    &org,
+                    artifact_id,
+                    &artifact.row_id,
+                    &viewer,
+                    request.expected_sharing.as_deref(),
+                    request.expected_title.as_deref(),
+                )
+                .await;
+            }
             if is_cross_org_guard_violation(&message) {
                 let live = version_target(env, &org, artifact_id, &viewer).await?;
                 return match live {
@@ -745,7 +761,6 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                                 live.title.as_deref(),
                                 request.expected_sharing.as_deref(),
                                 request.expected_title.as_deref(),
-                                request.require_public_confirmation,
                             )
                         {
                             return error_with_details(

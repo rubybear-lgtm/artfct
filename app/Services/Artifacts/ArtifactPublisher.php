@@ -148,6 +148,9 @@ final class ArtifactPublisher
             // A new version keeps the artifact's existing sharing, so those
             // fields are deliberately absent from a version request.
             if ($versionPublish) {
+                // A stale Worker still honors this legacy flag. New Workers
+                // ignore it and enforce public confirmation unconditionally.
+                $payload['require_public_confirmation'] = true;
                 if ($command->baseVersion !== null) {
                     $payload['base_version'] = $command->baseVersion;
                 }
@@ -157,7 +160,6 @@ final class ArtifactPublisher
                 if ($command->expectedTitle !== null) {
                     $payload['expected_title'] = $command->expectedTitle;
                 }
-                $payload['require_public_confirmation'] = $command->requirePublicConfirmation;
                 if ($command->mode === 'patch') {
                     $payload['mode'] = 'patch';
                     if ($command->remove !== []) {
@@ -328,7 +330,7 @@ final class ArtifactPublisher
                 ], $artifactIdInput);
             }
             if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
-                $this->fail($command, 'public_overwrite_requires_confirmation', (string) ($created->json('error.message') ?? 'Updating a live public artifact requires expected_sharing: "public".'), false, 'get_artifact', $details, $artifactIdInput);
+                $this->fail($command, 'public_overwrite_requires_confirmation', PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, false, 'get_artifact', $details, $artifactIdInput);
             }
             $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, $workerDetails, $artifactIdInput);
         }
@@ -522,7 +524,7 @@ final class ArtifactPublisher
                         continue;
                     }
 
-                    if ($this->isStaleBaseResponse($response)) {
+                    if ($this->isDefinitiveWriteRefusal($response)) {
                         $this->failUploadTerminalResponse($response, $command, $createdId, $createdVersion, $referenceId);
                     }
 
@@ -575,10 +577,12 @@ final class ArtifactPublisher
         return ($deadline - hrtime(true)) / 1_000_000_000;
     }
 
-    /** Whether a failed upload carries the stale-base verdict for this publish. */
-    private function isStaleBaseResponse(Response $response): bool
+    /** Prioritize the actual refusal over sibling PUTs observing the discarded version. */
+    private function isDefinitiveWriteRefusal(Response $response): bool
     {
-        return $response->status() === 409 && $response->json('error.code') === 'stale_base';
+        return $response->status() === 409
+            && ($response->json('error.code') === 'stale_base'
+                || $response->json('error.details.reason') === 'public_overwrite_requires_confirmation');
     }
 
     /**
@@ -586,17 +590,26 @@ final class ArtifactPublisher
      */
     private function failUploadTerminalResponse(Response $response, ArtifactPublish $command, string $createdId, int $createdVersion, string $referenceId): never
     {
+        // Every terminal refusal keeps the bounded diagnostics, including
+        // specialized public/stale/fencing errors. The version is reserved,
+        // not necessarily live; never log the underlying response details.
+        $diagnostics = WorkerWriteFailure::details($referenceId, 'upload', $response) + ['artifact_id' => $createdId, 'version' => $createdVersion];
+        WorkerWriteFailure::log($diagnostics);
+
         $code = $response->json('error.code');
         if ($command->artifactId !== null && in_array($code, ['actor_id_required', 'idempotency_conflict', 'claim_fenced'], true)) {
-            $this->fail($command, $code, (string) ($response->json('error.message') ?? 'Handoff write rejected.'), false, null, (array) $response->json('error.details', []), $command->artifactId);
+            $this->fail($command, $code, (string) ($response->json('error.message') ?? 'Handoff write rejected.'), false, null, $diagnostics + (array) $response->json('error.details', []), $command->artifactId);
         }
         if ($command->artifactId !== null && $response->status() === 409) {
             $errorCode = $response->json('error.code');
             $details = is_array($response->json('error.details')) ? $response->json('error.details') : [];
+            if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
+                $this->fail($command, 'public_overwrite_requires_confirmation', PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, false, 'get_artifact', $diagnostics + $details, $command->artifactId);
+            }
             if ($errorCode === 'stale_base') {
                 $liveVersion = (int) ($details['live_version'] ?? 0);
                 if ($command->baseVersion !== null) {
-                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', $diagnostics + [
                         'artifact_id' => $command->artifactId,
                         'base_version' => $command->baseVersion,
                         'live_version' => $liveVersion,
@@ -604,19 +617,17 @@ final class ArtifactPublisher
                     ], $command->artifactId);
                 }
 
-                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, [], $command->artifactId);
+                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, $diagnostics, $command->artifactId);
             }
 
-            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $command->artifactId);
+            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, $diagnostics, $command->artifactId);
         }
 
-        $details = WorkerWriteFailure::details($referenceId, 'upload', $response) + ['artifact_id' => $createdId, 'version' => $createdVersion];
-        WorkerWriteFailure::log($details);
         // Preserve the existing upload refusal code for clients that consume
         // it, but no longer recommend retrying deterministic 4xx refusals.
         // A lost response or 5xx may already have committed the file/version.
         $retryable = $response->status() >= 500 || in_array($response->status(), [408, 429], true);
-        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content. Check the live artifact before retrying.', $retryable, 'get_artifact', $details, $createdId);
+        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content. Check the live artifact before retrying.', $retryable, 'get_artifact', $diagnostics, $createdId);
     }
 
     /** Whether a failed upload is Worker-side lock contention worth a retry. */

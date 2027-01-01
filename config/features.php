@@ -27,7 +27,7 @@ return [
         ],
         'strict-write-guards' => [
             'name' => 'Strict write guards',
-            'description' => 'Requires base_version on deploy_artifact version updates and explicit expected_sharing: "public" confirmation on mutating writes to live public artifacts. Enable after MCP clients refresh the updated tool definitions.',
+            'description' => 'Requires base_version on deploy_artifact version updates. Overwriting or editing a live public artifact always requires expected_sharing: "public" at the Worker boundary, regardless of this flag.',
             'self_hosted' => true,
         ],
     ],

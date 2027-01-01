@@ -101,9 +101,17 @@ interface ArtifactDirectory
      * @param  string  $orgSlug  Organization slug
      * @param  string  $artifactId  Permanent artifact identifier
      * @param  int  $version  The version to restore (1-based)
-     * @return array{status: 'restored'|'unchanged'|'forbidden'|'not_found'|'conflict', version: ?int}
+     * @param  string|null  $expectedSharing  Live sharing to confirm when restoring a public artifact
+     * @param  string|null  $expectedTitle  Live title to confirm when restoring a public artifact
+     * @return array{status: 'restored'|'unchanged'|'forbidden'|'not_found'|'conflict'|'public_confirmation_required', version: ?int}
      */
-    public function restoreVersion(string $orgSlug, string $artifactId, int $version): array;
+    public function restoreVersion(
+        string $orgSlug,
+        string $artifactId,
+        int $version,
+        ?string $expectedSharing = null,
+        ?string $expectedTitle = null,
+    ): array;
 
     /**
      * Fetch one export blob's bytes, or null when the organization has no
