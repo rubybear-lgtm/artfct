@@ -23,8 +23,10 @@ The page also carries a snapshot block for search and for readers without JavaSc
 
 1. Search the library for the same topic with `search_artifacts` before you write anything. Use the decision's own words as the query.
 2. `read_artifact` each post you rely on or might duplicate, and cite its id and version in your post.
-3. If an existing post already covers the same decision, update it with `edit_artifact` (read it first with `read_artifact` and `format: source`) instead of publishing a duplicate.
-4. Otherwise, declare the `post` collections in the db manifest and seed `details` with the real kind, owner and status. Pass this as the `db` argument of `deploy_artifact`:
+3. If an existing post already covers the same decision, confirm the intended post and its audience, then update it with `edit_artifact` (read it first with `read_artifact` and `format: source`) instead of publishing a duplicate. Immediately before each update or retry, call `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If either changed or cannot be verified, stop and ask again. Do this for each post, including status changes and superseded snapshots.
+4. Otherwise, once the person has approved publishing, start the post in one of two ways, never both:
+   a. Call `pull_template` with `template: "post-starter"`, a `title`, the approved `sharing` (`team` or `private`) and a `request_id`. A pull cannot make a public post: if the person wants one, tell them to change the sharing on the post's page. This publishes the post, so keep its `id`; if you already have an `id` from a pull, use it. Fill `index.html` with `edit_artifact`, set the real kind, owner and status on doc `details` with `db_update`. In step 5, skip the deploy but still check the snapshot.
+   b. Or write the page yourself, declare the `post` collections and seed `details` with the real kind, owner and status. Pass this as the `db` argument of `deploy_artifact`:
 
 ```json
 {
@@ -49,7 +51,7 @@ The page also carries a snapshot block for search and for readers without JavaSc
 
 Seed `status` as `current` for a post you publish now. Use `draft` only when the person asks for a draft. Seeds apply on the first deploy only. Later changes go through `db_update`.
 
-5. Deploy the post with `deploy_artifact`, `artifact_type: post` and a two-to-four-word title. Keep the snapshot values equal to the data values, in title case. Keep the `view_url` from the result.
+5. Set the snapshot's Date and keep its other values equal to the data values, in title case. If you wrote the page yourself, do this first, then deploy it with `deploy_artifact`, `artifact_type: post` and a two-to-four-word title. Keep the `view_url` from the result.
 6. When this decision supersedes an older post, do it after step 5, because you need the new post's id and view URL:
    a. `db_update` the old post with its artifact `id`, collection `post`, doc_id `details`, and `data` `{"status": "superseded", "replaced_by": "<new artifact id>"}`.
    b. Republish the old post with `edit_artifact`: read its source, then change only the snapshot, with its `artifact_id` and `base_version`. It shows Status `Superseded` and a Replaced by link to the new view URL.

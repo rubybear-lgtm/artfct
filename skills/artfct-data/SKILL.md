@@ -14,6 +14,7 @@ Some artifacts keep shared data: a kanban board's cards, a tracker's rows. Only 
 
 ## Writing safely
 
+- Write only when the person requests or approves the change. Immediately before each write or retry, call `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If either changed or cannot be verified, stop and ask again.
 - Read before you write. Each record has a `version`. Pass it as `if_version` to `db_set`, `db_update` or `db_delete`, so you never overwrite or remove a change someone else made. `if_version` 0 means the record must not exist yet.
 - On `version_conflict` the error carries the current record: merge into it and try again. Never retry the same write blindly.
 - `db_update` merges the fields you give into the record. `db_set` replaces the whole record. Use `db_batch` to change several records together, all or none.

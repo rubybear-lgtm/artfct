@@ -9,6 +9,7 @@ use App\Mcp\Support\McpErrorResponse;
 use App\Mcp\Support\McpTelemetry;
 use App\Models\McpConnection;
 use App\Services\Templates\PullFailedException;
+use App\Services\Templates\TemplateCatalog;
 use App\Services\Templates\TemplateFeatures;
 use App\Services\Templates\TemplatePull;
 use App\Services\Templates\TemplatePuller;
@@ -26,7 +27,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks to start from a kanban, wiki, announcements board or other official template in their library. get_guidance (topic templates) documents the formats and limits. Creates a new artifact you own with seed rows only, never another team\'s live rows. Pass request_id once per dialog so a retry returns the same artifact. A data-backed template needs data:read and data:write on top of artifacts:deploy. Quota and the daily publish limit apply as for deploy_artifact.')]
+#[Description('Use when the person asks to start from a kanban, wiki, announcements board or other official template in their library. get_guidance (topic templates) documents the formats and limits. Returns the new artifact and the template\'s instructions: follow them to fill it in. Creates a new artifact you own with seed rows only, never another team\'s live rows. Pass request_id once per dialog so a retry returns the same artifact. A data-backed template needs data:read and data:write on top of artifacts:deploy. Quota and the daily publish limit apply as for deploy_artifact.')]
 #[Name('pull_template')]
 #[Title('Pull template')]
 #[IsReadOnly(false)]
@@ -39,8 +40,8 @@ final class PullTemplateTool extends FeatureFlaggedTool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.21.0',
-            'toolVersion' => '1.1.0',
+            'guidanceVersion' => '1.22.0',
+            'toolVersion' => '1.2.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
             'compatibility' => 'stable',
@@ -144,9 +145,22 @@ final class PullTemplateTool extends FeatureFlaggedTool
             'sharing' => $result['sharing'],
             'content_kept_in' => $result['content_kept_in'],
             'created' => $result['created'],
+            'instructions' => $this->instructions($result['template_key'], $result['id']),
             'organization' => McpContext::team()->slug,
             'organization_name' => McpContext::team()->name,
         ]);
+    }
+
+    /**
+     * The template's own skill text from the catalog, never from the artifact,
+     * whose copy anyone with edit access can change.
+     */
+    private function instructions(string $templateKey, string $artifactId): string
+    {
+        $skill = (string) app(TemplateCatalog::class)->find($templateKey)?->skill;
+        $body = trim((string) preg_replace('/\A---\n.*?\n---\n/s', '', $skill));
+
+        return "You have pulled this template: it is published as artifact {$artifactId}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact. The pull step below is done: skip it. Still run any search for related work, and ignore this artifact in the results.\n\n{$body}";
     }
 
     /**

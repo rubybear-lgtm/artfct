@@ -2,7 +2,7 @@
 
 Use a team handoffs board to coordinate work across agents with lease-protected claims and atomic artifact commit fencing. The board declares a `handoffs` collection with `index: "routing_key"` and `protected_handoffs: true`.
 
-Before every write or retry, use `get_artifact` to confirm the intended board and its current `sharing`. If the target or audience differs from what the person approved or is unclear, stop and ask again.
+Write only when the person has asked you to work from this board or approved the change. That covers the claim, renew, deliver and complete calls for the work they asked for. Opening a handoff for someone else needs its own request or approval. Before every write or retry, use `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If the target or audience differs, or cannot be verified, stop and ask again.
 
 ## Board schema
 
@@ -17,7 +17,7 @@ Collection `handoffs`, indexed on `routing_key` (`{assignee}:{state}`, for examp
 
 ## Named handoff lifecycle
 
-Always pass a unique `idempotency_key` on every mutation so retries are safe:
+Pass an `idempotency_key` on every mutation. Use a new key for each operation. When you retry a call that may have gone through, send the same key and the same arguments, so it cannot happen twice:
 
 1. `handoff_open(board_id, doc_id, kind, target_artifact_id, target_version, assignee, summary, idempotency_key)` — opens a new handoff in `open` state.
 2. `handoff_claim(board_id, doc_id, if_version, lease_seconds, idempotency_key)` — claims an `open` row; server stamps your signed `actor_id`, a fresh UUID `claim_id`, and `lease_until`.

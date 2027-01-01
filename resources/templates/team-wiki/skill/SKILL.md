@@ -2,7 +2,7 @@
 
 Build and maintain this team's wiki: ingest sources, answer from the wiki, lint it on request. Works pulled as `private` (personal knowledge) or `team` (shared); pages carry `visibility` and the page header shows which mode it is in.
 
-Before every write or retry, use `get_artifact` to confirm the intended board and its current `sharing`. If the target or audience differs from what the person approved or is unclear, stop and ask again.
+Before every write or retry, use `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If the target or audience differs, or cannot be verified, stop and ask again.
 
 ## Board schema
 

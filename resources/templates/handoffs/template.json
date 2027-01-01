@@ -19,5 +19,5 @@
     "requires": ["artifact-db"],
     "sharing": "team",
     "title": "Team handoffs",
-    "version": 1
+    "version": 2
 }
