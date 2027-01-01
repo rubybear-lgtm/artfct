@@ -101,6 +101,13 @@ const databaseTools = new Set(
 );
 databaseTools.forEach((name) => supportedTools.add(name));
 
+// Only the db_* tools are experimental. The handoff_* tools share the
+// artifact-db flag gate but declare stable compatibility in their own
+// metadata, so presence-gating and compatibility stay separate sets.
+const experimentalTools = new Set(
+    [...databaseTools].filter((name) => name.startsWith('db_')),
+);
+
 const client = {
     name: 'artfct-live-smoke',
     version: '1.0.0',
@@ -124,7 +131,7 @@ for (const tool of tools.result?.tools ?? []) {
     );
     assert(
         metadata?.compatibility ===
-            (databaseTools.has(tool.name) ? 'experimental' : 'stable'),
+            (experimentalTools.has(tool.name) ? 'experimental' : 'stable'),
         tool.name + ' reported unexpected compatibility metadata',
     );
     assert(
