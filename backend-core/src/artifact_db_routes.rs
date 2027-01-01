@@ -676,7 +676,7 @@ async fn list_docs<D: SqlDb>(
     )
 }
 
-async fn usage<D: SqlDb>(database: &D, row: &DbArtifactRow) -> EngineResult<(u64, u64)> {
+pub(crate) async fn usage<D: SqlDb>(database: &D, org: &str, id: &str) -> EngineResult<(u64, u64)> {
     let sql = pick_sql(
         database.dialect(),
         "SELECT (SELECT COUNT(*) FROM artifact_docs WHERE org_id = ? AND artifact_id = ?) AS docs, (SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) FROM artifact_docs WHERE org_id = ?) AS bytes",
@@ -685,9 +685,9 @@ async fn usage<D: SqlDb>(database: &D, row: &DbArtifactRow) -> EngineResult<(u64
     let usage = database
         .query_first::<UsageRow>(
             SqlStatement::new(sql)
-                .bind_str(&row.org)
-                .bind_str(&row.id)
-                .bind_str(&row.org),
+                .bind_str(org)
+                .bind_str(id)
+                .bind_str(org),
         )
         .await?;
     Ok(usage.map_or((0, 0), |usage| (usage.docs as u64, usage.bytes as u64)))
@@ -698,11 +698,11 @@ struct RateRow {
     writes: f64,
 }
 
-fn rate_limited_response() -> EngineResult<EngineResponse> {
+pub(crate) fn rate_limited_response() -> EngineResult<EngineResponse> {
     db_error("rate_limited", "Too many writes. Try again shortly.", 429)
 }
 
-async fn charge_write_rate<D: SqlDb>(
+pub(crate) async fn charge_write_rate<D: SqlDb>(
     database: &D,
     artifact_id: &str,
     viewer: &str,
@@ -743,7 +743,7 @@ struct DbLimitsRow {
     db_bytes_per_org: Option<i64>,
 }
 
-async fn load_db_limits<D: SqlDb>(database: &D, org: &str) -> EngineResult<DbLimits> {
+pub(crate) async fn load_db_limits<D: SqlDb>(database: &D, org: &str) -> EngineResult<DbLimits> {
     let row = database
         .query_first::<DbLimitsRow>(
             SqlStatement::new(
@@ -757,7 +757,7 @@ async fn load_db_limits<D: SqlDb>(database: &D, org: &str) -> EngineResult<DbLim
     }))
 }
 
-fn body_refusal_response(refusal: BodyRefusal) -> EngineResult<EngineResponse> {
+pub(crate) fn body_refusal_response(refusal: BodyRefusal) -> EngineResult<EngineResponse> {
     match refusal {
         BodyRefusal::TooLarge => db_error(
             "too_large",
@@ -786,7 +786,7 @@ fn conflict(current: &DocRow, collection: &str) -> EngineResult<EngineResponse> 
     )
 }
 
-fn quota_response() -> EngineResult<EngineResponse> {
+pub(crate) fn quota_response() -> EngineResult<EngineResponse> {
     db_error(
         "quota_exceeded",
         "This artifact's database is full. Delete documents to write more.",
@@ -1040,7 +1040,7 @@ async fn put_doc<D: SqlDb, E: EngineEnv>(
         existing.as_ref().map(|current| current.body.len() as u64),
     );
     if existing.is_none() || added > 0 {
-        let (docs, org_bytes) = usage(database, row).await?;
+        let (docs, org_bytes) = usage(database, &row.org, &row.id).await?;
         if exceeds_db_quota(
             limits,
             docs,
@@ -1142,7 +1142,7 @@ async fn patch_doc<D: SqlDb, E: EngineEnv>(
         }
         let added = bytes_added(encoded.len() as u64, Some(current.body.len() as u64));
         if added > 0 {
-            let (docs, org_bytes) = usage(database, row).await?;
+            let (docs, org_bytes) = usage(database, &row.org, &row.id).await?;
             if exceeds_db_quota(limits, docs, org_bytes, 0, added) {
                 return quota_response();
             }
@@ -1362,7 +1362,9 @@ struct BatchWrite {
     if_version: Option<u64>,
 }
 
-async fn read_db_body(req: &EngineRequest) -> EngineResult<Result<Vec<u8>, BodyRefusal>> {
+pub(crate) async fn read_db_body(
+    req: &EngineRequest,
+) -> EngineResult<Result<Vec<u8>, BodyRefusal>> {
     match req.read_body(MAX_BODY_BYTES * 4).await {
         Ok(bytes) => Ok(Ok(bytes)),
         Err(BodyError::TooLarge) => Ok(Err(BodyRefusal::TooLarge)),
@@ -1507,7 +1509,7 @@ async fn batch<D: SqlDb, E: EngineEnv>(
         }
     }
     if new_docs > 0 || new_bytes > 0 {
-        let (docs, org_bytes) = usage(database, row).await?;
+        let (docs, org_bytes) = usage(database, &row.org, &row.id).await?;
         if exceeds_db_quota(limits, docs, org_bytes, new_docs, new_bytes) {
             return quota_response();
         }

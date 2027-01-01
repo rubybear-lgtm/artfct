@@ -160,6 +160,7 @@ final class ArtifactEditor
 
         return match (true) {
             $code === 'actor_id_required' => new PublishFailedException((string) ($response->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), 'actor_id_required', false, null, [], $artifactId),
+            $code === 'idempotency_conflict' => new PublishFailedException((string) $response->json('error.message'), 'idempotency_conflict', false, null, $details, $artifactId),
             $code === 'claim_fenced' => new PublishFailedException((string) ($response->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), 'claim_fenced', false, null, $details, $artifactId),
             $code === 'stale_base' => $this->staleBase($artifactId, $baseVersion, (int) ($details['live_version'] ?? 0)),
             $code === 'edit_no_match' => new PublishFailedException("{$which}: old_text was not found in {$file}. Nothing was published. Copy it exactly from read_artifact with format source, including whitespace and line breaks.", 'edit_no_match', false, 'read_artifact', $editDetails, $artifactId),

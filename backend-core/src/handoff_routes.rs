@@ -51,6 +51,8 @@ pub(crate) struct HandoffFence {
     pub(crate) doc_id: String,
     pub(crate) claim_id: String,
     pub(crate) idempotency_key: String,
+    #[serde(default)]
+    pub(crate) identity: RequestIdentity,
 }
 
 pub(crate) struct PreparedFencedCommit {
@@ -251,6 +253,84 @@ async fn load_protected_board<E: EngineEnv>(
     Ok(Ok((board, declared)))
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct RequestIdentity {
+    operation: String,
+    fingerprint: String,
+}
+
+impl RequestIdentity {
+    pub(crate) fn new(operation: &str, target: &str, raw: &Value) -> EngineResult<Self> {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(&(target, raw))?;
+        Ok(Self {
+            operation: operation.into(),
+            fingerprint: format!("{:x}", Sha256::digest(bytes)),
+        })
+    }
+
+    fn encode(&self, response: &Value) -> EngineResult<String> {
+        Ok(serde_json::to_string(
+            &json!({"identity": self, "response": response}),
+        )?)
+    }
+
+    fn replay(&self, stored: &str) -> EngineResult<EngineResponse> {
+        let mut record: Value = serde_json::from_str(stored)?;
+        if self.fingerprint.is_empty()
+            || record.get("identity") != Some(&json!(self))
+            || record.get("response").is_none()
+        {
+            return handoff_error(
+                "idempotency_conflict",
+                "This key is already in use. Use a new key for a different request.",
+                409,
+            );
+        }
+        handoff_json(record["response"].take(), 200)
+    }
+}
+
+struct MutationKey<'a> {
+    key: &'a str,
+    identity: RequestIdentity,
+}
+
+async fn check_write<E: EngineEnv>(
+    env: &E,
+    board: &BoardRow,
+    actor: &str,
+    body: &str,
+    previous: Option<&str>,
+    now: chrono::DateTime<Utc>,
+) -> EngineResult<Option<EngineResponse>> {
+    use crate::artifact_db::{bytes_added, exceeds_db_quota, BodyRefusal, MAX_BODY_BYTES};
+    use crate::artifact_db_routes as db;
+    if body.len() > MAX_BODY_BYTES {
+        return db::body_refusal_response(BodyRefusal::TooLarge).map(Some);
+    }
+    let database = env.db();
+    if crate::org_admin::load_org_limits(database, env, &board.org)
+        .await?
+        .read_only
+    {
+        return handoff_error("read_only", "This team's workspace is read-only.", 403).map(Some);
+    }
+    let viewer: String = actor.chars().take(64).collect();
+    if !db::charge_write_rate(database, &board.id, &viewer, 1, now).await? {
+        return db::rate_limited_response().map(Some);
+    }
+    let added = bytes_added(body.len() as u64, previous.map(|old| old.len() as u64));
+    if previous.is_none() || added > 0 {
+        let limits = db::load_db_limits(database, &board.org).await?;
+        let (docs, bytes) = db::usage(database, &board.org, &board.id).await?;
+        if exceeds_db_quota(&limits, docs, bytes, u64::from(previous.is_none()), added) {
+            return db::quota_response().map(Some);
+        }
+    }
+    Ok(None)
+}
+
 async fn lookup_idempotency<D: SqlDb>(
     db: &D,
     org_id: &str,
@@ -258,7 +338,8 @@ async fn lookup_idempotency<D: SqlDb>(
     doc_id: &str,
     actor_id: &str,
     idempotency_key: &str,
-) -> EngineResult<Option<Value>> {
+    identity: &RequestIdentity,
+) -> EngineResult<Option<EngineResponse>> {
     let row = db
         .query_first::<IdempotencyRow>(
             SqlStatement::new(
@@ -271,7 +352,7 @@ async fn lookup_idempotency<D: SqlDb>(
             .bind_str(idempotency_key),
         )
         .await?;
-    Ok(row.and_then(|r| serde_json::from_str::<Value>(&r.response_json).ok()))
+    row.map(|r| identity.replay(&r.response_json)).transpose()
 }
 
 async fn fetch_handoff_doc<D: SqlDb>(
@@ -339,7 +420,7 @@ fn insert_idempotency_stmt(
     created_at: &str,
 ) -> SqlStatement {
     SqlStatement::new(
-        "INSERT INTO handoff_idempotency (org_id, artifact_id, doc_id, actor_id, idempotency_key, response_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(org_id, artifact_id, doc_id, actor_id, idempotency_key) DO NOTHING",
+        "INSERT INTO handoff_idempotency (org_id, artifact_id, doc_id, actor_id, idempotency_key, response_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind_str(org_id)
     .bind_str(board_id)
@@ -376,10 +457,11 @@ pub(crate) async fn check_fence_idempotency<E: EngineEnv>(
         &fence.doc_id,
         actor_id,
         &fence.idempotency_key,
+        &fence.identity,
     )
     .await?
     {
-        return Ok(Some(handoff_json(cached, 200)?));
+        return Ok(Some(cached));
     }
     Ok(None)
 }
@@ -417,10 +499,15 @@ pub(crate) async fn prepare_fenced_commit<E: EngineEnv>(
         &fence.doc_id,
         actor_id,
         &fence.idempotency_key,
+        &fence.identity,
     )
     .await?
     {
-        return Ok(FencePreparation::Cached(handoff_json(cached, 200)?));
+        return Ok(if cached.status == 200 {
+            FencePreparation::Cached(cached)
+        } else {
+            FencePreparation::Refused(cached)
+        });
     }
 
     let Some(doc) = fetch_handoff_doc(env.db(), &board.org, &board.id, &fence.doc_id).await? else {
@@ -480,6 +567,10 @@ pub(crate) async fn prepare_fenced_commit<E: EngineEnv>(
 
     body.insert("result_version".to_string(), json!(new_target_version));
     let new_body = serde_json::to_string(&body)?;
+    if let Some(error) = check_write(env, &board, actor_id, &new_body, Some(&doc.body), now).await?
+    {
+        return Ok(FencePreparation::Refused(error));
+    }
     let routing_key = body
         .get("routing_key")
         .and_then(Value::as_str)
@@ -489,7 +580,7 @@ pub(crate) async fn prepare_fenced_commit<E: EngineEnv>(
     let next_handoff_version = current_handoff_version + 1;
 
     let response_value = cached_response_builder(next_handoff_version);
-    let response_json = serde_json::to_string(&response_value)?;
+    let response_json = fence.identity.encode(&response_value)?;
 
     let mutation = events::DbMutationEvent {
         action: "patch".to_string(),
@@ -590,7 +681,11 @@ async fn handle_handoff<E: EngineEnv>(
         Ok(pair) => pair,
         Err(refusal) => return Ok(refusal),
     };
-    let raw: Value = match req.json().await {
+    let bytes = match crate::artifact_db_routes::read_db_body(req).await? {
+        Ok(bytes) => bytes,
+        Err(error) => return crate::artifact_db_routes::body_refusal_response(error),
+    };
+    let raw: Value = match serde_json::from_slice(&bytes) {
         Ok(val) => val,
         Err(_) => return handoff_error("invalid_json", "Invalid JSON body.", 400),
     };
@@ -613,6 +708,7 @@ async fn handle_handoff<E: EngineEnv>(
         );
     };
 
+    let identity = RequestIdentity::new(op, board_id, &raw)?;
     if let Some(cached) = lookup_idempotency(
         env.db(),
         &board.org,
@@ -620,13 +716,18 @@ async fn handle_handoff<E: EngineEnv>(
         doc_id,
         &actor_id,
         idempotency_key,
+        &identity,
     )
     .await?
     {
-        return handoff_json(cached, 200);
+        return Ok(cached);
     }
 
-    match op {
+    let idempotency_key = &MutationKey {
+        key: idempotency_key,
+        identity,
+    };
+    let result = match op {
         "open" => op_open(env, &board, &actor_id, doc_id, idempotency_key, &raw, now).await,
         "claim" => op_claim(env, &board, &actor_id, doc_id, idempotency_key, &raw, now).await,
         "renew" => op_renew(env, &board, &actor_id, doc_id, idempotency_key, &raw, now).await,
@@ -634,7 +735,24 @@ async fn handle_handoff<E: EngineEnv>(
         "complete" => op_complete(env, &board, &actor_id, doc_id, idempotency_key, &raw, now).await,
         "takeover" => op_takeover(env, &board, &actor_id, doc_id, idempotency_key, &raw, now).await,
         _ => handoff_error("not_found", "Unknown handoff operation.", 404),
+    }?;
+    // An identical concurrent request may have won the document CAS.
+    if result.status == 409 {
+        if let Some(replay) = lookup_idempotency(
+            env.db(),
+            &board.org,
+            &board.id,
+            doc_id,
+            &actor_id,
+            idempotency_key.key,
+            &idempotency_key.identity,
+        )
+        .await?
+        {
+            return Ok(replay);
+        }
     }
+    Ok(result)
 }
 
 async fn op_open<E: EngineEnv>(
@@ -642,7 +760,7 @@ async fn op_open<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
     raw: &Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
@@ -709,9 +827,12 @@ async fn op_open<E: EngineEnv>(
         "summary": summary,
     });
     let encoded = serde_json::to_string(&data)?;
+    if let Some(error) = check_write(env, board, actor_id, &encoded, None, now).await? {
+        return Ok(error);
+    }
     let updated_at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let response_value = doc_response(doc_id, &data, 1, &updated_at, actor_id);
-    let response_json = serde_json::to_string(&response_value)?;
+    let response_json = idempotency_key.identity.encode(&response_value)?;
 
     let mutation = events::DbMutationEvent {
         action: "put".to_string(),
@@ -737,7 +858,7 @@ async fn op_open<E: EngineEnv>(
             .db()
             .query_first::<VRow>(
                 SqlStatement::new(
-                    "WITH inserted AS (INSERT INTO artifact_docs (org_id, artifact_id, collection, doc_id, body, index_value, version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(org_id, artifact_id, collection, doc_id) DO NOTHING RETURNING version), idem AS (INSERT INTO handoff_idempotency (org_id, artifact_id, doc_id, actor_id, idempotency_key, response_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ? FROM inserted ON CONFLICT DO NOTHING), outbox AS (INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) SELECT ?, ?, 'artifact_db.mutated', ?, ?, 0, ? FROM inserted) SELECT version FROM inserted",
+                    "WITH inserted AS (INSERT INTO artifact_docs (org_id, artifact_id, collection, doc_id, body, index_value, version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(org_id, artifact_id, collection, doc_id) DO NOTHING RETURNING version), idem AS (INSERT INTO handoff_idempotency (org_id, artifact_id, doc_id, actor_id, idempotency_key, response_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ? FROM inserted), outbox AS (INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) SELECT ?, ?, 'artifact_db.mutated', ?, ?, 0, ? FROM inserted) SELECT version FROM inserted",
                 )
                 .bind_str(&board.org)
                 .bind_str(&board.id)
@@ -751,7 +872,7 @@ async fn op_open<E: EngineEnv>(
                 .bind_str(&board.id)
                 .bind_str(doc_id)
                 .bind_str(actor_id)
-                .bind_str(idempotency_key)
+                .bind_str(idempotency_key.key)
                 .bind_str(&response_json)
                 .bind_str(&updated_at)
                 .bind_str(&event_id)
@@ -790,7 +911,7 @@ async fn op_open<E: EngineEnv>(
                 .bind_str(&board.id)
                 .bind_str(doc_id)
                 .bind_str(actor_id)
-                .bind_str(idempotency_key)
+                .bind_str(idempotency_key.key)
                 .bind_str(&response_json)
                 .bind_str(&updated_at),
                 events::insert_outbox_if_changed_sqlite_statement(
@@ -824,7 +945,8 @@ async fn commit_handoff_update<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
+    previous: &str,
     expected_version: u64,
     data: &Value,
     routing_key: &str,
@@ -832,9 +954,12 @@ async fn commit_handoff_update<E: EngineEnv>(
 ) -> EngineResult<EngineResponse> {
     let next_version = expected_version + 1;
     let encoded = serde_json::to_string(data)?;
+    if let Some(error) = check_write(env, board, actor_id, &encoded, Some(previous), now).await? {
+        return Ok(error);
+    }
     let updated_at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
     let response_value = doc_response(doc_id, data, next_version, &updated_at, actor_id);
-    let response_json = serde_json::to_string(&response_value)?;
+    let response_json = idempotency_key.identity.encode(&response_value)?;
 
     let mutation = events::DbMutationEvent {
         action: "patch".to_string(),
@@ -860,7 +985,7 @@ async fn commit_handoff_update<E: EngineEnv>(
             .db()
             .query_first::<VRow>(
                 SqlStatement::new(
-                    "WITH mutated AS (UPDATE artifact_docs SET body = ?, index_value = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE org_id = ? AND artifact_id = ? AND collection = ? AND doc_id = ? AND version = ? RETURNING version), idem AS (INSERT INTO handoff_idempotency (org_id, artifact_id, doc_id, actor_id, idempotency_key, response_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ? FROM mutated ON CONFLICT DO NOTHING), outbox AS (INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) SELECT ?, ?, 'artifact_db.mutated', ?, ?, 0, ? FROM mutated) SELECT version FROM mutated",
+                    "WITH mutated AS (UPDATE artifact_docs SET body = ?, index_value = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE org_id = ? AND artifact_id = ? AND collection = ? AND doc_id = ? AND version = ? RETURNING version), idem AS (INSERT INTO handoff_idempotency (org_id, artifact_id, doc_id, actor_id, idempotency_key, response_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ? FROM mutated), outbox AS (INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) SELECT ?, ?, 'artifact_db.mutated', ?, ?, 0, ? FROM mutated) SELECT version FROM mutated",
                 )
                 .bind_str(&encoded)
                 .bind_str(routing_key)
@@ -875,7 +1000,7 @@ async fn commit_handoff_update<E: EngineEnv>(
                 .bind_str(&board.id)
                 .bind_str(doc_id)
                 .bind_str(actor_id)
-                .bind_str(idempotency_key)
+                .bind_str(idempotency_key.key)
                 .bind_str(&response_json)
                 .bind_str(&updated_at)
                 .bind_str(&event_id)
@@ -911,7 +1036,7 @@ async fn commit_handoff_update<E: EngineEnv>(
                 .bind_str(&board.id)
                 .bind_str(doc_id)
                 .bind_str(actor_id)
-                .bind_str(idempotency_key)
+                .bind_str(idempotency_key.key)
                 .bind_str(&response_json)
                 .bind_str(&updated_at),
                 events::insert_outbox_if_changed_sqlite_statement(
@@ -937,7 +1062,7 @@ async fn op_claim<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
     raw: &Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
@@ -989,6 +1114,7 @@ async fn op_claim<E: EngineEnv>(
         actor_id,
         doc_id,
         idempotency_key,
+        &doc.body,
         if_version,
         &Value::Object(body),
         &routing_key,
@@ -1002,7 +1128,7 @@ async fn op_renew<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
     raw: &Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
@@ -1059,6 +1185,7 @@ async fn op_renew<E: EngineEnv>(
         actor_id,
         doc_id,
         idempotency_key,
+        &doc.body,
         if_version,
         &Value::Object(body),
         &routing_key,
@@ -1072,7 +1199,7 @@ async fn op_release<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
     raw: &Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
@@ -1125,6 +1252,7 @@ async fn op_release<E: EngineEnv>(
         actor_id,
         doc_id,
         idempotency_key,
+        &doc.body,
         if_version,
         &Value::Object(body),
         &routing_key,
@@ -1138,7 +1266,7 @@ async fn op_complete<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
     raw: &Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
@@ -1241,6 +1369,7 @@ async fn op_complete<E: EngineEnv>(
         actor_id,
         doc_id,
         idempotency_key,
+        &doc.body,
         if_version,
         &Value::Object(body),
         &routing_key,
@@ -1254,7 +1383,7 @@ async fn op_takeover<E: EngineEnv>(
     board: &BoardRow,
     actor_id: &str,
     doc_id: &str,
-    idempotency_key: &str,
+    idempotency_key: &MutationKey<'_>,
     raw: &Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<EngineResponse> {
@@ -1314,6 +1443,7 @@ async fn op_takeover<E: EngineEnv>(
         actor_id,
         doc_id,
         idempotency_key,
+        &doc.body,
         if_version,
         &Value::Object(body),
         &routing_key,
@@ -1325,6 +1455,24 @@ async fn op_takeover<E: EngineEnv>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_requires_same_operation_target_and_payload() {
+        let raw = json!({"summary":"original"});
+        let key = RequestIdentity::new("open", "board", &raw).unwrap();
+        let stored = key.encode(&json!({"version":1})).unwrap();
+        let replay = key.replay(&stored).unwrap();
+        assert_eq!(replay.status, 200);
+        assert_eq!(replay.body, br#"{"version":1}"#);
+        assert_eq!(key.replay(r#"{"version":1}"#).unwrap().status, 409);
+        for changed in [
+            RequestIdentity::new("claim", "board", &raw).unwrap(),
+            RequestIdentity::new("open", "other", &raw).unwrap(),
+            RequestIdentity::new("open", "board", &json!({"summary":"changed"})).unwrap(),
+        ] {
+            assert_eq!(changed.replay(&stored).unwrap().status, 409);
+        }
+    }
 
     #[test]
     fn handoff_fence_guard_uses_response_json_not_null_distinct_from_other_guards() {

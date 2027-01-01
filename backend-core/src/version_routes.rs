@@ -815,13 +815,16 @@ async fn create_version<E: EngineEnv>(
             None => (manifest, bundle_hash),
         }
     };
-    let handoff_fence = match crate::handoff_routes::parse_handoff_fence(raw.get("handoff_fence")) {
-        Ok(fence) => fence,
-        Err(message) => {
-            return json_error(ErrorCode::ValidationFailed, message, 422);
-        }
-    };
-    if handoff_fence.is_some() {
+    let mut handoff_fence =
+        match crate::handoff_routes::parse_handoff_fence(raw.get("handoff_fence")) {
+            Ok(fence) => fence,
+            Err(message) => {
+                return json_error(ErrorCode::ValidationFailed, message, 422);
+            }
+        };
+    if let Some(fence) = &mut handoff_fence {
+        fence.identity =
+            crate::handoff_routes::RequestIdentity::new("deploy_artifact", artifact_id, &raw)?;
         if let Err(refusal) = crate::auth::require_actor_id(&credential)? {
             return Ok(refusal);
         }

@@ -35,8 +35,6 @@ struct EditRequest {
     expected_title: Option<String>,
     #[serde(default)]
     require_public_confirmation: bool,
-    #[serde(default)]
-    handoff_fence: Option<Value>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -410,6 +408,15 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     let Ok(raw) = req.json::<Value>().await else {
         return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400);
     };
+    let mut handoff_fence =
+        match crate::handoff_routes::parse_handoff_fence(raw.get("handoff_fence")) {
+            Ok(fence) => fence,
+            Err(message) => return json_error(ErrorCode::ValidationFailed, message, 422),
+        };
+    if let Some(fence) = &mut handoff_fence {
+        fence.identity =
+            crate::handoff_routes::RequestIdentity::new("edit_artifact", artifact_id, &raw)?;
+    }
     let request = match serde_json::from_value::<EditRequest>(raw) {
         Ok(request)
             if request.base_version >= 1
@@ -436,13 +443,11 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     if !may_edit(&artifact, &viewer, same_org) {
         return edit_forbidden();
     }
-    if let Some(raw_fence) = request.handoff_fence.as_ref() {
-        if let Ok(Some(fence)) = crate::handoff_routes::parse_handoff_fence(Some(raw_fence)) {
-            if let Some(cached) =
-                crate::handoff_routes::check_fence_idempotency(env, &credential, &fence).await?
-            {
-                return Ok(cached);
-            }
+    if let Some(fence) = &handoff_fence {
+        if let Some(cached) =
+            crate::handoff_routes::check_fence_idempotency(env, &credential, fence).await?
+        {
+            return Ok(cached);
         }
     }
     let live_version = artifact.current_version.max(1) as u32;
@@ -539,13 +544,11 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             return edit_forbidden();
         }
         let live_version = artifact.current_version.max(1) as u32;
-        if let Some(raw_fence) = request.handoff_fence.as_ref() {
-            if let Ok(Some(fence)) = crate::handoff_routes::parse_handoff_fence(Some(raw_fence)) {
-                if let Some(cached) =
-                    crate::handoff_routes::check_fence_idempotency(env, &credential, &fence).await?
-                {
-                    return Ok(cached);
-                }
+        if let Some(fence) = &handoff_fence {
+            if let Some(cached) =
+                crate::handoff_routes::check_fence_idempotency(env, &credential, fence).await?
+            {
+                return Ok(cached);
             }
         }
         if live_version != base_version {
@@ -659,15 +662,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                 .bind_str(&file.sha256),
             );
         }
-        let handoff_fence = match crate::handoff_routes::parse_handoff_fence(
-            request.handoff_fence.as_ref(),
-        ) {
-            Ok(fence) => fence,
-            Err(message) => {
-                release_blob_if_unreferenced(&storage, &file_hash).await?;
-                return json_error(ErrorCode::ValidationFailed, message, 422);
-            }
-        };
+
         let mut response_handoff_version: Option<u64> = None;
         if let Some(ref fence) = handoff_fence {
             let prep = crate::handoff_routes::prepare_fenced_commit(

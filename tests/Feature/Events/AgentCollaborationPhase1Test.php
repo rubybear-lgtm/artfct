@@ -272,3 +272,24 @@ test('handoff_* tools forward to engine and surface actor_id_required and claim_
     expect($claim->json('result.isError'))->toBeTrue()
         ->and($claim->json('result.content.0._meta.artfct.errorCode'))->toBe('actor_id_required');
 });
+
+test('event polls bound live checks and resume before the first unchecked event', function () {
+    $feed = app(ArtifactEventFeed::class);
+    $team = Team::factory()->create();
+    $viewer = User::factory()->create();
+    DB::transaction(function () use ($feed, $team) {
+        foreach (range(1, 21) as $i) {
+            $feed->appendInCurrentTransaction($team, (string) Str::uuid(), 'artifact.created', 'art'.$i, null, []);
+        }
+    });
+    $checks = 0;
+    $canView = function (string $id) use (&$checks): bool {
+        $checks++;
+
+        return $id === 'art21';
+    };
+    $page = $feed->listForViewer($team, $viewer, false, null, 100, null, null, $canView);
+    expect($page['events'])->toBeEmpty()->and($page['has_more'])->toBeTrue()->and($checks)->toBe(20);
+    $next = $feed->listForViewer($team, $viewer, false, $page['next_cursor'], 100, null, null, $canView);
+    expect($next['events'])->toHaveCount(1)->and($next['has_more'])->toBeFalse()->and($checks)->toBe(21);
+});

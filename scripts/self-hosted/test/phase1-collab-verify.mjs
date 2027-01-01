@@ -278,12 +278,13 @@ const open1 = await agentA.callTool('handoff_open', {
 assert.equal(open1.isError, false, `handoff_open failed: ${JSON.stringify(open1)}`);
 assert.equal(open1.data.version, 1);
 
+const claimKey = `claim-${randomUUID()}`;
 const claim1 = await agentA.callTool('handoff_claim', {
     board_id: boardId,
     doc_id: 'h-delivery',
     if_version: 1,
     lease_seconds: 300,
-    idempotency_key: `claim-${randomUUID()}`,
+    idempotency_key: claimKey,
 });
 assert.equal(claim1.isError, false, `handoff_claim failed: ${JSON.stringify(claim1)}`);
 const claimId1 = claim1.data.data.claim_id;
@@ -299,6 +300,14 @@ const claimNonOpen = await agentB.callTool('handoff_claim', {
 });
 assert.equal(claimNonOpen.isError, true);
 assert.equal(claimNonOpen.errorCode, 'invalid_handoff_state', `Expected invalid_handoff_state, got ${JSON.stringify(claimNonOpen)}`);
+
+const reusedClaim = await agentA.callTool('edit_artifact', {
+    artifact_id: targetId,
+    base_version: 3,
+    edits: [{ old_text: 'Target', new_text: 'Changed' }],
+    handoff_fence: { board_id: boardId, doc_id: 'h-delivery', claim_id: claimId1, idempotency_key: claimKey },
+});
+assert.equal(reusedClaim.errorCode, 'idempotency_conflict');
 
 // First fenced deploy: v3 -> v4
 const fenceKey1 = `fence-v4-${randomUUID()}`;

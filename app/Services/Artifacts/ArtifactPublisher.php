@@ -204,6 +204,9 @@ final class ArtifactPublisher
                         if ($versionPublish && $upload->status() === 409) {
                             $errorCode = $upload->json('error.code');
                             $details = is_array($upload->json('error.details')) ? $upload->json('error.details') : [];
+                            if ($errorCode === 'idempotency_conflict') {
+                                $this->fail($command, 'idempotency_conflict', (string) $upload->json('error.message'), false, null, $details, $artifactIdInput);
+                            }
                             if ($errorCode === 'claim_fenced') {
                                 $this->fail($command, 'claim_fenced', (string) ($upload->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), false, null, $details, $artifactIdInput);
                             }
@@ -272,6 +275,9 @@ final class ArtifactPublisher
         if ($versionPublish && $created->status() === 409) {
             $errorCode = $created->json('error.code');
             $details = is_array($created->json('error.details')) ? $created->json('error.details') : [];
+            if ($errorCode === 'idempotency_conflict') {
+                $this->fail($command, 'idempotency_conflict', (string) $created->json('error.message'), false, null, $details, $artifactIdInput);
+            }
             if ($errorCode === 'claim_fenced') {
                 $this->fail($command, 'claim_fenced', (string) ($created->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), false, null, $details, $artifactIdInput);
             }

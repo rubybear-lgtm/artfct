@@ -234,6 +234,7 @@ final class ArtifactEventFeed
         $cursorSeq = $afterSeq;
         $chunkSize = max(50, $limit * 2);
 
+        $remainingRows = 200;
         while ($scanFrom < $highWaterMark) {
             $query = ArtifactEvent::query()
                 ->where('team_id', $team->id)
@@ -256,12 +257,15 @@ final class ArtifactEventFeed
             }
 
             foreach ($rows as $row) {
+                // Resume at the first unchecked event, even on an entirely hidden page.
+                if ($remainingRows-- <= 0 || count($liveAccessCache) >= 20) {
+                    $hasMore = true;
+                    break 2;
+                }
                 $scanFrom = $row->team_seq;
 
                 if (! $this->isEventVisibleToViewer($row, $viewer, $viewerIsAdmin, $liveAccessCache, $canViewLiveArtifact)) {
-                    if (count($visible) < $limit) {
-                        $cursorSeq = $row->team_seq;
-                    }
+                    $cursorSeq = $row->team_seq;
 
                     continue;
                 }
