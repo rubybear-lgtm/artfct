@@ -700,10 +700,10 @@ jobs:
           tests/Feature/McpActivityTest.php
 
   # The MCP end-to-end job boots Postgres, a Worker and Laravel and costs about
-  # six minutes, so a pull request that cannot reach any of that skips it. This
-  # is a skip list, not an allow list: any file outside it, including one this
-  # list has never heard of, still runs the job. Pushes to main and develop
-  # always run it, so a miss here is caught after the merge.
+  # six minutes, and this decision also gates the self-hosted matrix. Only
+  # known non-runtime PR paths skip these jobs. Unknown paths and incomplete
+  # diffs run everything. Main/master/develop pushes and manual runs always
+  # run everything; the application and scope checks remain required.
   mcp_e2e_scope:
     name: Decide whether the MCP end-to-end job is needed
     runs-on: ubuntu-latest
@@ -725,28 +725,23 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo 'run=true' >> "$GITHUB_OUTPUT"
-            exit 0
+          # Evaluate the base commit's policy, not a helper changed by the PR.
+          # Missing policy (including its first rollout) and errors run all.
+          decision=true
+          if [ "$EVENT_NAME" = pull_request ] && [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            if classifier=$(mktemp); then
+              trap 'rm -f "$classifier"' EXIT
+              if git show "$BASE_SHA:scripts/release/mcp-e2e-scope.sh" > "$classifier"; then
+                if ! decision=$(bash "$classifier" "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA"); then
+                  decision=true
+                fi
+              fi
+            fi
           fi
-
-          # Skip frontend-only assets and docs that cannot reach the MCP stack.
-          # Keep resources/guidance/*.md and docs/mcp-runbook.md off the skip
-          # list — get_guidance serves the former and McpVerificationMatrixTest
-          # asserts the latter (RUB-471).
-          skip='^(docs/|resources/js/|resources/css/|tests/Browser/|public/images/|.*\.md$|\.github/workflows/(mcp-live|polis-advisories)\.yml$)'
-          changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
-          needed=$(printf '%s\n' "$changed" | grep -Ev "$skip" || true)
-          mcp_md=$(printf '%s\n' "$changed" | grep -E '^(resources/guidance/|docs/mcp-runbook\.md$)' || true)
-
-          if [ -n "$needed$mcp_md" ]; then
-            echo 'run=true' >> "$GITHUB_OUTPUT"
-            echo "Running: these changed files can reach the MCP stack:"
-            printf '%s\n' "$needed" "$mcp_md" | sed '/^$/d'
-          else
-            echo 'run=false' >> "$GITHUB_OUTPUT"
-            echo 'Skipping: every changed file is on the skip list.'
+          if [ "$decision" != false ]; then
+            decision=true
           fi
+          echo "run=$decision" >> "$GITHUB_OUTPUT"
 
   mcp_e2e:
     name: MCP local end-to-end (Postgres + Worker + hosted OAuth)
