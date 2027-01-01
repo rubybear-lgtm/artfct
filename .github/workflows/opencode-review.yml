@@ -1,11 +1,14 @@
 name: Artfct Specialist Review
 
+# Advisory review: GitHub requires triage or higher to apply the matching label.
+# A push, reopen or ready-for-review event does not request another review.
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
+    types: [labeled]
 
 concurrency:
-  group: opencode-review-${{ github.event.pull_request.number }}
+  # Keep unrelated label events from cancelling a requested review.
+  group: opencode-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 permissions:
@@ -16,6 +19,9 @@ jobs:
   specialist-review:
     if: >-
       vars.OPENCODE_REVIEW_ENABLED == 'true' &&
+      github.event.label.name == 'review:specialists' &&
+      github.event.sender.type == 'User' &&
+      github.event.pull_request.state == 'open' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.type != 'Bot' &&
       !github.event.pull_request.draft
