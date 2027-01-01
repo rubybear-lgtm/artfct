@@ -483,27 +483,16 @@ async fn get_one_version<D: SqlDb, B: BlobStore>(
 
 /// Enforces explicit confirmation before overwriting a live `public` artifact.
 /// `team` and `private` artifacts require no extra confirmation.
-///
-/// When `require_confirmation` is `false` (hosted compatibility window while
-/// MCP clients still hold cached schemas), omitting `expected_sharing` is
-/// allowed, but an explicit wrong `expected_sharing` or mismatched
-/// `expected_title` still fails closed.
 pub(crate) fn check_public_overwrite_guard(
     live_sharing: Sharing,
     live_title: Option<&str>,
     expected_sharing: Option<&str>,
     expected_title: Option<&str>,
-    require_confirmation: bool,
 ) -> std::result::Result<(), (String, Value)> {
     if live_sharing != Sharing::Public {
         return Ok(());
     }
-    let sharing_mismatch = if require_confirmation {
-        expected_sharing != Some("public")
-    } else {
-        matches!(expected_sharing, Some(value) if value != "public")
-    };
-    if sharing_mismatch {
+    if expected_sharing != Some("public") {
         return Err((
             "This artifact is shared publicly. Pass expected_sharing: \"public\" to confirm overwriting a live public page.".to_string(),
             serde_json::json!({
@@ -862,10 +851,6 @@ async fn create_version<E: EngineEnv>(
         .get("expected_title")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let require_public_confirmation = raw
-        .get("require_public_confirmation")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let content_hash = bundle_hash.as_str();
     let declared = quota::declared_bytes(manifest.files.iter().map(|file| file.size_bytes));
     let mut lock_keys: Vec<String> = manifest
@@ -980,7 +965,6 @@ async fn create_version<E: EngineEnv>(
             locked_artifact.title.as_deref(),
             expected_sharing.as_deref(),
             expected_title.as_deref(),
-            require_public_confirmation,
         ) {
             let mut definition = build_error_response(ErrorCode::VersionConflict, &message, 409);
             definition.body["error"]["details"] = details;
@@ -1852,80 +1836,46 @@ mod tests {
 
     #[test]
     fn public_overwrite_guard_requires_confirmation_only_for_public_artifacts() {
-        assert!(
-            check_public_overwrite_guard(Sharing::Team, Some("Memo"), None, None, true).is_ok()
-        );
-        assert!(
-            check_public_overwrite_guard(Sharing::Private, Some("Draft"), None, None, true).is_ok()
-        );
+        assert!(check_public_overwrite_guard(Sharing::Team, Some("Memo"), None, None).is_ok());
+        assert!(check_public_overwrite_guard(Sharing::Private, Some("Draft"), None, None).is_ok());
 
-        let err = check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None, true)
-            .expect_err("public overwrite without confirmation must fail when required");
+        // Omitted expected_sharing fails closed on a live public artifact, with
+        // no flag a caller could omit or turn off to bypass the guard.
+        let err = check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None)
+            .expect_err("public overwrite without expected_sharing must fail closed");
+        assert_eq!(err.1["reason"], "public_overwrite_requires_confirmation");
         assert_eq!(err.1["live_sharing"], "public");
         assert_eq!(err.1["live_title"], "Launch");
 
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("team"),
-            None,
-            true
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("public"),
-            None,
-            true
-        )
-        .is_ok());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("public"),
-            Some("Other"),
-            true
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("public"),
-            Some("Launch"),
-            true
-        )
-        .is_ok());
-
-        // Compatibility window (require_confirmation = false): omitted expected_sharing is
-        // allowed, while explicit wrong expected_sharing or mismatched expected_title still fail.
         assert!(
-            check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None, false)
-                .is_ok()
+            check_public_overwrite_guard(Sharing::Public, Some("Launch"), Some("team"), None)
+                .is_err()
         );
         assert!(check_public_overwrite_guard(
             Sharing::Public,
             Some("Launch"),
-            Some("team"),
-            None,
-            false
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            None,
-            Some("Wrong"),
-            false
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            None,
-            Some("Launch"),
-            false
+            Some("public"),
+            None
         )
         .is_ok());
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            Some("Other")
+        )
+        .is_err());
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            Some("Launch")
+        )
+        .is_ok());
+        // A mismatched expected_title fails closed even when expected_sharing is omitted.
+        assert!(
+            check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, Some("Wrong"))
+                .is_err()
+        );
     }
 }

@@ -48,7 +48,7 @@ test('deploy_artifact without base_version keeps compatibility behavior while st
     Http::assertSent(fn (Request $req): bool => $req->method() === 'POST'
         && str_ends_with($req->url(), '/versions')
         && ! array_key_exists('base_version', $req->data())
-        && $req['require_public_confirmation'] === false);
+        && ! array_key_exists('require_public_confirmation', $req->data()));
 });
 
 test('deploy_artifact with artifact_id and no base_version fails closed when strict-write-guards is enabled', function () {
@@ -77,7 +77,7 @@ test('deploy_artifact with artifact_id and no base_version fails closed when str
     Http::assertNothingSent();
 });
 
-test('deploy_artifact forwards base_version and require_public_confirmation directly to Worker without pre-flight GET', function () {
+test('deploy_artifact forwards base_version directly to Worker without pre-flight GET', function () {
     configureArtifactLinks();
     config(['services.worker.base_url' => 'https://worker.test']);
     app()->bind(UsageContract::class, FakeUsage::class);
@@ -118,15 +118,15 @@ test('deploy_artifact forwards base_version and require_public_confirmation dire
 
     expect($refused->json('result.content.0._meta.artfct.errorCode'))->toBe('public_overwrite_requires_confirmation');
 
-    // No racy pre-flight GET was made; only POST /versions with base_version and strict guard flag.
+    // No racy pre-flight GET was made; only POST /versions with base_version.
     Http::assertSentCount(1);
     Http::assertSent(fn (Request $req): bool => $req->method() === 'POST'
         && str_ends_with($req->url(), '/versions')
         && $req['base_version'] === 2
-        && $req['require_public_confirmation'] === true);
+        && ! array_key_exists('require_public_confirmation', $req->data()));
 });
 
-test('edit_artifact forwards expected_sharing, expected_title, and strict-write-guards flag and surfaces public overwrite refusal', function (bool $strict) {
+test('edit_artifact forwards expected_sharing and expected_title and surfaces public overwrite refusal regardless of strict-write-guards', function (bool $strict) {
     configureArtifactLinks();
     config(['services.worker.base_url' => 'https://worker.test']);
     app()->bind(UsageContract::class, FakeUsage::class);
@@ -175,8 +175,8 @@ test('edit_artifact forwards expected_sharing, expected_title, and strict-write-
         && str_ends_with($req->url(), '/edits')
         && $req['expected_sharing'] === 'team'
         && $req['expected_title'] === 'Wrong Title'
-        && $req['require_public_confirmation'] === $strict);
+        && ! array_key_exists('require_public_confirmation', $req->data()));
 })->with([
-    'compatibility window (flag off)' => [false],
-    'strict enforcement (flag on)' => [true],
+    'strict-write-guards off' => [false],
+    'strict-write-guards on' => [true],
 ]);

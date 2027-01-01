@@ -33,8 +33,6 @@ struct EditRequest {
     expected_sharing: Option<String>,
     #[serde(default)]
     expected_title: Option<String>,
-    #[serde(default)]
-    require_public_confirmation: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -560,7 +558,6 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             artifact.title.as_deref(),
             request.expected_sharing.as_deref(),
             request.expected_title.as_deref(),
-            request.require_public_confirmation,
         ) {
             return error_with_details(ErrorCode::VersionConflict, &message, 409, details);
         }
@@ -745,7 +742,6 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                                 live.title.as_deref(),
                                 request.expected_sharing.as_deref(),
                                 request.expected_title.as_deref(),
-                                request.require_public_confirmation,
                             )
                         {
                             return error_with_details(

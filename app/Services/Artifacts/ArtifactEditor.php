@@ -45,7 +45,6 @@ final class ArtifactEditor
         ?string $clientName,
         ?string $expectedSharing = null,
         ?string $expectedTitle = null,
-        bool $requirePublicConfirmation = true,
         ?array $handoffFence = null,
     ): array {
         try {
@@ -79,7 +78,6 @@ final class ArtifactEditor
                     'provenance' => $provenance,
                     'expected_sharing' => $expectedSharing,
                     'expected_title' => $expectedTitle,
-                    'require_public_confirmation' => $requirePublicConfirmation,
                     'handoff_fence' => $handoffFence,
                 ], fn (mixed $value): bool => $value !== null),
             );
