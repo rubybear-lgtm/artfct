@@ -470,7 +470,8 @@ run() {
         MCP_LIVE_EXPECTED_ORG_A="$ORG_A_SLUG" \
         MCP_LIVE_EXPECTED_ORG_B="$ORG_B_SLUG" \
         MCP_LIVE_DEV_LOGIN_EMAIL="$ADMIN_EMAIL" \
-        MCP_LIVE_INDEXING_ENABLED="${INDEXING_ENABLED}" node scripts/mcp-live-smoke.mjs
+        MCP_LIVE_INDEXING_ENABLED="${INDEXING_ENABLED}" \
+        MCP_LIVE_BUNDLE_REGRESSION=1 node scripts/mcp-live-smoke.mjs
     rust
     isolation
     link

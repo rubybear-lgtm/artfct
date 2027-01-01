@@ -243,6 +243,12 @@ const indexed = await assertDeployIsIndexedAndCounted(
     sessionB,
 );
 
+// Opt in for the isolated stack or an explicitly authorized staging run.
+const bundleRegression =
+    process.env.MCP_LIVE_BUNDLE_REGRESSION === '1'
+        ? await assertManyFilePublish(tokenA, sessionA)
+        : 'skipped';
+
 const rateLimitCheck = optionalBoolean('MCP_LIVE_RATE_LIMIT_CHECK', true);
 const rateLimitResult = rateLimitCheck
     ? await assertRateLimiting(tokenB, sessionB)
@@ -257,6 +263,7 @@ console.log(
         searchVisibility: indexed.searchVisibility,
         searchTenantIsolation: indexed.searchTenantIsolation,
         usageMovedOnDeploy: indexed.usageMoved,
+        bundleRegression,
         concurrentSessions: concurrency * 2,
         rateLimit: rateLimitResult,
     }),
@@ -670,6 +677,126 @@ async function assertDeployIsIndexedAndCounted(
         searchTenantIsolation: 'asserted',
         usageMoved: usedAfter > usedBefore,
     };
+}
+
+// RUB-702: preserve the exact file counts and decoded byte sizes observed
+// on the ChatGPT connector. Unique contents prevent a dedup shortcut.
+async function assertManyFilePublish(token, session) {
+    const nonce = randomBytes(8).toString('hex');
+    const title = 'Bundle smoke ' + nonce;
+    const html = '<!doctype html><title>' + title + '</title><p>Private probe</p>';
+    const makeFiles = (count, bytes, prefix) =>
+        Array.from({ length: count }, (_, i) => {
+            const label = nonce + ':' + prefix + ':' + i + '\n';
+            const size =
+                Math.floor(bytes / count) + (i < bytes % count ? 1 : 0);
+
+            return {
+                path: 'data/' + prefix + '-' + i + '.txt',
+                content: label + 'x'.repeat(size - label.length),
+            };
+        });
+    const original = [
+        { path: 'index.html', content: html },
+        ...makeFiles(73, 923303 - Buffer.byteLength(html), 'base'),
+    ];
+    const patch = makeFiles(18, 99294, 'patch');
+    const call = async (name, args) => {
+        const result = await rpc(token, session, 'tools/call', {
+            name,
+            arguments: args,
+        });
+        assert(
+            result.result?.isError !== true,
+            name + ' failed: ' + describeResult(result),
+        );
+
+        return result.result?.structuredContent;
+    };
+    const checkManifest = async (id, version, files) => {
+        const source = await call('read_artifact', {
+            id,
+            version,
+            format: 'source',
+            path: 'index.html',
+        });
+        assert(source.id === id && source.version === version, 'Wrong version');
+        assert(source.content?.text === html, 'Entrypoint changed');
+        assert(source.files.length === files.length, 'Wrong manifest size');
+        const manifest = new Map(source.files.map((file) => [file.path, file]));
+
+        for (const file of files) {
+            const stored = manifest.get(file.path);
+            assert(
+                stored?.sha256 === createHash('sha256').update(file.content).digest('hex') &&
+                    stored?.size_bytes === Buffer.byteLength(file.content),
+                'Incorrect stored file: ' + file.path,
+            );
+        }
+    };
+
+    const checkFileBytes = async (id, version, file) => {
+        const parts = [];
+        let offset = 0;
+
+        do {
+            const source = await call('read_artifact', {
+                id,
+                version,
+                path: file.path,
+                format: 'source',
+                offset,
+                limit: 8000,
+            });
+            assert(source.version === version && source.path === file.path, 'Wrong source file');
+            parts.push(source.content.text);
+            const next = source.next_offset;
+            assert(next == null || next > offset, 'Source pagination did not advance');
+            offset = next;
+        } while (offset != null);
+
+        assert(parts.join('') === file.content, 'Wrong uploaded bytes: ' + file.path);
+    };
+
+    const createStart = performance.now();
+    const created = await call('deploy_artifact', {
+        title,
+        files: original,
+        sharing: 'private',
+        entrypoint: 'index.html',
+    });
+    const createMs = Math.round(performance.now() - createStart);
+    assert(created?.id && created.version === 1, 'Create did not promote v1');
+    const id = created.id;
+    await checkManifest(id, 1, original);
+    await checkFileBytes(id, 1, original.at(-1));
+
+    const patchStart = performance.now();
+    const updated = await call('deploy_artifact', {
+        artifact_id: id,
+        base_version: 1,
+        expected_sharing: 'private',
+        mode: 'patch',
+        files: patch,
+    });
+    const patchMs = Math.round(performance.now() - patchStart);
+    assert(updated.id === id && updated.version === 2, 'Patch did not promote v2');
+    await checkManifest(id, 2, [...original, ...patch]);
+    await checkFileBytes(id, 2, patch.at(-1));
+    await checkFileBytes(id, 2, original.at(-1));
+    await checkManifest(id, 1, original);
+    const metadata = await call('get_artifact', { id });
+    assert(
+        metadata.version === 2 && metadata.version_count === 2 && metadata.sharing === 'private',
+        'Unexpected final version or audience',
+    );
+    const listed = await call('list_artifacts', { title_contains: title, limit: 50 });
+    assert(
+        listed.artifacts.filter((artifact) => artifact.title === title).length === 1,
+        'Create/patch did not retain a single artifact',
+    );
+
+    return { createMs, patchMs, files: [74, 18], bytes: [923303, 99294] };
 }
 
 async function usageArtifactsUsed(token, session) {
