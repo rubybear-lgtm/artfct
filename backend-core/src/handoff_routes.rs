@@ -486,6 +486,7 @@ pub(crate) async fn prepare_fenced_commit<E: EngineEnv>(
     target_artifact_id: &str,
     live_target_version: u32,
     new_target_version: u32,
+    committing: bool,
     cached_response_builder: impl FnOnce(u64) -> Value,
     now: chrono::DateTime<Utc>,
 ) -> EngineResult<FencePreparation> {
@@ -575,9 +576,14 @@ pub(crate) async fn prepare_fenced_commit<E: EngineEnv>(
 
     body.insert("result_version".to_string(), json!(new_target_version));
     let new_body = serde_json::to_string(&body)?;
-    if let Some(error) = check_write(env, &board, actor_id, &new_body, Some(&doc.body), now).await?
-    {
-        return Ok(FencePreparation::Refused(error));
+    // Pending uploads validate the claim twice. Charge only when the
+    // promotion batch will actually include the handoff mutation.
+    if committing {
+        if let Some(error) =
+            check_write(env, &board, actor_id, &new_body, Some(&doc.body), now).await?
+        {
+            return Ok(FencePreparation::Refused(error));
+        }
     }
     let routing_key = body
         .get("routing_key")

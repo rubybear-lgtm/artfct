@@ -361,6 +361,9 @@ const deployV4Retry = await reconnected.callTool('deploy_artifact', {
 });
 assert.equal(deployV4Retry.isError, false, `Fenced deploy v4 retry failed: ${JSON.stringify(deployV4Retry)}`);
 assert.equal(deployV4Retry.data.version, 4);
+assert.ok(deployV4.data.sharing);
+assert.equal(deployV4Retry.data.sharing, deployV4.data.sharing);
+assert.equal(deployV4Retry.data.title, deployV4.data.title);
 assert.equal(deployV4Retry.data.handoff_version, 3);
 
 // Cross-actor replay of Agent A's idempotency_key by Agent B MUST NOT return Agent A's cached response

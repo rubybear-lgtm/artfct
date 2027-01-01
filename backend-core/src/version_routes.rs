@@ -1098,6 +1098,7 @@ async fn create_version<E: EngineEnv>(
                 artifact_id,
                 live_version,
                 version,
+                missing_files.is_empty(),
                 |handoff_version| {
                     let mut body = build_version_response(
                         artifact_id,

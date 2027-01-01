@@ -271,6 +271,7 @@ struct VersionCompletionRow {
     expected_base_version: Option<i64>,
     expires_at: Option<String>,
     handoff_fence_json: Option<String>,
+    title: Option<String>,
 }
 
 async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
@@ -959,8 +960,8 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         );
         let completion_sql = pick_sql(
             dialect,
-            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
-            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
         let target_count = targets.len();
         let mut promoted_handoff_version: Option<u64> = None;
@@ -1040,12 +1041,21 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                                 &completion.artifact_id,
                                 live_version,
                                 version,
+                                true,
                                 |hv| {
-                                    serde_json::json!({
-                                        "id": completion.artifact_id,
-                                        "version": version,
-                                        "handoff_version": hv,
-                                    })
+                                    let tier = sharing::honoured_tier(env, completion.tier.clone());
+                                    let mut response = version_routes::build_version_response(
+                                        &completion.artifact_id,
+                                        &env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL),
+                                        version,
+                                        false,
+                                        Vec::new(),
+                                        version_routes::tier_from_database(&tier),
+                                        sharing::Sharing::from_tier(&tier),
+                                        completion.title.as_deref(),
+                                    );
+                                    response.handoff_version = Some(hv);
+                                    serde_json::to_value(response).unwrap_or(Value::Null)
                                 },
                                 Utc::now(),
                             )

@@ -672,6 +672,7 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                 artifact_id,
                 live_version,
                 version,
+                true,
                 |hv| {
                     let mut body = build_edit_response(
                         artifact_id,
