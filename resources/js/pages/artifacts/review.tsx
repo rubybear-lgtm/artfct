@@ -91,6 +91,8 @@ interface Props {
     canApprove: boolean;
     viewerSignedOff: boolean;
     invites: Record<string, string>;
+    frameUrl?: string;
+    canClose: boolean;
 }
 
 const LABELS: Record<ReviewState['label'], string> = {
@@ -99,6 +101,12 @@ const LABELS: Record<ReviewState['label'], string> = {
     changes_requested: 'Changes requested',
     unreviewed: 'Not reviewed',
 };
+
+const OUTCOMES: { value: 'proceed' | 'revise' | 'dropped'; label: string }[] = [
+    { value: 'proceed', label: 'Proceed' },
+    { value: 'revise', label: 'Revise' },
+    { value: 'dropped', label: 'Dropped' },
+];
 
 const VERDICTS: Record<string, string> = {
     approve: 'Approves',
@@ -167,10 +175,19 @@ export default function ArtifactReview({
     canApprove,
     viewerSignedOff,
     invites,
+    frameUrl,
+    canClose,
 }: Props) {
     const [tab, setTab] = useState<Tab>('overview');
     const [busy, setBusy] = useState(false);
     const [body, setBody] = useState('');
+    // The frame keeps the URL it first loaded with. A later full visit mints a
+    // new link, and swapping it in would reload the page the reviewer is reading.
+    const [frameSrc] = useState(frameUrl);
+    const [outcome, setOutcome] = useState<
+        'proceed' | 'revise' | 'dropped' | ''
+    >('');
+    const [closingNote, setClosingNote] = useState('');
     const [seatLabel, setSeatLabel] = useState('');
     const [question, setQuestion] = useState('');
     const [seatLines, setSeatLines] = useState('');
@@ -243,6 +260,26 @@ export default function ArtifactReview({
                 },
             ),
         );
+
+    const closeReview = (event: FormEvent) => {
+        event.preventDefault();
+
+        if (outcome === '' || busy) {
+            return;
+        }
+
+        run(() =>
+            router.post(
+                review.close.url(artifact.id),
+                { outcome, closing_note: closingNote },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => toast.success('Review closed.'),
+                    onFinish: done,
+                },
+            ),
+        );
+    };
 
     const startReview = (event: FormEvent) => {
         event.preventDefault();
@@ -456,13 +493,20 @@ export default function ArtifactReview({
                                     </p>
                                 )}
                                 {closed && (
-                                    <p className="mt-2 text-sm">
-                                        This review is closed
-                                        {current.outcome
-                                            ? `: ${current.outcome}`
-                                            : ''}
-                                        . {current.closingNote}
-                                    </p>
+                                    <div className="mt-2 text-sm">
+                                        <p>
+                                            This review is closed
+                                            {current.outcome
+                                                ? `: ${OUTCOME_LABELS[current.outcome] ?? current.outcome}`
+                                                : ''}
+                                            .
+                                        </p>
+                                        {current.closingNote && (
+                                            <p className="mt-1 whitespace-pre-line text-muted-foreground">
+                                                {current.closingNote}
+                                            </p>
+                                        )}
+                                    </div>
                                 )}
                                 <h3 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
                                     Approvals
@@ -484,55 +528,124 @@ export default function ArtifactReview({
                                         ))}
                                     </ul>
                                 )}
-                                {outline.length > 0 && (
-                                    <>
-                                        <h3 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
-                                            Sections
+                                {canClose && !closed && (
+                                    <section
+                                        aria-label="Close review"
+                                        className="mt-8"
+                                    >
+                                        <h3 className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                                            Close review
                                         </h3>
-                                        <ol className="mt-2 space-y-1 text-sm">
-                                            {outline.map((heading, index) => (
-                                                <li
-                                                    key={`${heading.text}-${index}`}
-                                                    className={cn(
-                                                        heading.level === 1
-                                                            ? 'font-medium'
-                                                            : '',
-                                                        heading.level === 3
-                                                            ? 'pl-4 text-muted-foreground'
-                                                            : heading.level ===
-                                                                2
-                                                              ? 'pl-2'
-                                                              : '',
-                                                    )}
-                                                >
-                                                    {heading.text}
-                                                </li>
-                                            ))}
-                                        </ol>
-                                    </>
+                                        <p className="mt-2 text-sm text-muted-foreground">
+                                            Closing records how the review ended
+                                            and stops new verdicts. It is not
+                                            approval.
+                                        </p>
+                                        <form
+                                            className="mt-3 flex max-w-xl flex-col gap-3"
+                                            onSubmit={closeReview}
+                                        >
+                                            <fieldset className="flex flex-wrap gap-4 text-sm">
+                                                <legend className="mb-2 text-sm">
+                                                    Outcome
+                                                </legend>
+                                                {OUTCOMES.map((option) => (
+                                                    <label
+                                                        key={option.value}
+                                                        className="flex min-h-11 items-center gap-2"
+                                                    >
+                                                        <input
+                                                            type="radio"
+                                                            name="outcome"
+                                                            value={option.value}
+                                                            checked={
+                                                                outcome ===
+                                                                option.value
+                                                            }
+                                                            onChange={() =>
+                                                                setOutcome(
+                                                                    option.value,
+                                                                )
+                                                            }
+                                                            disabled={busy}
+                                                        />
+                                                        {option.label}
+                                                    </label>
+                                                ))}
+                                            </fieldset>
+                                            <label className="flex flex-col gap-1 text-sm">
+                                                Closing note (optional)
+                                                <textarea
+                                                    value={closingNote}
+                                                    onChange={(event) =>
+                                                        setClosingNote(
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    rows={3}
+                                                    maxLength={2000}
+                                                    disabled={busy}
+                                                    className="rounded-md border border-border bg-transparent p-2 text-base"
+                                                />
+                                            </label>
+                                            <Button
+                                                type="submit"
+                                                variant="outline"
+                                                className="min-h-11 self-start"
+                                                disabled={
+                                                    outcome === '' || busy
+                                                }
+                                            >
+                                                Close review
+                                            </Button>
+                                        </form>
+                                    </section>
+                                )}
+                                {outline.length > 0 && (
+                                    <div className="mt-8">
+                                        <OutlineSection outline={outline} />
+                                    </div>
                                 )}
                             </section>
                         )}
 
                         {current && tab === 'page' && (
-                            <section aria-label="Page" className="max-w-2xl">
+                            <section aria-label="Page" className="max-w-5xl">
                                 <TabBar tab={tab} onChange={setTab} />
-                                <p className="mt-6 text-sm">
-                                    Read the page in the viewer, then come back
-                                    to comment. Comments that quote it appear
-                                    here.
-                                </p>
-                                <a
-                                    href={artifacts.show.url(artifact.id)}
-                                    className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-sm underline-offset-4 hover:underline"
-                                >
-                                    Open the page
-                                    <ExternalLink
-                                        className="size-3.5"
-                                        aria-hidden="true"
-                                    />
-                                </a>
-                                <div className="mt-8">
+                                <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_220px]">
+                                    {frameSrc ? (
+                                        <iframe
+                                            src={frameSrc}
+                                            title={`Page: ${artifactName}`}
+                                            sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+                                            referrerPolicy="no-referrer"
+                                            data-testid="review-frame"
+                                            className="h-[70vh] min-h-96 w-full rounded-md border border-border bg-paper"
+                                        />
+                                    ) : (
+                                        <p className="text-sm">
+                                            The page cannot be shown here.
+                                        </p>
+                                    )}
+                                    <div className="min-w-0">
+                                        {outline.length > 0 && (
+                                            <OutlineSection outline={outline} />
+                                        )}
+                                        <a
+                                            href={artifacts.show.url(
+                                                artifact.id,
+                                            )}
+                                            className="mt-6 inline-flex min-h-11 items-center gap-1.5 text-sm underline-offset-4 hover:underline"
+                                        >
+                                            Open the page
+                                            <ExternalLink
+                                                className="size-3.5"
+                                                aria-hidden="true"
+                                            />
+                                        </a>
+                                    </div>
+                                </div>
+                                <div className="mt-8 max-w-2xl">
                                     <ArtifactComments
                                         artifactId={artifact.id}
                                         comments={comment}
@@ -777,6 +890,43 @@ export default function ArtifactReview({
                 </div>
             </div>
         </ViewerLayout>
+    );
+}
+
+const OUTCOME_LABELS: Record<string, string> = {
+    proceed: 'Proceed',
+    revise: 'Revise',
+    dropped: 'Dropped',
+};
+
+function OutlineSection({
+    outline,
+}: {
+    outline: { level: number; text: string }[];
+}) {
+    return (
+        <>
+            <h3 className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                Sections
+            </h3>
+            <ol className="mt-2 space-y-1 text-sm">
+                {outline.map((heading, index) => (
+                    <li
+                        key={`${heading.text}-${index}`}
+                        className={cn(
+                            heading.level === 1 ? 'font-medium' : '',
+                            heading.level === 3
+                                ? 'pl-4 text-muted-foreground'
+                                : heading.level === 2
+                                  ? 'pl-2'
+                                  : '',
+                        )}
+                    >
+                        {heading.text}
+                    </li>
+                ))}
+            </ol>
+        </>
     );
 }
 

@@ -70,3 +70,15 @@ test('the review page fits at phone width with its composer in reach', function 
         ->assertSee('Request changes')
         ->assertNoJavaScriptErrors();
 });
+
+test('the page tab frames the artifact on its isolated origin with the section outline beside it', function () {
+    [$owner] = reviewBrowserSetup();
+    test()->actingAs($owner);
+
+    visit('/a/'.REVIEW_BROWSER_ARTIFACT_ID.'/review')
+        ->resize(1280, 800)
+        ->click("nav[aria-label='Review sections'] button:nth-child(2)")
+        ->assertPresent('@review-frame')
+        ->assertSee('Sections')
+        ->assertNoJavaScriptErrors();
+});

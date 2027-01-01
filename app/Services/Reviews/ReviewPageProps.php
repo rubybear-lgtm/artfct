@@ -41,6 +41,7 @@ final class ReviewPageProps
             'signoffs' => $review === null ? [] : $this->signoffProps($review),
             'canManageSeats' => $review !== null && $this->reviews->canManage($review, $actor),
             'canApprove' => $review !== null && $review->isOpen() && ! $signedOff,
+            'canClose' => $review !== null && $review->isOpen() && $this->reviews->canManage($review, $actor),
             'viewerSignedOff' => $signedOff,
             'invites' => $isStarter ? (object) $this->reviews->invites($review) : (object) [],
         ];

@@ -2,6 +2,7 @@
 
 use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
+use App\Enums\AuditEventType;
 use App\Enums\ReviewApp;
 use App\Enums\ReviewMonitoring;
 use App\Enums\ReviewOutcome;
@@ -9,6 +10,7 @@ use App\Enums\ReviewVerdictKind;
 use App\Enums\TeamRole;
 use App\Models\ArtifactComment;
 use App\Models\ArtifactEvent;
+use App\Models\AuditEvent;
 use App\Models\Review;
 use App\Models\ReviewSeat;
 use App\Models\ReviewSignoff;
@@ -95,6 +97,7 @@ function rpPageUrl(): string
 beforeEach(function () {
     config(['services.worker.base_url' => 'https://worker.test']);
     configureSigning(testSigningKey());
+    configureArtifactLinks();
     $this->team = Team::factory()->create();
     rpSeedArtifact($this->team);
 });
@@ -389,4 +392,95 @@ test('a person who only commented does not hold up an agent seat or the all-in s
     $status = $service->status($review, rpActor($starter), rpSnapshot());
     expect($status['next'])->toStartWith('Every seat has a verdict on v1')
         ->and($status['waiting'] ?? null)->toBeNull();
+});
+
+test('the page frames the artifact on an isolated origin with a signed link, minted once on a full load', function () {
+    $member = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $member);
+
+    $response = $this->actingAs($member)->get(rpPageUrl());
+
+    $response->assertInertia(fn (Assert $page) => $page
+        ->component('artifacts/review')
+        ->where('frameUrl', fn (string $url): bool => str_contains($url, '.artfct.dev/p/'.RP_ARTIFACT_ID.'/?token=')));
+    expect(AuditEvent::query()->where('event_type', AuditEventType::ArtifactLinkMinted)->count())->toBe(1);
+});
+
+test('a partial reload of the review page does not mint a frame link', function () {
+    $member = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $member);
+    $version = (string) ($this->actingAs($member)->get(rpPageUrl())->viewData('page')['version'] ?? '');
+    expect(AuditEvent::query()->where('event_type', AuditEventType::ArtifactLinkMinted)->count())->toBe(1);
+
+    $partial = $this->actingAs($member)
+        ->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => $version,
+            'X-Inertia-Partial-Component' => 'artifacts/review',
+            'X-Inertia-Partial-Data' => 'seats',
+        ])
+        ->get(rpPageUrl());
+
+    $partial->assertOk();
+    expect($partial->json('props'))->toHaveKey('seats')
+        ->and($partial->json('props'))->not->toHaveKey('frameUrl')
+        ->and(AuditEvent::query()->where('event_type', AuditEventType::ArtifactLinkMinted)->count())->toBe(1);
+});
+
+test('the starter can close the review with an outcome and a note, and the page shows the closed state', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $review = rpStartReview($this->team, $starter);
+
+    $this->actingAs($starter)
+        ->post(route('artifacts.review.close', ['artifactId' => RP_ARTIFACT_ID]), ['outcome' => 'revise', 'closing_note' => 'Add a rollback step first.'])
+        ->assertRedirect(rpPageUrl());
+
+    expect($review->refresh())
+        ->outcome->toBe(ReviewOutcome::Revise)
+        ->closing_note->toBe('Add a rollback step first.')
+        ->closed_at->not->toBeNull();
+
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('review.state', 'closed')
+        ->where('review.outcome', 'revise')
+        ->where('review.closingNote', 'Add a rollback step first.')
+        ->where('canClose', false));
+});
+
+test('a team admin who did not start the review can close it', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $admin = memberOfTeam($this->team, TeamRole::Admin);
+    $review = rpStartReview($this->team, $starter);
+
+    $this->actingAs($admin)
+        ->post(route('artifacts.review.close', ['artifactId' => RP_ARTIFACT_ID]), ['outcome' => 'proceed'])
+        ->assertRedirect(rpPageUrl());
+
+    expect($review->refresh()->outcome)->toBe(ReviewOutcome::Proceed);
+});
+
+test('a member who is not the starter or an admin cannot close the review, and the page shows no control', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $otherMember = memberOfTeam($this->team, TeamRole::Member);
+    $review = rpStartReview($this->team, $starter);
+
+    $this->actingAs($otherMember)
+        ->post(route('artifacts.review.close', ['artifactId' => RP_ARTIFACT_ID]), ['outcome' => 'dropped'])
+        ->assertSessionHasErrors('review');
+
+    expect($review->refresh())
+        ->isOpen()->toBeTrue()
+        ->outcome->toBeNull();
+
+    $this->actingAs($otherMember)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('canClose', false));
+});
+
+test('closing needs a known outcome', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter);
+
+    $this->actingAs($starter)
+        ->post(route('artifacts.review.close', ['artifactId' => RP_ARTIFACT_ID]), ['outcome' => 'approved'])
+        ->assertSessionHasErrors('outcome');
 });

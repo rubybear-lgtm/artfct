@@ -6,12 +6,12 @@ use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
 use App\Contracts\PublicArtifactSource;
 use App\Enums\ArtifactType;
-use App\Enums\AuditEventType;
 use App\Models\ArtifactComment;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Analytics\ProductAnalytics;
 use App\Services\Artifacts\ArtifactAccessLink;
+use App\Services\Artifacts\ArtifactFrameUrl;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\ArtifactTypeResolver;
 use App\Services\Artifacts\ArtifactViewLink;
@@ -21,7 +21,6 @@ use App\Services\Artifacts\SignedInArtifactLookup;
 use App\Services\Artifacts\StandaloneBundlePacker;
 use App\Services\Artifacts\StandalonePackException;
 use App\Services\Events\ArtifactEventFeed;
-use App\Services\Governance\AuditLogger;
 use App\Services\Sharing\ArtifactVisibility;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -61,7 +60,9 @@ final class ArtifactViewerController extends Controller
 {
     use AuthorizesRequests;
 
-    public function __construct(private readonly AuditLogger $auditLogger) {}
+    public function __construct(
+        private readonly ArtifactFrameUrl $frameUrl,
+    ) {}
 
     /**
      * Show one artifact's viewer. A signed-in member's artifact renders exactly
@@ -260,21 +261,17 @@ final class ArtifactViewerController extends Controller
 
         $request->attributes->set('feature_team', $team);
 
+        // Minting is deferred to a prop closure so partial reloads (such as
+        // posting/resolving a comment or updating edit access) skip minting,
+        // avoid duplicate audit rows, and never reload the artifact iframe.
         $sharing = $artifact['sharing'] ?? null;
-        if ($sharing === 'public') {
-            $publicFrameUrl = ArtifactAccessLink::default()->publicArtifactUrl($team->slug, $artifactId, $selectedVersion);
-            $frameUrl = fn (): string => $publicFrameUrl;
-            $openUrl = $publicFrameUrl;
-        } else {
-            // Minting is deferred to a prop closure so partial reloads (such as
-            // posting/resolving a comment or updating edit access) skip minting,
-            // avoid duplicate audit rows, and never reload the artifact iframe.
-            $frameUrl = fn (): string => $this->mintSignedArtifactUrl($request, $user, $team, $artifactId, $selectedVersion);
-            $openUrl = route('artifacts.open', array_filter([
+        $frameUrl = fn (): string => $this->frameUrl->forMember($request, $user, $team, $artifactId, $selectedVersion, $sharing);
+        $openUrl = $sharing === 'public'
+            ? $frameUrl()
+            : route('artifacts.open', array_filter([
                 'artifactId' => $artifactId,
                 'version' => $selectedVersion,
             ], fn (mixed $value): bool => $value !== null));
-        }
 
         $versionCount = (int) ($artifact['version_count'] ?? 1);
         $isSlideDeck = (app(ArtifactTypeResolver::class)->typesFor($team, [$artifactId])[$artifactId] ?? null) === ArtifactType::SlideDeck->value;
@@ -594,47 +591,13 @@ final class ArtifactViewerController extends Controller
 
         Gate::authorize('view', $team);
 
-        $url = ($artifact['sharing'] ?? null) === 'public'
-            ? ArtifactAccessLink::default()->publicArtifactUrl($team->slug, $artifactId, $selectedVersion)
-            : $this->mintSignedArtifactUrl($request, $user, $team, $artifactId, $selectedVersion);
+        $url = $this->frameUrl->forMember($request, $user, $team, $artifactId, $selectedVersion, $artifact['sharing'] ?? null);
 
         return redirect()
             ->away($url)
             ->header('Cache-Control', 'no-store')
             ->header('Pragma', 'no-cache')
             ->header('Referrer-Policy', 'no-referrer');
-    }
-
-    /**
-     * Mint a short-lived signed isolated-origin URL for one member's click or
-     * viewer load, auditing the mint without recording the bearer token.
-     */
-    private function mintSignedArtifactUrl(
-        Request $request,
-        User $user,
-        Team $team,
-        string $artifactId,
-        ?int $selectedVersion,
-    ): string {
-        $links = ArtifactAccessLink::default();
-        $expiresAt = now()->addMinutes($links->ttlMinutes());
-        $url = $links->forArtifact($team->slug, $artifactId, $expiresAt, $selectedVersion, (string) $user->id, $user->isAdminOf($team));
-
-        abort_if($url === null, 503, 'Signed artifact links are not configured on this environment.');
-
-        // `target` carries the artifact and the expiry and nothing else:
-        // the token is a bearer credential, so it belongs in the isolated-origin
-        // URL and nowhere near an append-only row that is read back on the
-        // audit page and exported to SIEM.
-        $this->auditLogger->recordForRequest(
-            $request,
-            AuditEventType::ArtifactLinkMinted,
-            $team,
-            (string) $user->id,
-            "artifact:{$artifactId} expires:".$expiresAt->toIso8601String(),
-        );
-
-        return $url;
     }
 
     /**
