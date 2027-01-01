@@ -44,6 +44,11 @@ use App\Mcp\Tools\ReadPluginSettingsTool;
 use App\Mcp\Tools\RecordOnboardingStepTool;
 use App\Mcp\Tools\RemoveCollectionArtifactTool;
 use App\Mcp\Tools\ResolveArtifactCommentTool;
+use App\Mcp\Tools\ReviewCloseTool;
+use App\Mcp\Tools\ReviewJoinTool;
+use App\Mcp\Tools\ReviewStartTool;
+use App\Mcp\Tools\ReviewStatusTool;
+use App\Mcp\Tools\ReviewSubmitTool;
 use App\Mcp\Tools\SearchArtifactMentionsTool;
 use App\Mcp\Tools\SearchArtifactsTool;
 use App\Mcp\Tools\SetAvatarTool;
@@ -104,6 +109,11 @@ final class ArtfctServer extends Server
         UpdatePluginSettingsTool::class,
         SearchArtifactMentionsTool::class,
         ListEventsTool::class,
+        ReviewStartTool::class,
+        ReviewJoinTool::class,
+        ReviewSubmitTool::class,
+        ReviewStatusTool::class,
+        ReviewCloseTool::class,
         // Released per team through the `artifact-db` feature; see DatabaseTool.
         DbSchemaTool::class,
         DbGetTool::class,

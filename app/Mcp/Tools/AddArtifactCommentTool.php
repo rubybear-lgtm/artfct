@@ -10,6 +10,8 @@ use App\Models\ArtifactComment;
 use App\Models\McpConnection;
 use App\Models\User;
 use App\Services\Events\ArtifactEventFeed;
+use App\Services\Reviews\ReviewException;
+use App\Services\Reviews\ReviewService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +29,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Use when the person asks you to comment on, leave feedback on or reply to a note on a page. Call list_artifact_comments first. Pass parent_id only to reply; a reply to a reply attaches to the root thread. Requires comments:write. Plain text only, up to 4000 characters. API reference: https://artfct.dev/docs.')]
+#[Description('Use when the person asks you to comment on, leave feedback on or reply to a note on a page. Call list_artifact_comments first. Pass parent_id only to reply; a reply to a reply attaches to the root thread. Requires comments:write. A review seat also passes review_id, seat, the version it read, blocking true for a finding that must be fixed, and a short quote of the text it is about. Plain text only, up to 4000 characters. API reference: https://artfct.dev/docs.')]
 #[Name('add_artifact_comment')]
 #[Title('Comment on artifact')]
 #[IsReadOnly(false)]
@@ -43,7 +45,7 @@ final class AddArtifactCommentTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'toolVersion' => '1.0.0',
+            'toolVersion' => '1.1.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['comments:write'],
             'compatibility' => 'stable',
@@ -54,7 +56,7 @@ final class AddArtifactCommentTool extends Tool
         ],
     ];
 
-    public function handle(Request $request): ResponseFactory
+    public function handle(Request $request, ReviewService $reviews): ResponseFactory
     {
         $startedAt = hrtime(true);
         McpContext::requireScope('comments:write', 'add_artifact_comment');
@@ -62,10 +64,18 @@ final class AddArtifactCommentTool extends Tool
             'id' => ['required', 'string', 'max:128'],
             'body' => ['required', 'string', 'min:1', 'max:'.ArtifactComment::MAX_BODY_LENGTH],
             'parent_id' => ['nullable', 'integer', 'min:1'],
+            'review_id' => ['nullable', 'string', 'max:64', 'required_with:seat,version,quote,quote_prefix,quote_suffix,blocking'],
+            'seat' => ['nullable', 'string', 'max:64', 'required_with:review_id'],
+            'version' => ['nullable', 'integer', 'min:1', 'required_with:review_id'],
+            'blocking' => ['nullable', 'boolean'],
+            'quote' => ['nullable', 'string', 'min:1', 'max:1000'],
+            'quote_prefix' => ['nullable', 'string', 'max:200'],
+            'quote_suffix' => ['nullable', 'string', 'max:200'],
         ]);
 
-        if ($denied = McpArtifactAccess::denyUnlessVisible($validated['id'], 'add_artifact_comment', $startedAt)) {
-            return $denied;
+        $artifact = McpArtifactAccess::snapshot($validated['id'], 'add_artifact_comment', $startedAt);
+        if ($artifact instanceof ResponseFactory) {
+            return $artifact;
         }
 
         $team = McpContext::team();
@@ -101,6 +111,29 @@ final class AddArtifactCommentTool extends Tool
             }
         }
 
+        $reviewFields = [];
+        if (isset($validated['review_id'])) {
+            try {
+                $actor = McpContext::reviewActor();
+                $reviewFields = $reviews->commentFields(
+                    $reviews->find($team, $actor, $validated['review_id']),
+                    $actor,
+                    $artifact,
+                    (string) $validated['seat'],
+                    (int) $validated['version'],
+                    $parentId !== null,
+                    (bool) ($validated['blocking'] ?? false),
+                    $validated['quote'] ?? null,
+                    $validated['quote_prefix'] ?? null,
+                    $validated['quote_suffix'] ?? null,
+                );
+            } catch (ReviewException $exception) {
+                app(McpTelemetry::class)->record('add_artifact_comment', $exception->errorCode, $startedAt, $validated['id']);
+
+                return McpErrorResponse::error($exception->getMessage(), $exception->errorCode, false, null, $exception->details);
+            }
+        }
+
         RateLimiter::hit($key, 60);
 
         $user = User::query()->find((int) McpContext::actor());
@@ -111,7 +144,7 @@ final class AddArtifactCommentTool extends Tool
             ? "conn:{$connection->id}"
             : 'user:'.McpContext::actor();
 
-        $comment = DB::transaction(function () use ($team, $validated, $parentId, $user, $agentName, $actorId): ArtifactComment {
+        $comment = DB::transaction(function () use ($team, $validated, $parentId, $user, $agentName, $actorId, $reviewFields): ArtifactComment {
             $comment = ArtifactComment::query()->create([
                 'team_id' => $team->id,
                 'artifact_id' => $validated['id'],
@@ -120,7 +153,7 @@ final class AddArtifactCommentTool extends Tool
                 'author_name' => McpContext::agentName() ?? $user?->name,
                 'author_agent' => $agentName,
                 'body' => $validated['body'],
-            ]);
+            ] + $reviewFields);
 
             app(ArtifactEventFeed::class)->appendInCurrentTransaction(
                 team: $team,
@@ -153,6 +186,13 @@ final class AddArtifactCommentTool extends Tool
             'id' => $schema->string()->min(1)->max(128)->description('The artifact ID.')->required(),
             'body' => $schema->string()->min(1)->max(ArtifactComment::MAX_BODY_LENGTH)->description('The comment, as plain text.')->required(),
             'parent_id' => $schema->integer()->min(1)->description('The comment to reply to; omit to start a new thread. A reply to a reply is attached to the root.')->nullable(),
+            'review_id' => $schema->string()->max(64)->description('Only when commenting as a review seat: the review ID.')->nullable(),
+            'seat' => $schema->string()->max(64)->description('The seat code from your invite; required with review_id.')->nullable(),
+            'version' => $schema->integer()->min(1)->description('The page version you read; required with review_id.')->nullable(),
+            'blocking' => $schema->boolean()->description('true for a finding that should be fixed before approval. New threads only.')->nullable(),
+            'quote' => $schema->string()->min(1)->max(1000)->description('The exact text on the page this is about. New threads only.')->nullable(),
+            'quote_prefix' => $schema->string()->max(200)->description('A little text just before the quote.')->nullable(),
+            'quote_suffix' => $schema->string()->max(200)->description('A little text just after the quote.')->nullable(),
         ];
     }
 }

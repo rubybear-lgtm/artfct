@@ -37,6 +37,8 @@ Three deploy arguments are **out of v1**:
 - **`db`** — the artifact database is behind a workspace feature flag (`feature_not_enabled`)
   and the `db_*` tools are out of v1. `db` is removed from the deploy schema; there is no
   partial v1 surface for it.
+- **Review fields** on `artfct_add_artifact_comment` (`review_id`, `seat`, `version`, `blocking`,
+  `quote`, `quote_prefix`, `quote_suffix`) — omitted because the `review_*` tools are not in v1.
 - **`source`** — an analytics-only add-on marker (`artfct-pstack`). Composio v1 omits it so
   the closed schema does not advertise a field the toolkit does not send.
 

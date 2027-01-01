@@ -3,6 +3,7 @@
 namespace App\Mcp\Support;
 
 use App\Services\Artifacts\ArtifactIdShape;
+use App\Services\Reviews\ArtifactSnapshot;
 use Illuminate\Support\Facades\Http;
 use Laravel\Mcp\ResponseFactory;
 
@@ -17,6 +18,17 @@ final class McpArtifactAccess
      * @return ResponseFactory|null null when the caller may see the artifact
      */
     public static function denyUnlessVisible(string $artifactId, string $tool, int $startedAt): ?ResponseFactory
+    {
+        $snapshot = self::snapshot($artifactId, $tool, $startedAt);
+
+        return $snapshot instanceof ResponseFactory ? $snapshot : null;
+    }
+
+    /**
+     * The artifact at its current version, or the error to return when the
+     * caller may not see it.
+     */
+    public static function snapshot(string $artifactId, string $tool, int $startedAt): ArtifactSnapshot|ResponseFactory
     {
         if (! ArtifactIdShape::isPermanent($artifactId)) {
             return McpErrorResponse::error('That is not an artifact id.', 'invalid_request');
@@ -49,6 +61,13 @@ final class McpArtifactAccess
             return McpErrorResponse::error('The artifact service could not retrieve that artifact.', 'artifact_retrieval_failed', true);
         }
 
-        return null;
+        $version = $response->json('version');
+        $title = $response->json('title');
+
+        return new ArtifactSnapshot(
+            $artifactId,
+            is_numeric($version) ? (int) $version : 1,
+            is_string($title) && $title !== '' ? $title : null,
+        );
     }
 }
