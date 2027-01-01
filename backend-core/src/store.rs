@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -552,54 +552,14 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
     }
 
     pub async fn acquire_content_lock(&self, content_hash: &str) -> Result<String, StoreError> {
-        let owner = Uuid::new_v4().simple().to_string();
-        let insert_lock = pick_sql(
-            self.dialect(),
-            "INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?)",
-            "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-        );
-        for attempt in 0..100 {
-            let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-            let now = Utc::now().to_rfc3339();
-            self.database
-                .batch(vec![
-                    SqlStatement::new(insert_lock)
-                        .bind_str(content_hash)
-                        .bind_str(&owner)
-                        .bind_str(&expires_at),
-                    SqlStatement::new(
-                        "UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash = ? AND (expires_at <= ? OR owner = ?)",
-                    )
-                    .bind_str(&owner)
-                    .bind_str(&expires_at)
-                    .bind_str(content_hash)
-                    .bind_str(&now)
-                    .bind_str(&owner),
-                ])
-                .await
-                .map_err(|error| StoreError::Backend(error.to_string()))?;
-            let held = match self
-                .database
-                .query_first::<LockOwnerRow>(
-                    SqlStatement::new("SELECT owner FROM blob_locks WHERE content_hash = ?")
-                        .bind_str(content_hash),
-                )
-                .await
-            {
-                Ok(value) => value,
-                Err(error) => {
-                    let _ = self.release_content_lock(content_hash, &owner).await;
-                    return Err(StoreError::Backend(error.to_string()));
-                }
-            };
-            if held.is_some_and(|value| value.owner == owner) {
-                return Ok(owner);
-            }
-            if attempt < 99 {
-                self.database.sleep_ms(25).await;
-            }
-        }
-        Err(StoreError::Contention)
+        let locks = self
+            .acquire_content_locks(&[content_hash.to_string()])
+            .await?;
+        Ok(locks
+            .into_iter()
+            .next()
+            .expect("one requested hash yields one lock")
+            .1)
     }
 
     pub async fn release_content_lock(
@@ -618,6 +578,19 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         Ok(())
     }
 
+    /// Acquires every hash in sorted order under one owner token, in chunked
+    /// multi-row statements instead of one round trip per hash. A 500-file
+    /// manifest therefore costs a handful of statements, not a thousand,
+    /// which is what keeps a many-file create inside the caller's time
+    /// budget when each database call is slow. Only the unbroken prefix of
+    /// the sorted list is ever held while waiting: keys taken beyond the
+    /// first blocked key are released and later chunks are not attempted
+    /// until a later round, so no acquirer ever holds a later key while
+    /// waiting for an earlier one and no acquisition cycle can form. On
+    /// contention after 100 rounds, or on any backend error, every
+    /// requested hash is released for this owner before returning,
+    /// including a chunk whose insert committed but whose ownership check
+    /// or batch reply failed.
     pub async fn acquire_content_locks(
         &self,
         content_hashes: &[String],
@@ -625,30 +598,135 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         let mut hashes = content_hashes.to_vec();
         hashes.sort();
         hashes.dedup();
-        let mut held = Vec::with_capacity(hashes.len());
-        for hash in hashes {
-            match self.acquire_content_lock(&hash).await {
-                Ok(owner) => held.push((hash, owner)),
-                Err(error) => {
-                    for (held_hash, owner) in &held {
-                        let _ = self.release_content_lock(held_hash, owner).await;
+        if hashes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let owner = Uuid::new_v4().simple().to_string();
+        let release_all: Vec<(String, String)> = hashes
+            .iter()
+            .map(|hash| (hash.clone(), owner.clone()))
+            .collect();
+        let mut held: HashSet<String> = HashSet::new();
+        let mut pending: Vec<String> = hashes.clone();
+        let mut attempt = 0;
+        while !pending.is_empty() {
+            attempt += 1;
+            for chunk in pending.chunks(LOCK_ACQUIRE_CHUNK) {
+                let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
+                let now = Utc::now().to_rfc3339();
+                let insert_sql = match self.dialect() {
+                    SqlDialect::Sqlite => format!(
+                        "INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES {}",
+                        multi_row_placeholders(chunk.len())
+                    ),
+                    SqlDialect::Postgres => format!(
+                        "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES {} ON CONFLICT DO NOTHING",
+                        multi_row_placeholders(chunk.len())
+                    ),
+                };
+                let mut insert = SqlStatement::new(insert_sql);
+                for hash in chunk {
+                    insert = insert.bind_str(hash).bind_str(&owner).bind_str(&expires_at);
+                }
+                let mut steal = SqlStatement::new(format!(
+                    "UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash IN ({}) AND (expires_at <= ? OR owner = ?)",
+                    in_placeholders(chunk.len())
+                ))
+                .bind_str(&owner)
+                .bind_str(&expires_at);
+                for hash in chunk {
+                    steal = steal.bind_str(hash);
+                }
+                let steal = steal.bind_str(&now).bind_str(&owner);
+                if let Err(error) = self.database.batch(vec![insert, steal]).await {
+                    let _ = self.release_content_locks(&release_all).await;
+                    return Err(StoreError::Backend(error.to_string()));
+                }
+                let mut select = SqlStatement::new(format!(
+                    "SELECT content_hash, owner FROM blob_locks WHERE content_hash IN ({})",
+                    in_placeholders(chunk.len())
+                ));
+                for hash in chunk {
+                    select = select.bind_str(hash);
+                }
+                let rows = match self.database.query_all::<LockOwnerHashRow>(select).await {
+                    Ok(rows) => rows,
+                    Err(error) => {
+                        let _ = self.release_content_locks(&release_all).await;
+                        return Err(StoreError::Backend(error.to_string()));
                     }
-                    return Err(error);
+                };
+                let mine: HashSet<String> = rows
+                    .into_iter()
+                    .filter(|row| row.owner == owner)
+                    .map(|row| row.content_hash)
+                    .collect();
+                // Keep only the unbroken run from the start of this chunk.
+                // Chunks run in sorted order and the loop breaks at the
+                // first partial chunk, so held stays a prefix of the full
+                // sorted list. Keys taken beyond the blocked one are
+                // released instead of held while waiting for it.
+                let prefix = chunk.iter().take_while(|hash| mine.contains(*hash)).count();
+                held.extend(chunk[..prefix].iter().cloned());
+                let beyond = chunk[prefix..]
+                    .iter()
+                    .filter(|hash| mine.contains(*hash))
+                    .map(|hash| (hash.clone(), owner.clone()))
+                    .collect::<Vec<_>>();
+                let _ = self.release_content_locks(&beyond).await;
+                if prefix < chunk.len() {
+                    break;
                 }
             }
+            pending.retain(|hash| !held.contains(hash));
+            if pending.is_empty() {
+                break;
+            }
+            if attempt >= 100 {
+                let _ = self.release_content_locks(&release_all).await;
+                return Err(StoreError::Contention);
+            }
+            self.database.sleep_ms(25).await;
         }
-        Ok(held)
+        Ok(hashes
+            .into_iter()
+            .map(|hash| (hash, owner.clone()))
+            .collect())
     }
 
+    /// Releases locks in chunked `DELETE ... IN` statements grouped by
+    /// owner instead of one round trip per hash. A failed chunk falls back
+    /// to per-hash deletes so the first error still surfaces and every
+    /// other lock is still released, as the per-hash loop behaved.
     pub async fn release_content_locks(
         &self,
         locks: &[(String, String)],
     ) -> Result<(), StoreError> {
-        let mut first_error = None;
-        for (hash, owner) in locks {
-            if let Err(error) = self.release_content_lock(hash, owner).await {
-                if first_error.is_none() {
-                    first_error = Some(error);
+        if locks.is_empty() {
+            return Ok(());
+        }
+        let mut first_error: Option<StoreError> = None;
+        for (owner, hashes) in lock_groups_by_owner(locks) {
+            for chunk in hashes.chunks(LOCK_RELEASE_CHUNK) {
+                let mut delete = SqlStatement::new(format!(
+                    "DELETE FROM blob_locks WHERE owner = ? AND content_hash IN ({})",
+                    in_placeholders(chunk.len())
+                ))
+                .bind_str(&owner);
+                for hash in chunk {
+                    delete = delete.bind_str(hash.as_str());
+                }
+                if let Err(error) = self.database.execute(delete).await {
+                    if first_error.is_none() {
+                        first_error = Some(StoreError::Backend(error.to_string()));
+                    }
+                    for hash in chunk {
+                        if let Err(error) = self.release_content_lock(hash, &owner).await {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -672,40 +750,75 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         content_hash: &str,
         declared_size: usize,
     ) -> Result<bool, StoreError> {
+        Ok(self
+            .blobs_reusable_in_org(org, &[(content_hash.to_string(), declared_size)])
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or(false))
+    }
+
+    /// Batch form of [`Self::blob_reusable_in_org`]: one chunked `IN`
+    /// query for the whole manifest instead of one query per file, with
+    /// the object-presence check still applied per matched hash. Results
+    /// follow the input order, duplicates included. The `(hash, size)`
+    /// pair must match a blob row exactly, as the single form required.
+    pub async fn blobs_reusable_in_org(
+        &self,
+        org: &str,
+        files: &[(String, usize)],
+    ) -> Result<Vec<bool>, StoreError> {
         #[derive(Deserialize)]
         struct PresenceRow {
-            #[allow(dead_code)]
-            present: i64,
+            content_hash: String,
+            size_bytes: i64,
         }
-        let row = self
-            .database
-            .query_first::<PresenceRow>(
-                SqlStatement::new(
-                    "SELECT 1 AS present FROM blobs b \
-                     WHERE b.content_hash = ? AND b.size_bytes = ? AND ( \
-                       EXISTS ( \
-                         SELECT 1 FROM version_files vf \
-                         JOIN artifact_versions v ON v.id = vf.version_id \
-                         JOIN artifacts a ON a.row_id = v.artifact_row_id \
-                         WHERE vf.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
-                       ) OR EXISTS ( \
-                         SELECT 1 FROM files f \
-                         JOIN artifacts a ON a.row_id = f.artifact_row_id \
-                         WHERE f.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
-                       ) \
-                     ) LIMIT 1",
-                )
-                .bind_str(content_hash)
-                .bind_i64(declared_size as i64)
-                .bind_str(org)
-                .bind_str(org),
-            )
-            .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        if row.is_none() {
-            return Ok(false);
+        let mut matched: HashSet<(String, usize)> = HashSet::new();
+        for chunk in files.chunks(REUSABLE_CHUNK) {
+            let mut stmt = SqlStatement::new(format!(
+                "SELECT b.content_hash AS content_hash, b.size_bytes AS size_bytes FROM blobs b \
+                 WHERE b.content_hash IN ({}) AND ( \
+                   EXISTS ( \
+                     SELECT 1 FROM version_files vf \
+                     JOIN artifact_versions v ON v.id = vf.version_id \
+                     JOIN artifacts a ON a.row_id = v.artifact_row_id \
+                     WHERE vf.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
+                   ) OR EXISTS ( \
+                     SELECT 1 FROM files f \
+                     JOIN artifacts a ON a.row_id = f.artifact_row_id \
+                     WHERE f.content_hash = b.content_hash AND a.org_id = ? AND a.revoked_at IS NULL \
+                   ) \
+                 )",
+                in_placeholders(chunk.len())
+            ));
+            for (hash, _) in chunk {
+                stmt = stmt.bind_str(hash);
+            }
+            let rows = stmt.bind_str(org).bind_str(org);
+            let rows = self
+                .database
+                .query_all::<PresenceRow>(rows)
+                .await
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            for row in rows {
+                matched.insert((row.content_hash, row.size_bytes.max(0) as usize));
+            }
         }
-        self.blob_exists(content_hash).await
+        let mut present: HashMap<String, bool> = HashMap::new();
+        for (hash, _) in files {
+            if matched.iter().any(|(matched_hash, _)| matched_hash == hash)
+                && !present.contains_key(hash)
+            {
+                present.insert(hash.clone(), self.blob_exists(hash).await?);
+            }
+        }
+        Ok(files
+            .iter()
+            .map(|(hash, size)| {
+                matched.contains(&(hash.clone(), *size))
+                    && present.get(hash).copied().unwrap_or(false)
+            })
+            .collect())
     }
 
     pub async fn execute_batch(&self, statements: Vec<SqlStatement>) -> Result<(), StoreError> {
@@ -1241,8 +1354,61 @@ struct D1CountRow {
     count: i64,
 }
 #[derive(Debug, Deserialize)]
-struct LockOwnerRow {
+struct LockOwnerHashRow {
+    content_hash: String,
     owner: String,
+}
+
+/// Hashes per multi-row lock statement. 25 hashes bind 75 parameters on
+/// the insert, inside the parameter limits of both engines (D1 binds far
+/// fewer parameters per statement than SQLite or Postgres).
+const LOCK_ACQUIRE_CHUNK: usize = 25;
+
+/// Hashes per batched lock release (`owner = ?` plus the `IN` list).
+const LOCK_RELEASE_CHUNK: usize = 50;
+
+/// Hashes per batched reuse query (the `IN` list plus two org binds).
+const REUSABLE_CHUNK: usize = 30;
+
+/// Groups lock pairs by owner for batched release statements.
+fn lock_groups_by_owner(locks: &[(String, String)]) -> Vec<(String, Vec<String>)> {
+    let mut by_owner: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (hash, owner) in locks {
+        by_owner
+            .entry(owner.clone())
+            .or_default()
+            .push(hash.clone());
+    }
+    by_owner.into_iter().collect()
+}
+
+/// The chunked `DELETE` statements that release `locks`, for callers that
+/// fold the release into a batch they are already running (the upload
+/// path stores the file and frees its locks in one transaction).
+pub(crate) fn release_lock_statements(locks: &[(String, String)]) -> Vec<SqlStatement> {
+    let mut statements = Vec::new();
+    for (owner, hashes) in lock_groups_by_owner(locks) {
+        for chunk in hashes.chunks(LOCK_RELEASE_CHUNK) {
+            let mut delete = SqlStatement::new(format!(
+                "DELETE FROM blob_locks WHERE owner = ? AND content_hash IN ({})",
+                in_placeholders(chunk.len())
+            ))
+            .bind_str(&owner);
+            for hash in chunk {
+                delete = delete.bind_str(hash.as_str());
+            }
+            statements.push(delete);
+        }
+    }
+    statements
+}
+
+fn in_placeholders(count: usize) -> String {
+    vec!["?"; count].join(",")
+}
+
+fn multi_row_placeholders(rows: usize) -> String {
+    vec!["(?, ?, ?)"; rows].join(", ")
 }
 #[derive(Debug, Deserialize)]
 struct D1SummaryRow {
@@ -2282,6 +2448,285 @@ mod tests {
             } else {
                 assert_eq!(count, 1, "updated_desc skipped or duplicated {}", item.id.0);
             }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum LockFakeFail {
+        Select,
+        BatchAfterApply,
+    }
+
+    /// In-memory `blob_locks` model for `acquire_content_locks` tests:
+    /// INSERT OR IGNORE plus steal-expired-or-own UPDATE semantics, the
+    /// ownership SELECT, and owner-scoped DELETEs. `sleep_ms` really
+    /// sleeps so concurrent acquirer threads interleave between rounds.
+    #[derive(Clone)]
+    struct LockFakeDb {
+        locks: std::sync::Arc<Mutex<HashMap<String, (String, String)>>>,
+        fail: std::sync::Arc<Mutex<Option<LockFakeFail>>>,
+    }
+
+    impl LockFakeDb {
+        fn new(fail: Option<LockFakeFail>) -> Self {
+            Self {
+                locks: std::sync::Arc::new(Mutex::new(HashMap::new())),
+                fail: std::sync::Arc::new(Mutex::new(fail)),
+            }
+        }
+
+        fn text_param(stmt: &SqlStatement, index: usize) -> String {
+            match &stmt.params[index] {
+                crate::runtime::SqlParam::Text(value) => value.clone(),
+                other => panic!("unexpected lock param at {index}: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    impl SqlDb for LockFakeDb {
+        fn dialect(&self) -> SqlDialect {
+            SqlDialect::Sqlite
+        }
+
+        async fn query_json(&self, stmt: SqlStatement) -> Result<Vec<Value>, DbError> {
+            if stmt.sql.contains("FROM blob_locks WHERE content_hash IN") {
+                {
+                    let mut fail = self.fail.lock().unwrap();
+                    if *fail == Some(LockFakeFail::Select) {
+                        *fail = None;
+                        return Err(DbError("injected ownership select failure".to_string()));
+                    }
+                }
+                let locks = self.locks.lock().unwrap();
+                return Ok(stmt
+                    .params
+                    .iter()
+                    .filter_map(|param| match param {
+                        crate::runtime::SqlParam::Text(hash) => locks
+                            .get(hash)
+                            .map(|(owner, _)| serde_json::json!({ "content_hash": hash, "owner": owner })),
+                        other => panic!("unexpected lock query param {other:?}"),
+                    })
+                    .collect());
+            }
+            panic!("unexpected query: {}", stmt.sql);
+        }
+
+        async fn query_first_json(&self, _stmt: SqlStatement) -> Result<Option<Value>, DbError> {
+            Ok(None)
+        }
+
+        async fn execute(&self, stmt: SqlStatement) -> Result<ExecuteResult, DbError> {
+            if stmt.sql.contains("DELETE FROM blob_locks") {
+                let mut locks = self.locks.lock().unwrap();
+                if stmt.sql.contains("owner = ? AND content_hash IN") {
+                    let owner = Self::text_param(&stmt, 0);
+                    for index in 1..stmt.params.len() {
+                        let hash = Self::text_param(&stmt, index);
+                        if locks.get(&hash).is_some_and(|held| held.0 == owner) {
+                            locks.remove(&hash);
+                        }
+                    }
+                } else {
+                    let hash = Self::text_param(&stmt, 0);
+                    let owner = Self::text_param(&stmt, 1);
+                    if locks.get(&hash).is_some_and(|held| held.0 == owner) {
+                        locks.remove(&hash);
+                    }
+                }
+                return Ok(ExecuteResult::default());
+            }
+            panic!("unexpected execute: {}", stmt.sql);
+        }
+
+        async fn batch(&self, stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
+            for stmt in &stmts {
+                if stmt.sql.contains("INSERT") && stmt.sql.contains("blob_locks") {
+                    let mut locks = self.locks.lock().unwrap();
+                    for row in (0..stmt.params.len()).step_by(3) {
+                        let hash = Self::text_param(stmt, row);
+                        let owner = Self::text_param(stmt, row + 1);
+                        let expires_at = Self::text_param(stmt, row + 2);
+                        locks.entry(hash).or_insert((owner, expires_at));
+                    }
+                } else if stmt.sql.contains("UPDATE blob_locks") {
+                    let owner = Self::text_param(stmt, 0);
+                    let expires_at = Self::text_param(stmt, 1);
+                    let now = Self::text_param(stmt, stmt.params.len() - 2);
+                    let mut locks = self.locks.lock().unwrap();
+                    for index in 2..stmt.params.len() - 2 {
+                        let hash = Self::text_param(stmt, index);
+                        let steal = match locks.get(&hash) {
+                            None => false,
+                            Some((held_owner, held_expires)) => {
+                                *held_owner == owner || *held_expires <= now
+                            }
+                        };
+                        if steal {
+                            locks.insert(hash, (owner.clone(), expires_at.clone()));
+                        }
+                    }
+                } else {
+                    panic!("unexpected batch statement: {}", stmt.sql);
+                }
+            }
+            {
+                let mut fail = self.fail.lock().unwrap();
+                if *fail == Some(LockFakeFail::BatchAfterApply) {
+                    *fail = None;
+                    return Err(DbError("injected batch failure after apply".to_string()));
+                }
+            }
+            Ok(stmts.iter().map(|_| ExecuteResult::default()).collect())
+        }
+
+        async fn sleep_ms(&self, ms: u64) {
+            // Per-thread override so concurrent acquirers in a test can
+            // run at incommensurate round rates and drift out of phase.
+            let ms = LOCK_FAKE_SLEEP_MS.with(|cell| if cell.get() == 0 { ms } else { cell.get() });
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+
+    std::thread_local! {
+        static LOCK_FAKE_SLEEP_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    struct LockFakeBlobs;
+
+    #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    impl BlobStore for LockFakeBlobs {
+        async fn head(&self, _key: &str) -> Result<bool, String> {
+            Ok(false)
+        }
+        async fn get(&self, _key: &str) -> Result<Option<BlobObject>, String> {
+            Ok(None)
+        }
+        async fn put(&self, _key: &str, _bytes: Vec<u8>, _ct: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        async fn delete(&self, _key: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn failed_lock_batch_or_select_releases_every_requested_lock() {
+        for fail in [LockFakeFail::Select, LockFakeFail::BatchAfterApply] {
+            let db = LockFakeDb::new(Some(fail));
+            let blobs = LockFakeBlobs;
+            let store = DbBlobArtifactStore::new(&db, &blobs);
+            let hashes: Vec<String> = (0..10).map(|index| format!("{index:064}")).collect();
+
+            let result = block_on(store.acquire_content_locks(&hashes));
+
+            assert!(result.is_err(), "{fail:?} must fail the acquire");
+            assert!(
+                db.locks.lock().unwrap().is_empty(),
+                "{fail:?} left locks behind: {:?}",
+                db.locks.lock().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn two_acquirers_waiting_on_a_third_holder_take_only_the_sorted_prefix() {
+        // Sorted sets are [file, artifact, org] for each acquirer. While a
+        // third party holds org, the acquirer that loses artifact must not
+        // keep org: holding it would cycle with the artifact holder, which
+        // is waiting for org. Both must complete once the third party lets
+        // go instead of one exhausting its rounds with Contention.
+        for (round, (sleep_a, sleep_b)) in [(25, 37), (31, 25), (25, 43), (41, 29)]
+            .into_iter()
+            .enumerate()
+        {
+            let db = LockFakeDb::new(None);
+            let file_a = "1".repeat(64);
+            let file_b = "2".repeat(64);
+            let artifact = "artifact:row-1".to_string();
+            let org = "org:acme:quota".to_string();
+            db.locks.lock().unwrap().insert(
+                org.clone(),
+                (
+                    "third-party".to_string(),
+                    "2999-01-01T00:00:00+00:00".to_string(),
+                ),
+            );
+            let sets = [
+                vec![file_a.clone(), artifact.clone(), org.clone()],
+                vec![file_b.clone(), artifact.clone(), org.clone()],
+            ];
+            let (sender, receiver) = std::sync::mpsc::channel();
+            for (set, sleep_ms) in sets.iter().zip([sleep_a, sleep_b]) {
+                let db = db.clone();
+                let blobs = LockFakeBlobs;
+                let set = set.clone();
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    LOCK_FAKE_SLEEP_MS.with(|cell| cell.set(sleep_ms));
+                    let store = DbBlobArtifactStore::new(&db, &blobs);
+                    let result = match block_on(store.acquire_content_locks(&set)) {
+                        Ok(locks) => {
+                            let hashes = locks
+                                .iter()
+                                .map(|(hash, _)| hash.clone())
+                                .collect::<Vec<_>>();
+                            // Release before signalling, as real callers
+                            // do, so the other acquirer can take the shared
+                            // artifact and org keys.
+                            let _ = block_on(store.release_content_locks(&locks));
+                            Ok(hashes)
+                        }
+                        Err(error) => Err(error.to_string()),
+                    };
+                    let _ = sender.send(result);
+                });
+            }
+            drop(sender);
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let locks = db.locks.lock().unwrap();
+                let reached = locks.contains_key(&file_a)
+                    && locks.contains_key(&file_b)
+                    && locks.contains_key(&artifact)
+                    && locks.get(&org).is_some_and(|held| held.0 == "third-party");
+                drop(locks);
+                if reached {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "round {round}: acquirers never reached the contested locks"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // Let both acquirers run several rounds against the third
+            // holder, then release org the way its owner would.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            db.locks.lock().unwrap().remove(&org);
+
+            let mut acquired = Vec::new();
+            for _ in 0..2 {
+                let result = receiver
+                    .recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap_or_else(|_| panic!("round {round}: an acquirer never finished"));
+                acquired.push(result.unwrap_or_else(|error| {
+                    panic!("round {round}: acquirer failed instead of both completing: {error}")
+                }));
+            }
+            acquired.sort();
+            let mut expected = sets.clone();
+            expected.sort();
+            assert_eq!(acquired, expected, "round {round}");
+
+            assert!(
+                db.locks.lock().unwrap().is_empty(),
+                "round {round}: both acquirers released every lock"
+            );
         }
     }
 
