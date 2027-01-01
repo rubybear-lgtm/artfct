@@ -9,12 +9,15 @@ test('phpunit_pgsql_targets_the_e2e_postgres_port', function () use ($repoRoot) 
         ->and($xml)->not->toContain('name="DB_PORT" value="5433"');
 });
 
-test('mcp_e2e_skip_list_still_runs_for_guidance_and_runbook_markdown', function () use ($repoRoot) {
+test('mcp_e2e_scope_remains_part_of_the_required_gate', function () use ($repoRoot) {
     $workflow = file_get_contents($repoRoot.'/.github/workflows/ci.yml');
+    $scope = file_get_contents($repoRoot.'/scripts/release/mcp-e2e-scope.sh');
 
-    expect($workflow)->toContain('resources/guidance/')
-        ->and($workflow)->toContain('docs/mcp-runbook\.md')
-        ->and($workflow)->toContain('mcp_md=');
+    expect($workflow)->toContain('git show "$BASE_SHA:scripts/release/mcp-e2e-scope.sh"')
+        ->and($workflow)->toContain('bash "$classifier"')
+        ->and($workflow)->toContain('- mcp_e2e_scope')
+        ->and($scope)->toContain('resources/guidance/*')
+        ->and($scope)->toContain('docs/mcp-runbook.md');
 });
 
 test('pre_push_builds_production_ssr_before_lint_and_types', function () use ($repoRoot) {
