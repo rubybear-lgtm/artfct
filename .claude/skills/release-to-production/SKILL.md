@@ -3,8 +3,8 @@ name: release-to-production
 description: >
   Ship work to production through the standard pipeline: babysit each PR's CI
   until green, merge it into develop once approved, optionally verify on
-  staging, then, when Ruben asks, run the Release to production Action and
-  confirm the deploy. Use when asked to
+  staging, run the manual Worker and D1 steps, then, when Ruben asks, run
+  the Release to production Action and confirm the deploy. Use when asked to
   "release to production", "ship this", "release this PR", "get this live",
   or "cut a production release".
 metadata:
@@ -13,10 +13,11 @@ metadata:
 
 # Release to production
 
-Standard path: feature branch → PR into `develop` → CI loop until green →
-approval → merge → optional staging acceptance → Release to production Action
-(fast-forwards `main`) → verify Railway deploy + smoke. Production deploys
-from `main`, staging from `develop`. Full reference: `RELEASING.md`,
+Standard path: feature branch, PR into `develop`, CI loop until green,
+approval, merge, optional staging acceptance, manual Worker and D1 steps,
+Release to production Action (fast-forwards `main`), then verify the Railway
+deploy and smoke. Production deploys from `main`, staging from `develop`.
+The Action deploys only the Laravel app. Full reference: `RELEASING.md`,
 `STAGING.md`.
 
 ## Phase 0 — Intake
@@ -71,10 +72,39 @@ paths (`scripts/staging/policy.mjs` classifies this).
   then `gh run watch`. The SHA must be the exact commit live on staging.
 - Not warranted: say so explicitly ("staging not warranted: <reason>").
 
+If the PR adds D1 migrations, apply the new files to staging D1 before the
+merge (Phase 3). A push to `develop` deploys the staging Worker through
+Workers Builds but never applies migrations.
+
 Never use a Railway PR preview URL as evidence; they are not acceptance
 targets (RUB-518).
 
-## Phase 3 — Release (Action only)
+## Phase 3 — Worker and D1 (manual, before the Action)
+
+Run these steps from a checkout of the exact release commit, in order. Full
+commands and conditions: `RELEASING.md`, "Manual Worker and D1 steps".
+
+1. Back up production D1:
+   `wrangler d1 export artfct-artifacts --remote --output artfct-artifacts-backup.sql -c backend/wrangler.jsonc`.
+2. Apply each new migration file:
+   `wrangler d1 execute artfct-artifacts --remote --file backend/migrations/<file>.sql -c backend/wrangler.jsonc`.
+   Until RUB-708 fixes the production migration record, never use
+   `d1 migrations apply` or `worker:deploy -- --apply-migrations`. They re-run
+   already-applied files.
+3. Deploy the Worker: `npm run worker:deploy -- --deploy-triggers`. Record the
+   printed `Current production version (rollback target)` ID in the release
+   ledger. Roll back with
+   `wrangler versions deploy <previous-version-id>@100 --yes --message Rollback -c backend/wrangler.jsonc`.
+4. Then dispatch the Action (Phase 4).
+
+Staging: a push to `develop` deploys the staging Worker through Workers Builds
+but not D1 migrations. Before merging a PR that adds migrations, apply the new
+files:
+`wrangler d1 execute artfct-staging --remote --file backend/migrations/<file>.sql -c backend/wrangler.staging.jsonc`.
+`--env staging` selects nothing. The production and staging configs define no
+`env` section, so Wrangler warns and keeps the config you passed.
+
+## Phase 4 — Release (Action only)
 
 Ruben runs production releases. Dispatch the real run only on Ruben's explicit
 request; otherwise stop and report the candidate SHA. Before releasing,
@@ -100,7 +130,7 @@ Never push to `main` yourself and never force-push. If `main` is not an
 ancestor of `develop` (old develop→main merge commits), sync `main` into
 `develop` first — the Action tells you exactly this.
 
-## Phase 4 — Verify the deploy (merged is not live)
+## Phase 5 — Verify the deploy (merged is not live)
 
 From the Action's job summary confirm: `main` == released SHA,
 `release-*` tag and GitHub Release exist, Railway production

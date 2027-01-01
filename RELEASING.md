@@ -4,6 +4,87 @@ Production Laravel services (Railway `web`, `queue`, and `scheduler`) deploy
 from the `main` branch. Feature work merges into `develop`; staging deploys
 from `develop`.
 
+## Manual Worker and D1 steps
+
+The Release to production Action deploys only the Laravel app. The production
+Worker and its D1 database are separate manual steps. Run them in this order
+from a checkout of the exact release commit, before you dispatch the Action.
+
+Until RUB-708 corrects the production migration record, do not use
+`wrangler d1 migrations apply` or `npm run worker:deploy -- --apply-migrations`.
+Production `d1_migrations` records only migrations 0001 through 0007, so both
+commands would re-run files that are already applied. Apply each new file with
+`d1 execute --file` instead.
+
+1. Back up production D1. Run from the repo root:
+
+   ```sh
+   wrangler d1 export artfct-artifacts --remote --output artfct-artifacts-backup.sql -c backend/wrangler.jsonc
+   ```
+
+   `artfct-artifacts` is the `database_name` in `backend/wrangler.jsonc`, and
+   `--output` is required. The export holds production data. Keep it outside
+   the repo and never commit it.
+
+2. Apply the new D1 migrations. The files live in `backend/migrations`, the
+   `migrations_dir` of `backend/wrangler.jsonc`. At this commit the directory
+   holds 14 files, `0001_storage.sql` through `0014_handoff_idempotency.sql`.
+   List them with `ls backend/migrations`. The release's new files are the ones
+   its diff adds. Apply each new file in numeric order, one command per file:
+
+   ```sh
+   wrangler d1 execute artfct-artifacts --remote --file backend/migrations/<file>.sql -c backend/wrangler.jsonc
+   ```
+
+   `d1 execute --file` does not record the migration in `d1_migrations`.
+   RUB-708 tracks the record repair.
+
+3. Deploy the Worker from the exact release commit. Check out that commit
+   first, because the deploy builds the working tree:
+
+   ```sh
+   npm run worker:deploy -- --deploy-triggers
+   ```
+
+   The script records the current version ID, uploads a new version, and
+   deploys it at 100%. `--deploy-triggers` also deploys the routes and cron
+   triggers. The script prints
+   `Current production version (rollback target): <version-id>`. Record that
+   ID in the release ledger. To read it manually:
+
+   ```sh
+   wrangler deployments status --json -c backend/wrangler.jsonc
+   ```
+
+   To roll back, deploy the recorded version at 100%:
+
+   ```sh
+   wrangler versions deploy <previous-version-id>@100 --yes --message Rollback -c backend/wrangler.jsonc
+   ```
+
+   `npm run worker:deploy` is not a rollback command. It builds the current
+   checkout.
+
+4. Run the Release to production Action (next section). It fast-forwards
+   `main` and deploys the Laravel app. It does not deploy the Worker or apply
+   D1 migrations.
+
+### Staging
+
+A push to `develop` deploys the staging Worker through Cloudflare Workers
+Builds, but it does not apply D1 migrations. On 2027-01-01 the staging Worker
+went live before its tables existed. Before you merge a PR that adds
+migrations, apply the new files to staging D1 from a checkout of the PR
+branch:
+
+```sh
+wrangler d1 execute artfct-staging --remote --file backend/migrations/<file>.sql -c backend/wrangler.staging.jsonc
+```
+
+`--env staging` does not select staging. The production and staging configs
+define no `env` section. Wrangler warns and keeps the config you passed, so
+`-c backend/wrangler.staging.jsonc` is what targets staging.
+
 ## Release to production (GitHub Action)
 
 Releases are a manually triggered workflow: **Actions → “Release to production”
