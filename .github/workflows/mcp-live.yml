@@ -44,4 +44,5 @@ jobs:
           MCP_LIVE_EXPECTED_ORG_A: ${{ vars.MCP_LIVE_EXPECTED_ORG_A }}
           MCP_LIVE_EXPECTED_ORG_B: ${{ vars.MCP_LIVE_EXPECTED_ORG_B }}
           MCP_LIVE_PRIVATE_ARTIFACT_A: ${{ vars.MCP_LIVE_PRIVATE_ARTIFACT_A }}
+          MCP_LIVE_ARTIFACT_DATA: '1'
         run: node scripts/mcp-live-smoke.mjs
