@@ -125,6 +125,20 @@ test('staging-acceptance.yml is opt-in, verifies SHA, and never triggers on ever
     assert.match(workflow, /ACCEPT_SHA:\s*\$\{\{\s*inputs\.sha\s*\}\}/);
 });
 
+test('hosted staging smoke expects artifact-db when it is released to the test organizations', () => {
+    for (const path of ['mcp-live.yml', 'staging-acceptance.yml']) {
+        const workflow = read('.github/workflows/' + path);
+        const smoke = workflow.split('      - name: Run hosted MCP smoke suite')[1];
+
+        assert.ok(smoke, path + ' omitted the hosted MCP smoke step');
+        assert.match(
+            smoke,
+            /^          MCP_LIVE_ARTIFACT_DATA: '1'$/m,
+            path + ' must enable the expanded staging catalog expectation',
+        );
+    }
+});
+
 test('ci.yml runs staging script tests and actionlint without renaming application', () => {
     const ci = read('.github/workflows/ci.yml');
 
