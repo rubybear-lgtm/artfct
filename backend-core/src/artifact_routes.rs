@@ -1068,10 +1068,10 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                                 }
                                 crate::handoff_routes::FencePreparation::Refused(resp) => {
                                     stale_cleanups.push(PendingCleanup {
-                                version_id: version_id.to_string(),
-                                manifest: target.manifest.clone(),
-                                guard: PendingCleanupGuard::FenceRefused,
-                            });
+                                        version_id: version_id.to_string(),
+                                        manifest: target.manifest.clone(),
+                                        guard: PendingCleanupGuard::FenceRefused,
+                                    });
                                     stale_conflict = Some(resp);
                                     continue;
                                 }

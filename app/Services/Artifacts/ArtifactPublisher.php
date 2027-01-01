@@ -474,7 +474,7 @@ final class ArtifactPublisher
                     }
 
                     if ($response->successful()) {
-                        $version = $response->header('X-Artfct-Handoff-Version') ?? $response->json('handoff_version');
+                        $version = $response->header('X-Artfct-Handoff-Version') ?: $response->json('handoff_version');
                         if (is_numeric($version)) {
                             $handoffVersion = (int) $version;
                         }
