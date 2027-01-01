@@ -732,6 +732,27 @@ async function assertManyFilePublish(token, session) {
         }
     };
 
+    const checkFileBytes = async (id, version, file) => {
+        const parts = [];
+        let offset = 0;
+        do {
+            const source = await call('read_artifact', {
+                id,
+                version,
+                path: file.path,
+                format: 'source',
+                offset,
+                limit: 8000,
+            });
+            assert(source.version === version && source.path === file.path, 'Wrong source file');
+            parts.push(source.content.text);
+            const next = source.next_offset;
+            assert(next == null || next > offset, 'Source pagination did not advance');
+            offset = next;
+        } while (offset != null);
+        assert(parts.join('') === file.content, 'Wrong uploaded bytes: ' + file.path);
+    };
+
     const createStart = performance.now();
     const created = await call('deploy_artifact', {
         title,
@@ -743,6 +764,7 @@ async function assertManyFilePublish(token, session) {
     assert(created?.id && created.version === 1, 'Create did not promote v1');
     const id = created.id;
     await checkManifest(id, 1, original);
+    await checkFileBytes(id, 1, original.at(-1));
 
     const patchStart = performance.now();
     const updated = await call('deploy_artifact', {
@@ -755,6 +777,8 @@ async function assertManyFilePublish(token, session) {
     const patchMs = Math.round(performance.now() - patchStart);
     assert(updated.id === id && updated.version === 2, 'Patch did not promote v2');
     await checkManifest(id, 2, [...original, ...patch]);
+    await checkFileBytes(id, 2, patch.at(-1));
+    await checkFileBytes(id, 2, original.at(-1));
     await checkManifest(id, 1, original);
     const metadata = await call('get_artifact', { id });
     assert(

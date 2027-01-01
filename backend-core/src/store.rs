@@ -612,7 +612,8 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         let mut attempt = 0;
         // The original 100 x 25ms delay was only a sleep budget. On D1,
         // each polling round also pays network/queue latency; cap elapsed
-        // contention time rather than multiplying that latency by 100.
+        // contention time between rounds rather than multiplying that latency
+        // by 100. An in-flight database call can still exceed the deadline.
         let contention_deadline = Utc::now() + chrono::Duration::milliseconds(2500);
         while !pending.is_empty() {
             attempt += 1;
@@ -2585,6 +2586,25 @@ mod tests {
                 db.locks.lock().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn many_file_lock_sets_return_each_unique_key_and_release_in_chunks() {
+        let db = LockFakeDb::new(None);
+        let blobs = LockFakeBlobs;
+        let store = DbBlobArtifactStore::new(&db, &blobs);
+        let mut keys: Vec<String> = (0..74).rev().map(|index| format!("{index:064x}")).collect();
+        keys.push("org:acme:quota".to_string());
+        keys.push("bundle:acme:bundle".to_string());
+        keys.push(keys[0].clone());
+
+        let locks = block_on(store.acquire_content_locks(&keys)).unwrap();
+        assert_eq!(locks.len(), 76);
+        assert!(locks.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert_eq!(db.locks.lock().unwrap().len(), 76);
+
+        block_on(store.release_content_locks(&locks)).unwrap();
+        assert!(db.locks.lock().unwrap().is_empty());
     }
 
     #[test]
