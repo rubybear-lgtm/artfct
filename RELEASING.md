@@ -26,10 +26,12 @@ What the Action does:
    own run is excluded from the wait. Pest
    (browser), the MCP e2e job, and `application` must be present; browser and
    `application` must be `success`, and MCP e2e must be `success` or
-   `skipped` (path filter). Other non-Railway checks on the commit must also
-   succeed. Pending checks time out as failure. Railway preview/deploy
-   statuses (`artfct - …`) are ignored. When GitHub retried a check, only the
-   latest attempt per name counts.
+   `skipped` (path filter). Other checks on the commit must also succeed,
+   except Railway preview/deploy statuses (`artfct - …`) and the explicitly
+   advisory GitHub Actions agent-review jobs. Advisory reviews do not block
+   release when absent, pending, failed, or cancelled. Pending required checks
+   time out as failure. When GitHub retried a check, only the latest attempt
+   per name counts.
 4. Unless `dry_run`: creates an annotated tag `release-YYYYMMDD-HHMM` (UTC)
    locally, then atomically fast-forwards `main` and publishes that tag
    (`git push --atomic origin <sha>:main refs/tags/<tag>` — never force), and
@@ -65,6 +67,33 @@ push to `main` still creates it. Railway production `web` waits on check suites
 (`checkSuites: true` in `.railway/production.ts`); do not remove the `main`
 push trigger or the `release_readiness` job, or production web deploys will
 hang.
+
+## Request an advisory PR review
+
+Normal PRs and pushes run the same deterministic CI as before. A triage-or-higher
+repository user can request additional review on an open, non-draft, same-repo
+PR by adding one or both GitHub labels:
+
+- `review:primary`: Artfct PR Review, using Claude or its configured OpenCode
+  fallback.
+- `review:specialists`: Artfct Specialist Review, using the configured
+  frontend/backend/security reviewers (requires `OPENCODE_REVIEW_ENABLED=true`).
+
+A maintainer creates these two repository labels once if missing. The Claude
+provider retains its own requester write-permission check. Use the PR's Labels
+menu or `gh pr edit <PR> --add-label 'review:primary'` (or
+`'review:specialists'`). The label-added event, not the continued presence of
+the label, requests review of the PR head at that moment. After another push
+(or after marking a draft ready), remove and re-add the appropriate label to
+review the new head. Re-running an old Actions run
+reviews its original head; do not treat that as review of a newer commit.
+Other labels and bot-sent label events do not request agent work. The existing
+`@claude` mention workflow remains available for ad-hoc requests.
+
+Keep the agent review check names out of GitHub required status checks; keep
+`application`, `secrets`, `rust` and the release readiness gates intact.
+These CI reviews are advisory, not a substitute for the independent reviewer
+and disposition of findings required by `AGENTS.md` for big changes.
 
 ## First-time / one-shot notes
 

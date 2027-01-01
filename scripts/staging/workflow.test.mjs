@@ -35,6 +35,59 @@ test('ci.yml keeps required isolated gates and never waits on Railway preview st
     assert.doesNotMatch(ci, /prDeploy/i);
 });
 
+test('advisory PR reviews are label-requested, never triggered on every push', () => {
+    for (const [path, label, gate] of [
+        ['claude-code-review.yml', 'review:primary', 'claude'],
+        ['opencode-review.yml', 'review:specialists', 'specialist-review'],
+    ]) {
+        const workflow = read('.github/workflows/' + path);
+        // Only label-added PR events can start these workflows, regardless of
+        // whether a previously requested label is still on the PR.
+        assert.match(
+            workflow,
+            /^on:\n  pull_request:\n    types: \[labeled\]\n\n/m,
+        );
+        assert.doesNotMatch(
+            workflow,
+            /^  (?:push|pull_request_target|workflow_dispatch):/m,
+        );
+
+        const job = workflow.split('\n  ' + gate + ':\n')[1];
+        const condition = job.match(
+            /^    if: >-\n([\s\S]*?)\n    runs-on:/m,
+        )?.[1];
+        assert.ok(condition, path + ' review has no job condition');
+        assert.ok(
+            condition.includes("github.event.label.name == '" + label + "' &&"),
+        );
+        assert.match(condition, /github.event.sender.type == 'User' &&/);
+        assert.match(condition, /github.event.pull_request.state == 'open' &&/);
+        assert.match(
+            condition,
+            /github.event.pull_request.head.repo.full_name == github.repository &&/,
+        );
+        assert.match(
+            condition,
+            /github.event.pull_request.user.type != 'Bot' &&/,
+        );
+        assert.match(condition, /!github.event.pull_request.draft/);
+
+        // An unrelated label must not cancel the requested review on that PR.
+        assert.match(
+            workflow,
+            /^  group:.*github.event.pull_request.number.*github.event.label.name.*$/m,
+        );
+    }
+
+    const specialists = read('.github/workflows/opencode-review.yml');
+    assert.match(specialists, /vars.OPENCODE_REVIEW_ENABLED == 'true' &&/);
+
+    // The separate @claude mention workflow is already opt-in.
+    const mentions = read('.github/workflows/claude.yml');
+    assert.doesNotMatch(mentions, /^  (?:push|pull_request):/m);
+    assert.match(mentions, /contains\(github.event.comment.body, '@claude'\)/);
+});
+
 test('mcp-live.yml is dispatch-only, staging-environment gated, and validates the target before smoke', () => {
     const workflow = read('.github/workflows/mcp-live.yml');
 
