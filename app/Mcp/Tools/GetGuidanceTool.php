@@ -37,7 +37,7 @@ final class GetGuidanceTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.21.0',
+            'guidanceVersion' => '1.22.0',
             'toolVersion' => '1.2.1',
             'owner' => 'artfct-mcp',
             'requiredScopes' => [],

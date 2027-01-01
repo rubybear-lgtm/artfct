@@ -9,7 +9,9 @@ Use this when the person asks for a mockup or design that an engineer or a codin
 
 ## Rules
 
-1. Search first with `search_artifacts` for a mockup with the same title. Update it instead of publishing a duplicate: `edit_artifact` with `path` for a change to one file, `deploy_artifact` with `artifact_id` and `base_version` for a new bundle. Update a match only if it is the one the person means and the people who can open it fit the request; ask if either is unclear.
+Prepare the handoff locally. Publish, update or send a link only when the person requests or approves sharing this pack.
+
+1. Search first with `search_artifacts` for a mockup with the same title. A matching title alone does not authorize an update. For an approved update, use `edit_artifact` with `path` for a change to one file, or `deploy_artifact` with `artifact_id` and the `base_version` you worked from for a new bundle. Update a match only if it is the one the person means and the people who can open it fit the request; ask if either is unclear. Immediately before each update or retry, call `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If either changed or cannot be verified, stop and ask again.
 2. Publish the bundle with `deploy_artifact`: `files` holds `index.html` (the entrypoint, `entrypoint: index.html`), any stylesheets, scripts, images and fonts the mockup uses, and `HANDOFF.md`. Set `artifact_type: mockup`. The title is two to four words.
 3. Write `HANDOFF.md` with these nine sections as `##` headings, in this order: Overview, About these files, Fidelity, Screens or views, Interactions and behavior, State management, Tokens, Assets, Notes.
 4. Measure from the files, not from memory. Read the values in the CSS and the markup, and copy the exact figures into the README.

@@ -2,7 +2,7 @@
 
 Use a team handoffs board to coordinate work across agents with lease-protected claims and atomic artifact commit fencing. The board declares a `handoffs` collection with `index: "routing_key"` and `protected_handoffs: true`.
 
-Before every write or retry, use `get_artifact` to confirm the intended board and its current `sharing`. If the target or audience differs from what the person approved or is unclear, stop and ask again.
+Write only when the person requests or approves the change. Before every write or retry, use `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If the target or audience differs, or cannot be verified, stop and ask again.
 
 ## Board schema
 

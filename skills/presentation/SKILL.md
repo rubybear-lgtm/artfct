@@ -56,7 +56,7 @@ To change part of a deck you already published, read the file with `read_artifac
 After you fill the deck, present the `view_url` clearly:
 
 ```
-Deployed → https://artfct.dev/a/4fA8gX9z
+Ready → https://artfct.dev/a/4fA8gX9z
 
 Open in any browser — fullscreen with F11, navigate with arrow keys.
 ```
@@ -83,11 +83,14 @@ The counter (`1 / N`) updates when slides are added or removed. A deep link such
 - User wants a PDF — build a print-optimized HTML page with `@media print` styles instead, or note that `Ctrl+P → Save as PDF` works from the deployed URL
 - User wants a PowerPoint file — not offered. A deck is for presenting: use the Present button on the deck's page for full screen, or `Ctrl+P → Save as PDF` from the deployed URL for a file
 - User wants a speaker view or a timed presenter screen — not in the starter. The talk track sits in each slide's notes, so the presenter can read it from their own notes.
-- User wants slide animations/fragments — use Reveal.js instead (see `references/presentation-libraries.md`)
+- User wants slide animations/fragments — use Reveal.js instead (see `references/presentation-libraries.md` if you have the plugin's files)
 
 ## Additional Resources
 
 - **`deck-starter`** — the official deck starter, from `pull_template`: `index.html` (the only file you fill), `deck.css` and `app.js` (chrome; keep unchanged)
+
+These files ship with the Artfct plugin. If you do not have them, skip them: the deck works without them.
+
 - **`references/presentation-libraries.md`** — Reveal.js bundle setup for animations and fragments
 - **`assets/frames/browser.css`** — CSS-only browser window frame around a screenshot in a `<figure class="frame-slot">`; sample in `assets/frames/index.html`
 - **`assets/frames/phone.css`** — CSS-only phone frame around a screenshot in a `<figure class="frame-slot">`

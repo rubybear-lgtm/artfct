@@ -29,5 +29,5 @@
     "requires": ["artifact-db"],
     "sharing": "team",
     "title": "Announcement board",
-    "version": 2
+    "version": 3
 }

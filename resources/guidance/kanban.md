@@ -2,7 +2,7 @@
 
 Follow the publish guidance (`get_guidance` with topic `publish`) before sharing work on a board. Apply the triggers below only when the person has asked to track that work on this board or approved the update. The board is data you and the page share: the page renders the `cards` collection, and you keep the rows true.
 
-Before every write or retry, use `get_artifact` to confirm the intended board and its current `sharing`. If the target or audience differs from what the person approved or is unclear, stop and ask again.
+Before every write or retry, use `get_artifact` without `version`. Check the artifact ID and current `sharing` against the approved target and audience. If the target or audience differs, or cannot be verified, stop and ask again.
 
 ## Board schema
 
