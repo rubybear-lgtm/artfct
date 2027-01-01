@@ -192,13 +192,30 @@ final class ArtifactPublisher
                 $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, ['reference_id' => $referenceId], $createdArtifactId);
             }
 
-            $created = Http::withToken($token)
-                ->timeout($remaining)
-                ->connectTimeout(min(5.0, $remaining))
-                ->post(
-                    $versionPublish ? $baseUrl.'/v1/artifacts/'.$artifactIdInput.'/versions' : $baseUrl.'/v1/artifacts',
-                    $payload,
-                );
+            $createUrl = $versionPublish ? $baseUrl.'/v1/artifacts/'.$artifactIdInput.'/versions' : $baseUrl.'/v1/artifacts';
+            // Only retry an explicit Worker contention refusal (no reservation
+            // was accepted). A timeout or generic 5xx may have committed.
+            for ($attempt = 1; ; $attempt++) {
+                $created = Http::withToken($token)
+                    ->withHeaders(['X-Artfct-Reference-Id' => $referenceId])
+                    ->timeout($remaining)
+                    ->connectTimeout(min(5.0, $remaining))
+                    ->post($createUrl, $payload);
+
+                if ($attempt >= 3 || ! WorkerWriteFailure::isContention($created)) {
+                    break;
+                }
+
+                $remaining = $this->remainingSeconds($deadline);
+                if ($remaining <= 0.25) {
+                    break;
+                }
+                usleep(100_000 * $attempt);
+                $remaining = $this->remainingSeconds($deadline);
+                if ($remaining <= 0.05) {
+                    break;
+                }
+            }
 
             $uploadedHandoffVersion = null;
             if ($created->successful()) {
@@ -242,7 +259,9 @@ final class ArtifactPublisher
             throw $exception;
         } catch (\Throwable $exception) {
             report($exception);
-            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, ['reference_id' => $referenceId], $createdArtifactId);
+            $details = WorkerWriteFailure::details($referenceId, 'publish');
+            WorkerWriteFailure::log($details);
+            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable. Check whether the publish completed before retrying.', true, $versionPublish ? 'get_artifact' : 'list_artifacts', $details, $createdArtifactId);
         }
 
         /** @var Response $created */
@@ -308,7 +327,17 @@ final class ArtifactPublisher
         }
 
         if (! $created->successful()) {
-            $this->fail($command, 'deployment_rejected', 'The artifact service could not accept this deployment.', false, null, [], $partialId);
+            $details = WorkerWriteFailure::details($referenceId, $versionPublish ? 'reserve_version' : 'create', $created);
+            WorkerWriteFailure::log($details);
+
+            if (WorkerWriteFailure::isContention($created)) {
+                $this->fail($command, 'upstream_unavailable', 'The artifact service is busy. Retry shortly.', true, null, $details, $artifactIdInput);
+            }
+            if ($created->status() >= 500 || $created->status() === 408) {
+                $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable. Check whether the publish completed before retrying.', true, $versionPublish ? 'get_artifact' : 'list_artifacts', $details, $partialId ?? $artifactIdInput);
+            }
+
+            $this->fail($command, 'deployment_rejected', 'The artifact service could not accept this deployment.', false, null, $details, $partialId);
         }
 
         $artifactId = (string) $created->json('id');
@@ -434,10 +463,11 @@ final class ArtifactPublisher
                 }
 
                 try {
-                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token, $remaining): void {
+                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token, $remaining, $referenceId): void {
                         foreach ($chunk as $index => $upload) {
                             $pool->as((string) $index)
                                 ->withToken($token)
+                                ->withHeaders(['X-Artfct-Reference-Id' => $referenceId])
                                 ->timeout($remaining)
                                 ->connectTimeout(min(5.0, $remaining))
                                 ->withBody($upload['file']['bytes'], $upload['file']['content_type'])
@@ -512,10 +542,9 @@ final class ArtifactPublisher
         }
 
         if ($connectionFailed) {
-            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, [
-                'version' => $createdVersion,
-                'reference_id' => $referenceId,
-            ], $createdId);
+            $details = WorkerWriteFailure::details($referenceId, 'upload') + ['version' => $createdVersion, 'artifact_id' => $createdId];
+            WorkerWriteFailure::log($details);
+            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable. Check the live artifact before retrying.', true, 'get_artifact', $details, $createdId);
         }
 
         return $handoffVersion;
@@ -577,11 +606,9 @@ final class ArtifactPublisher
             $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $command->artifactId);
         }
 
-        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content.', true, null, [
-            'artifact_id' => $createdId,
-            'version' => $createdVersion,
-            'reference_id' => $referenceId,
-        ], $createdId);
+        $details = WorkerWriteFailure::details($referenceId, 'upload', $response) + ['artifact_id' => $createdId, 'version' => $createdVersion];
+        WorkerWriteFailure::log($details);
+        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content. Check the live artifact before retrying.', true, 'get_artifact', $details, $createdId);
     }
 
     /** Whether a failed upload is Worker-side lock contention worth a retry. */

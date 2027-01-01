@@ -271,13 +271,14 @@ test('worker bundle refusal maps to deployment_rejected', function () {
     ])->assertOk();
 
     expect($response->json('result.isError'))->toBeTrue()
-        ->and($response->json('result.structuredContent'))->toBe([
-            'code' => 'deployment_rejected',
-            'retryable' => false,
-        ])
+        ->and($response->json('result.structuredContent.code'))->toBe('deployment_rejected')
+        ->and($response->json('result.structuredContent.retryable'))->toBeFalse()
+        ->and($response->json('result.structuredContent.worker_status'))->toBe(413)
+        ->and($response->json('result.structuredContent.worker_code'))->toBe('bundle_too_large')
+        ->and($response->json('result.structuredContent.reference_id'))->toBeString()
         ->and($response->json('result.content.0.text'))->toContain('The artifact service could not accept this deployment.');
 
-    $response->assertJsonMissingPath('result.content.0._meta.artfct.details');
+    $response->assertJsonPath('result.content.0._meta.artfct.details.worker_status', 413);
     Http::assertSentCount(1);
 });
 
