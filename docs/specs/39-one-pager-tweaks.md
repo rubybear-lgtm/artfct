@@ -1,5 +1,7 @@
 # Spec 39: One-pager tweak fields backed by artifact data (RUB-560)
 
+> **Superseded (2026-12-31, RUB-704):** The one-pager starter and its editable customer fields were removed. The `team-doc` guidance topic now covers one-page layouts, fliers and email previews. This page is kept as a historical record.
+
 **Track:** Official artifact types (RUB-551 epic) · **Depends on:** 20 (artifact database), 29 (post data schema, the data-contract pattern), 30 (doc starter, RUB-557), 35 (team-doc skill, RUB-554), 26 (publish contract validator, RUB-574) · **Blocks:** none in the epic · **Related:** RUB-572 (bot `data:read`/`data:write`)
 
 This page is both the spec and the plan. It is one combined page because the issue is size M.

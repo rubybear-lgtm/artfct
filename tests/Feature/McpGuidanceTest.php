@@ -1059,31 +1059,30 @@ test('each official skill has a Use when description and a name that matches its
 })->with(['artfct', 'artfct-publish', 'artfct-search', 'artfct-data', 'artfct-collaborate', 'onboard']);
 
 /*
- * RUB-560 / spec 39: the one-pager starter and its declared tweak fields.
+ * RUB-704: one-pagers, fliers and email previews are guidance, not starters.
  */
-test('the team doc guidance names the one-pager starter and its three fields', function () {
-    $text = teamDocGuidance();
+test('the team doc guidance builds a one-page layout from the doc starter', function () {
+    expect(teamDocSection('One-page layout'))->toContain('doc starter')
+        ->toContain('<main class="sheet sheet--fixed">')
+        ->toContain('`sheet-a4`')
+        ->toContain('clipped');
+});
 
-    foreach (['one-pager-starter', 'index.html', 'doc.css', 'tweaks.js', 'tweaks.json', 'customer_name', 'tier', 'logo_path'] as $name) {
-        expect($text)->toContain($name);
+test('the team doc guidance no longer describes the removed starters or their tweak fields', function () {
+    foreach (['one-pager-starter', 'flier-starter', 'email-template', 'tweaks', 'customer_name', 'logo.svg'] as $name) {
+        expect(teamDocGuidance())->not->toContain($name);
     }
 });
 
-test('the team doc guidance names the tweaks collection and the db argument', function () {
-    $text = teamDocGuidance();
+test('the other intent points fliers, one-pagers and email previews at the team-doc topic', function () {
+    $other = ArtifactGuidance::intent('other');
+    $rules = implode(' ', $other['routing_rules']);
 
-    expect($text)->toContain('`tweaks`')
-        ->toContain('`fields`')
-        ->toContain('"collections": {"tweaks": {"index": "customer_name"}}');
-});
-
-test('the one-pager guidance states the tweak constraints and that the server does not refuse them', function () {
-    $text = teamDocGuidance();
-
-    expect($text)->toContain('80 characters')
-        ->toContain('choices')
-        ->toContain('#')
-        ->toContain('server will not refuse');
+    expect($other['recommended_topics'])->toContain('team-doc')
+        ->and($rules)->toContain('flier')
+        ->toContain('one-page')
+        ->toContain('email preview')
+        ->toContain('team-doc');
 });
 
 /*
@@ -1133,7 +1132,7 @@ test('the handoff guidance tells the bot to publish HANDOFF.md inside a mockup b
 });
 
 /*
- * RUB-565 / spec 42: the flier and email sections live inside the team-doc topic.
+ * RUB-565 / RUB-704: the flier and email sections live inside the team-doc topic.
  * These helpers read inside one "## " section so page-wide words cannot pass a test.
  */
 function teamDocSection(string $heading): string
@@ -1150,14 +1149,12 @@ function teamDocSection(string $heading): string
     return substr($text, $start, $end === false ? null : $end - $start);
 }
 
-test('the team doc guidance has flier and email sections naming both templates', function () {
-    $flier = teamDocSection('Flier');
-    $email = teamDocSection('Customer email');
-
-    expect($flier)->toContain('skills/artfct-team-doc/assets/flier-starter/')
-        ->and($flier)->toContain('sheet--fixed')
-        ->and($email)->toContain('skills/artfct-team-doc/assets/email-template/')
-        ->and($email)->toContain('logo.svg');
+test('the team doc guidance gives a flier its own type scale and an email preview a fluid width', function () {
+    expect(teamDocSection('Flier'))->toContain('one-page layout')
+        ->toContain('second `<style>` block')
+        ->toContain('at least 54pt on `.doc-title h1`')
+        ->and(teamDocSection('Email preview'))->toContain('width: 100%; max-width: 600px')
+        ->toContain('Do not use the doc starter');
 });
 
 test('the team doc guidance gives flier print-craft rules', function () {
@@ -1169,12 +1166,12 @@ test('the team doc guidance gives flier print-craft rules', function () {
 });
 
 test('the team doc guidance says email is not sent from Artfct', function () {
-    expect(teamDocSection('Customer email'))->toContain('not sent from Artfct');
+    expect(teamDocSection('Email preview'))->toContain('not sent from Artfct');
 });
 
 test('the team doc flier and email sections follow the Brand and voice post', function () {
     expect(teamDocSection('Flier'))->toContain('"Brand and voice"')
-        ->and(teamDocSection('Customer email'))->toContain('"Brand and voice"');
+        ->and(teamDocSection('Email preview'))->toContain('"Brand and voice"');
 });
 
 /*

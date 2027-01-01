@@ -50,6 +50,7 @@ final class TemplatePuller
             throw new PullFailedException(
                 "There is no template [{$pull->templateKey}] in this workspace.",
                 'template_not_found',
+                nextAction: 'list_templates',
             );
         }
 
