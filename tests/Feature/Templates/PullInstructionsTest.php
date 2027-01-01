@@ -50,7 +50,7 @@ test('pull_template returns the instructions on a new pull and on a retry', func
         ->and($retried['created'])->toBeFalse()
         ->and($retried['instructions'])->toBe($pulled['instructions'])
         ->and($pulled['instructions'])->toBe(
-            "You have pulled this template: it is published as artifact {$pulled['id']}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact. Steps below that search for an existing page or pull the template are already done: skip them.\n\n"
+            "You have pulled this template: it is published as artifact {$pulled['id']}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact. The pull step below is done: skip it. Still run any search for related work, and ignore this artifact in the results.\n\n"
             .trim((string) preg_replace('/^---\n.*?\n---\n/s', '', $skill))
         )
         ->not->toContain("\n---\nname:");
@@ -80,3 +80,9 @@ test('no template tells the agent to pull again once it has the page', function 
         }
     }
 });
+
+test('docs and decks can still be published where templates are not released', function (string $key) {
+    expect(app(TemplateCatalog::class)->find($key)->skill)
+        ->toContain('templates are not available in this workspace')
+        ->toContain('publish it once with `deploy_artifact`');
+})->with(['doc-starter', 'deck-starter']);

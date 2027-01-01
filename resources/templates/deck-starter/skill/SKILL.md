@@ -41,7 +41,7 @@ Turn a win, a talk track or a decision into a short slide deck, and publish it t
 
 ## Publishing
 
-**First, check** whether `pull_template` and `edit_artifact` are in your available tools. If they are not, ask the user to connect the artfct MCP server rather than inventing a fallback publish path.
+**First, check** which Artfct tools you have. If `deploy_artifact` is missing too, ask the user to connect the artfct MCP server rather than inventing a fallback publish path. If only `pull_template` is missing, templates are not available in this workspace: write the deck as your own bundle (`index.html` with one `<section class="slide">` per slide, a stylesheet, and a script file for navigation) and publish it once with `deploy_artifact`, `artifact_type: slide_deck` and the approved `sharing`.
 
 Permanent artifacts load only their own files: inline `<script>` blocks and outside images are blocked (RUB-444).
 
