@@ -2500,7 +2500,9 @@ mod tests {
                 let mut fail = self.fail.lock().unwrap();
                 if *fail == Some(LockFakeFail::AfterApply) {
                     *fail = None;
-                    return Err(DbError("injected lock reply failure after apply".to_string()));
+                    return Err(DbError(
+                        "injected lock reply failure after apply".to_string(),
+                    ));
                 }
                 return Ok(rows);
             }
@@ -2620,11 +2622,7 @@ mod tests {
             ("other".to_string(), "2999-01-01T00:00:00+00:00".to_string()),
         );
 
-        let result = block_on(store.acquire_content_locks(&[
-            org,
-            blocked.clone(),
-            first,
-        ]));
+        let result = block_on(store.acquire_content_locks(&[org, blocked.clone(), first]));
 
         assert!(matches!(result, Err(StoreError::Contention)));
         let held = db.locks.lock().unwrap();
