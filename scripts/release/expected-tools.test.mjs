@@ -17,9 +17,11 @@ test('expected MCP tools are read from ArtfctServer.php (not hard-coded)', () =>
     assert.ok(names.includes('update_plugin_settings'));
     assert.ok(names.includes('search_artifact_mentions'));
     assert.ok(names.includes('edit_artifact'));
-    assert.equal(names.length, 25);
+    assert.ok(names.includes('list_events'));
+    assert.equal(names.length, 26);
     // Flag-gated tools (the artifact database) are not part of the base catalog.
     assert.ok(!names.some((name) => name.startsWith('db_')));
+    assert.ok(!names.some((name) => name.startsWith('handoff_')));
     assert.equal(new Set(names).size, names.length);
 });
 
@@ -35,6 +37,12 @@ test('flag-gated MCP tools are read separately and never overlap the base catalo
         'db_schema',
         'db_set',
         'db_update',
+        'handoff_claim',
+        'handoff_complete',
+        'handoff_open',
+        'handoff_release',
+        'handoff_renew',
+        'handoff_takeover',
         'list_templates',
         'pull_template',
     ]);

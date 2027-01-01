@@ -408,6 +408,15 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     let Ok(raw) = req.json::<Value>().await else {
         return json_error(ErrorCode::InvalidJson, "Invalid JSON request body.", 400);
     };
+    let mut handoff_fence =
+        match crate::handoff_routes::parse_handoff_fence(raw.get("handoff_fence")) {
+            Ok(fence) => fence,
+            Err(message) => return json_error(ErrorCode::ValidationFailed, message, 422),
+        };
+    if let Some(fence) = &mut handoff_fence {
+        fence.identity =
+            crate::handoff_routes::RequestIdentity::new("edit_artifact", artifact_id, &raw)?;
+    }
     let request = match serde_json::from_value::<EditRequest>(raw) {
         Ok(request)
             if request.base_version >= 1
@@ -433,6 +442,13 @@ pub(crate) async fn post_edits<E: EngineEnv>(
     };
     if !may_edit(&artifact, &viewer, same_org) {
         return edit_forbidden();
+    }
+    if let Some(fence) = &handoff_fence {
+        if let Some(cached) =
+            crate::handoff_routes::check_fence_idempotency(env, &credential, fence).await?
+        {
+            return Ok(cached);
+        }
     }
     let live_version = artifact.current_version.max(1) as u32;
     if live_version != base_version {
@@ -528,6 +544,13 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             return edit_forbidden();
         }
         let live_version = artifact.current_version.max(1) as u32;
+        if let Some(fence) = &handoff_fence {
+            if let Some(cached) =
+                crate::handoff_routes::check_fence_idempotency(env, &credential, fence).await?
+            {
+                return Ok(cached);
+            }
+        }
         if live_version != base_version {
             return stale_base(base_version, live_version);
         }
@@ -639,6 +662,48 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                 .bind_str(&file.sha256),
             );
         }
+
+        let mut response_handoff_version: Option<u64> = None;
+        if let Some(ref fence) = handoff_fence {
+            let prep = crate::handoff_routes::prepare_fenced_commit(
+                env,
+                &credential,
+                fence,
+                artifact_id,
+                live_version,
+                version,
+                true,
+                |hv| {
+                    let mut body = build_edit_response(
+                        artifact_id,
+                        &base_url,
+                        version,
+                        true,
+                        &artifact,
+                        &manifest,
+                        &file_path,
+                        &edited,
+                    );
+                    if let Some(obj) = body.as_object_mut() {
+                        obj.insert("handoff_version".to_string(), serde_json::json!(hv));
+                    }
+                    body
+                },
+                Utc::now(),
+            )
+            .await?;
+            match prep {
+                crate::handoff_routes::FencePreparation::Cached(resp)
+                | crate::handoff_routes::FencePreparation::Refused(resp) => {
+                    release_blob_if_unreferenced(&storage, &file_hash).await?;
+                    return Ok(resp);
+                }
+                crate::handoff_routes::FencePreparation::Ready(prepared) => {
+                    response_handoff_version = Some(prepared.handoff_version);
+                    statements.extend(prepared.statements);
+                }
+            }
+        }
         statements.extend(promotion_statements(
             &artifact.row_id,
             &version_id,
@@ -647,6 +712,17 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             &now,
             !same_org,
             None,
+        ));
+        let outbox_now = events::now_utc_iso_millis();
+        statements.push(outbox_artifact_version_created_statement(
+            &artifact_org,
+            artifact_id,
+            version,
+            tier_from_database(&artifact.tier),
+            &credential.org_id,
+            &credential.user_id,
+            credential.actor_id.as_deref(),
+            &outbox_now,
         ));
         if let Err(error) = storage.execute_batch(statements).await {
             release_blob_if_unreferenced(&storage, &file_hash).await?;
@@ -683,6 +759,10 @@ pub(crate) async fn post_edits<E: EngineEnv>(
                     }
                 };
             }
+            if crate::handoff_routes::is_handoff_fence_guard_violation(&message) {
+                release_blob_if_unreferenced(&storage, &file_hash).await?;
+                return crate::handoff_routes::claim_fenced_error_response();
+            }
             if is_version_conflict(&message) {
                 return json_error(
                     ErrorCode::VersionConflict,
@@ -692,29 +772,21 @@ pub(crate) async fn post_edits<E: EngineEnv>(
             }
             return Err(EngineError::new(message));
         }
-        emit_artifact_version_created(
-            env,
-            &artifact_org,
+        env.events().wake_outbox();
+        let mut response_body = build_edit_response(
             artifact_id,
+            &base_url,
             version,
-            tier_from_database(&artifact.tier),
-            &credential.org_id,
-            &credential.user_id,
+            true,
+            &artifact,
+            &manifest,
+            &file_path,
+            &edited,
         );
-        JsonResponseDefinition::json(
-            build_edit_response(
-                artifact_id,
-                &base_url,
-                version,
-                true,
-                &artifact,
-                &manifest,
-                &file_path,
-                &edited,
-            ),
-            201,
-        )
-        .into_response()
+        if let (Some(hv), Some(obj)) = (response_handoff_version, response_body.as_object_mut()) {
+            obj.insert("handoff_version".to_string(), serde_json::json!(hv));
+        }
+        JsonResponseDefinition::json(response_body, 201).into_response()
     }
     .await;
     let release_result = storage.release_content_locks(&locks).await;

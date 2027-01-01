@@ -190,6 +190,8 @@ final class TemplateCatalog
 
             if (! is_array($spec) || ! isset($spec['index']) || ! is_string($spec['index']) || ! self::isDocName($spec['index'], 64)) {
                 $errors[] = "{$owner} collection [{$name}] must declare an `index` field of 1-64 characters of [A-Za-z0-9._-] without a leading dot.";
+            } elseif (array_key_exists('protected_handoffs', $spec) && ! is_bool($spec['protected_handoffs'])) {
+                $errors[] = "{$owner} collection [{$name}] `protected_handoffs` must be a boolean.";
             }
         }
 

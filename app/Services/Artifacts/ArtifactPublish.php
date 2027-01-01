@@ -53,5 +53,7 @@ final class ArtifactPublish
         public ?string $expectedSharing = null,
         public ?string $expectedTitle = null,
         public bool $requirePublicConfirmation = true,
+        /** @var array{board_id: string, doc_id: string, claim_id: string, idempotency_key: string}|null */
+        public ?array $handoffFence = null,
     ) {}
 }

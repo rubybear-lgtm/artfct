@@ -54,7 +54,7 @@ final class ArtifactPublisher
     ) {}
 
     /**
-     * @return array{id: string, artifact_type: string, tier: mixed, url: mixed, sharing: ?string, version: int, created: bool, title: ?string, organization: string, collection_id?: int, collection?: string}
+     * @return array{id: string, artifact_type: string, tier: mixed, url: mixed, sharing: ?string, version: int, created: bool, title: ?string, organization: string, collection_id?: int, collection?: string, handoff_version?: int}
      *
      * @throws PublishFailedException
      */
@@ -164,6 +164,9 @@ final class ArtifactPublisher
                         $payload['remove'] = $command->remove;
                     }
                 }
+                if ($command->handoffFence !== null) {
+                    $payload['handoff_fence'] = $command->handoffFence;
+                }
             }
 
             if (! $versionPublish) {
@@ -197,6 +200,7 @@ final class ArtifactPublisher
                     $payload,
                 );
 
+            $uploadedHandoffVersion = null;
             if ($created->successful()) {
                 $createdId = (string) $created->json('id');
                 if ($createdId !== '') {
@@ -232,7 +236,7 @@ final class ArtifactPublisher
                     $pendingUploads[] = ['hash' => $missing, 'url' => $uploadUrl, 'file' => $file];
                 }
 
-                $this->uploadMissingFiles($pendingUploads, $command, $token, $createdId, $createdVersion, $referenceId, $deadline);
+                $uploadedHandoffVersion = $this->uploadMissingFiles($pendingUploads, $command, $token, $createdId, $createdVersion, $referenceId, $deadline);
             }
         } catch (PublishFailedException $exception) {
             throw $exception;
@@ -267,9 +271,23 @@ final class ArtifactPublisher
             $this->fail($command, 'artifact_not_found', 'That artifact was not found in the authenticated workspace.', false, null, [], $artifactIdInput);
         }
 
+        if ($versionPublish && $created->status() === 401 && $created->json('error.code') === 'actor_id_required') {
+            $this->fail($command, 'actor_id_required', (string) ($created->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), false, null, [], $artifactIdInput);
+        }
+
+        if ($versionPublish && $created->status() === 422 && $created->json('error.code') === 'immutable_collection_protection') {
+            $this->fail($command, 'immutable_collection_protection', (string) ($created->json('error.message') ?? 'A protected_handoffs collection cannot be removed or downgraded.'), false, null, [], $artifactIdInput);
+        }
+
         if ($versionPublish && $created->status() === 409) {
             $errorCode = $created->json('error.code');
             $details = is_array($created->json('error.details')) ? $created->json('error.details') : [];
+            if ($errorCode === 'idempotency_conflict') {
+                $this->fail($command, 'idempotency_conflict', (string) $created->json('error.message'), false, null, $details, $artifactIdInput);
+            }
+            if ($errorCode === 'claim_fenced') {
+                $this->fail($command, 'claim_fenced', (string) ($created->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), false, null, $details, $artifactIdInput);
+            }
             if ($errorCode === 'stale_base') {
                 $liveVersion = (int) ($details['live_version'] ?? 0);
                 $baseVersion = (int) ($command->baseVersion ?? 0);
@@ -348,6 +366,13 @@ final class ArtifactPublisher
             'organization' => $team->slug,
         ];
 
+        $handoffVersion = $created->json('handoff_version');
+        if (is_numeric($handoffVersion)) {
+            $result['handoff_version'] = (int) $handoffVersion;
+        } elseif ($uploadedHandoffVersion !== null) {
+            $result['handoff_version'] = $uploadedHandoffVersion;
+        }
+
         if ($command->collection instanceof Collection) {
             try {
                 $this->collections->addArtifact($command->collection, $artifactId);
@@ -388,8 +413,9 @@ final class ArtifactPublisher
      *
      * @throws PublishFailedException
      */
-    private function uploadMissingFiles(array $pendingUploads, ArtifactPublish $command, string $token, string $createdId, int $createdVersion, string $referenceId, int $deadline): void
+    private function uploadMissingFiles(array $pendingUploads, ArtifactPublish $command, string $token, string $createdId, int $createdVersion, string $referenceId, int $deadline): ?int
     {
+        $handoffVersion = null;
         $attempts = 0;
         $firstTerminalResponse = null;
         $connectionFailed = false;
@@ -448,6 +474,11 @@ final class ArtifactPublisher
                     }
 
                     if ($response->successful()) {
+                        $version = $response->header('X-Artfct-Handoff-Version') ?: $response->json('handoff_version');
+                        if (is_numeric($version)) {
+                            $handoffVersion = (int) $version;
+                        }
+
                         continue;
                     }
 
@@ -486,6 +517,8 @@ final class ArtifactPublisher
                 'reference_id' => $referenceId,
             ], $createdId);
         }
+
+        return $handoffVersion;
     }
 
     /**
@@ -520,6 +553,10 @@ final class ArtifactPublisher
      */
     private function failUploadTerminalResponse(Response $response, ArtifactPublish $command, string $createdId, int $createdVersion, string $referenceId): never
     {
+        $code = $response->json('error.code');
+        if ($command->artifactId !== null && in_array($code, ['actor_id_required', 'idempotency_conflict', 'claim_fenced'], true)) {
+            $this->fail($command, $code, (string) ($response->json('error.message') ?? 'Handoff write rejected.'), false, null, (array) $response->json('error.details', []), $command->artifactId);
+        }
         if ($command->artifactId !== null && $response->status() === 409) {
             $errorCode = $response->json('error.code');
             $details = is_array($response->json('error.details')) ? $response->json('error.details') : [];

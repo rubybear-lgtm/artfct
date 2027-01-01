@@ -520,6 +520,10 @@ pub trait EventSink: MaybeSendSync {
     fn emit(&self, url: String, secret: String, event: SignedEvent);
 
     fn emit_audit_jsonl(&self, _line: &str) {}
+
+    /// Signal the host's outbox flusher that one or more rows were committed to
+    /// `event_outbox`. Hosts that run a background loop wake immediately.
+    fn wake_outbox(&self) {}
 }
 
 pub trait EngineEnv: MaybeSendSync {

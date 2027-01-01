@@ -270,6 +270,8 @@ struct VersionCompletionRow {
     artifact_id: String,
     expected_base_version: Option<i64>,
     expires_at: Option<String>,
+    handoff_fence_json: Option<String>,
+    title: Option<String>,
 }
 
 async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
@@ -296,6 +298,7 @@ async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
 
 #[derive(Clone)]
 enum PendingCleanupGuard {
+    FenceRefused,
     Expired,
     StaleBase { expected_base: u32 },
 }
@@ -366,6 +369,8 @@ async fn run_pending_cleanups<D: SqlDb, B: BlobStore>(
                 continue;
             }
             let should_clean = match cleanup.guard {
+                // The rejected upload is still pending under the full manifest locks.
+                PendingCleanupGuard::FenceRefused => true,
                 PendingCleanupGuard::Expired => {
                     upload_expired(state.expires_at.as_deref(), Utc::now())
                 }
@@ -955,10 +960,11 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         );
         let completion_sql = pick_sql(
             dialect,
-            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
-            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
         let target_count = targets.len();
+        let mut promoted_handoff_version: Option<u64> = None;
         let pending: EngineResult<(Option<EngineResponse>, Vec<PendingCleanup>)> = async {
             let mut stale_conflict: Option<EngineResponse> = None;
             let mut stale_cleanups: Vec<PendingCleanup> = Vec::new();
@@ -1015,7 +1021,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 }
                 if completion.expected > 0 && completion.present >= completion.expected {
                     let version = target.version.unwrap_or(1).max(1) as u32;
-                    let statements = version_routes::promotion_statements(
+                    let mut statements = version_routes::promotion_statements(
                         &target.row_id,
                         version_id,
                         version,
@@ -1024,8 +1030,94 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                         !same_org,
                         expected_base,
                     );
+                    if let Some(raw_fence) = completion.handoff_fence_json.as_deref() {
+                        if let Ok(fence) =
+                            serde_json::from_str::<crate::handoff_routes::HandoffFence>(raw_fence)
+                        {
+                            let prep = crate::handoff_routes::prepare_fenced_commit(
+                                env,
+                                &credential,
+                                &fence,
+                                &completion.artifact_id,
+                                live_version,
+                                version,
+                                true,
+                                |hv| {
+                                    let tier = sharing::honoured_tier(env, completion.tier.clone());
+                                    let mut response = version_routes::build_version_response(
+                                        &completion.artifact_id,
+                                        &env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL),
+                                        version,
+                                        false,
+                                        Vec::new(),
+                                        version_routes::tier_from_database(&tier),
+                                        sharing::Sharing::from_tier(&tier),
+                                        completion.title.as_deref(),
+                                    );
+                                    response.handoff_version = Some(hv);
+                                    serde_json::to_value(response).unwrap_or(Value::Null)
+                                },
+                                Utc::now(),
+                            )
+                            .await?;
+                            match prep {
+                                crate::handoff_routes::FencePreparation::Cached(mut resp) => {
+                                    if let Ok(parsed) =
+                                        serde_json::from_slice::<Value>(&resp.body)
+                                    {
+                                        if let Some(hv) =
+                                            parsed.get("handoff_version").and_then(Value::as_u64)
+                                        {
+                                            resp.set_header(
+                                                "X-Artfct-Handoff-Version",
+                                                hv.to_string(),
+                                            );
+                                        }
+                                    }
+                                    return Ok((Some(resp), stale_cleanups));
+                                }
+                                crate::handoff_routes::FencePreparation::Refused(resp) => {
+                                    stale_cleanups.push(PendingCleanup {
+                                        version_id: version_id.to_string(),
+                                        manifest: target.manifest.clone(),
+                                        guard: PendingCleanupGuard::FenceRefused,
+                                    });
+                                    stale_conflict = Some(resp);
+                                    continue;
+                                }
+                                crate::handoff_routes::FencePreparation::Ready(prepared) => {
+                                    promoted_handoff_version = Some(prepared.handoff_version);
+                                    statements.extend(prepared.statements);
+                                }
+                            }
+                        }
+                    }
+                    let outbox_now = events::now_utc_iso_millis();
+                    statements.push(outbox_artifact_version_created_statement(
+                        &artifact_org,
+                        &completion.artifact_id,
+                        version,
+                        permanent_tier_from_database(&sharing::honoured_tier(
+                            env,
+                            completion.tier.clone(),
+                        )),
+                        &credential.org_id,
+                        &credential.user_id,
+                        credential.actor_id.as_deref(),
+                        &outbox_now,
+                    ));
                     if let Err(error) = storage.execute_batch(statements).await {
                         let message = error.to_string();
+                        if crate::handoff_routes::is_handoff_fence_guard_violation(&message) {
+                            stale_cleanups.push(PendingCleanup {
+                                version_id: version_id.to_string(),
+                                manifest: target.manifest.clone(),
+                                guard: PendingCleanupGuard::FenceRefused,
+                            });
+                            stale_conflict =
+                                Some(crate::handoff_routes::claim_fenced_error_response()?);
+                            continue;
+                        }
                         if let Some(expected) = expected_base {
                             if version_routes::is_stale_base_guard_violation(&message) {
                                 #[derive(Deserialize)]
@@ -1056,18 +1148,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                         }
                         return Err(EngineError::new(message));
                     }
-                    emit_artifact_version_created(
-                        env,
-                        &artifact_org,
-                        &completion.artifact_id,
-                        version,
-                        permanent_tier_from_database(&sharing::honoured_tier(
-                            env,
-                            completion.tier.clone(),
-                        )),
-                        &credential.org_id,
-                        &credential.user_id,
-                    );
+                    env.events().wake_outbox();
                     any_progressed = true;
                 } else {
                     any_progressed = true;
@@ -1097,11 +1178,11 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         if let Some(response) = conflict {
             return Ok(response);
         }
-        return EmptyResponseDefinition {
-            status: 204,
-            headers: Vec::new(),
+        let mut response = EngineResponse::empty(204);
+        if let Some(hv) = promoted_handoff_version {
+            response.set_header("X-Artfct-Handoff-Version", hv.to_string());
         }
-        .into_response();
+        return Ok(response);
     }
     let upsert_files_sql = pick_sql(
         dialect,
@@ -2219,21 +2300,91 @@ pub(crate) async fn update_artifact_sharing<E: EngineEnv>(
             403,
         );
     }
-    let update = storage
-        .database
-        .execute(
-            SqlStatement::new(
-                "UPDATE artifacts SET tier = ?, edit_access = ? WHERE id = ? AND org_id = ? AND (? <> 'public' OR NOT EXISTS (SELECT 1 FROM org_settings WHERE org_id = ? AND public_sharing_allowed = 0))",
+    let changed = sharing != previous_sharing || edit_access != previous_edit_access;
+    let updated = if changed {
+        let now = events::now_utc_iso_millis();
+        let (event_id, unsigned_body) = build_artifact_sharing_changed_outbox(
+            &credential.org_id,
+            artifact_id,
+            previous_sharing.as_str(),
+            sharing.as_str(),
+            previous_edit_access.as_str(),
+            edit_access.as_str(),
+            &credential.user_id,
+            credential.actor_id.as_deref(),
+            &now,
+        );
+        match storage.database.dialect() {
+            SqlDialect::Postgres => {
+                #[derive(Deserialize)]
+                struct UpdatedArtifactId {
+                    #[allow(dead_code)]
+                    id: String,
+                }
+                storage
+                    .database
+                    .query_first::<UpdatedArtifactId>(
+                        SqlStatement::new(
+                            "WITH updated AS (UPDATE artifacts SET tier = ?, edit_access = ? WHERE id = ? AND org_id = ? AND (? <> 'public' OR NOT EXISTS (SELECT 1 FROM org_settings WHERE org_id = ? AND public_sharing_allowed = 0)) RETURNING id), outbox AS (INSERT INTO event_outbox (event_id, org_id, event_type, unsigned_body, created_at, attempts, next_attempt_at) SELECT ?, ?, 'artifact.sharing_changed', ?, ?, 0, ? FROM updated) SELECT id FROM updated",
+                        )
+                        .bind_str(sharing.tier())
+                        .bind_str(edit_access.as_str())
+                        .bind_str(artifact_id)
+                        .bind_str(&credential.org_id)
+                        .bind_str(sharing.tier())
+                        .bind_str(&credential.org_id)
+                        .bind_str(&event_id)
+                        .bind_str(&credential.org_id)
+                        .bind_str(&unsigned_body)
+                        .bind_str(&now)
+                        .bind_str(&now),
+                    )
+                    .await?
+                    .is_some()
+            }
+            SqlDialect::Sqlite => {
+                let update_stmt = SqlStatement::new(
+                    "UPDATE artifacts SET tier = ?, edit_access = ? WHERE id = ? AND org_id = ? AND (? <> 'public' OR NOT EXISTS (SELECT 1 FROM org_settings WHERE org_id = ? AND public_sharing_allowed = 0))",
+                )
+                .bind_str(sharing.tier())
+                .bind_str(edit_access.as_str())
+                .bind_str(artifact_id)
+                .bind_str(&credential.org_id)
+                .bind_str(sharing.tier())
+                .bind_str(&credential.org_id);
+                let outbox_stmt = events::insert_outbox_if_changed_sqlite_statement(
+                    &event_id,
+                    &credential.org_id,
+                    "artifact.sharing_changed",
+                    &unsigned_body,
+                    &now,
+                );
+                let results = storage
+                    .database
+                    .batch(vec![update_stmt, outbox_stmt])
+                    .await?;
+                results.first().is_some_and(|r| r.rows_affected > 0)
+            }
+        }
+    } else {
+        storage
+            .database
+            .execute(
+                SqlStatement::new(
+                    "UPDATE artifacts SET tier = ?, edit_access = ? WHERE id = ? AND org_id = ? AND (? <> 'public' OR NOT EXISTS (SELECT 1 FROM org_settings WHERE org_id = ? AND public_sharing_allowed = 0))",
+                )
+                .bind_str(sharing.tier())
+                .bind_str(edit_access.as_str())
+                .bind_str(artifact_id)
+                .bind_str(&credential.org_id)
+                .bind_str(sharing.tier())
+                .bind_str(&credential.org_id),
             )
-            .bind_str(sharing.tier())
-            .bind_str(edit_access.as_str())
-            .bind_str(artifact_id)
-            .bind_str(&credential.org_id)
-            .bind_str(sharing.tier())
-            .bind_str(&credential.org_id),
-        )
-        .await?;
-    if update.rows_affected == 0 {
+            .await?
+            .rows_affected
+            > 0
+    };
+    if !updated {
         if sharing == Sharing::Public {
             return json_error(
                 ErrorCode::PublicSharingDisabled,
@@ -2243,17 +2394,8 @@ pub(crate) async fn update_artifact_sharing<E: EngineEnv>(
         }
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     }
-    if sharing != previous_sharing || edit_access != previous_edit_access {
-        emit_artifact_sharing_changed(
-            env,
-            &credential.org_id,
-            artifact_id,
-            previous_sharing.as_str(),
-            sharing.as_str(),
-            previous_edit_access.as_str(),
-            edit_access.as_str(),
-            &credential.user_id,
-        );
+    if changed {
+        env.events().wake_outbox();
     }
     JsonResponseDefinition::json(
         build_sharing_response(
@@ -2670,6 +2812,14 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
                     403,
                 );
             }
+            let outbox_now = events::now_utc_iso_millis();
+            statements.push(outbox_artifact_created_statement(
+                &org,
+                &artifact_id,
+                permanent_tier_from_database(sharing.tier()),
+                credential.actor_id.as_deref(),
+                &outbox_now,
+            ));
             match storage.execute_batch(statements).await {
                 Ok(()) => {
                     let missing_files = missing_manifest_files(&manifest, &existing);
@@ -2733,12 +2883,7 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
     bundle_release.map_err(|error| EngineError::new(error.to_string()))?;
     org_release.map_err(|error| EngineError::new(error.to_string()))?;
     if created && response.status == 201 {
-        emit_artifact_created(
-            env,
-            &org,
-            &artifact_id,
-            permanent_tier_from_database(sharing.tier()),
-        );
+        env.events().wake_outbox();
     }
     Ok(response)
 }

@@ -554,12 +554,42 @@ pub(crate) fn index_value(body: &serde_json::Map<String, Value>, field: &str) ->
     }
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// A collection a manifest declares.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct DbCollectionDecl {
     /// The one field filtered on by `index_eq`.
     #[serde(default)]
     pub(crate) index: Option<String>,
+    /// When true, generic DB write routes are blocked and mutations must go
+    /// through the named `handoff_*` operations. Immutable once enabled.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) protected_handoffs: bool,
+}
+
+/// Returns `Err(collection_name)` if `previous` declared any collection with
+/// `protected_handoffs: true` that is missing or downgraded in `next`.
+pub(crate) fn check_protected_handoffs_immutable(
+    previous: Option<&DbManifest>,
+    next: Option<&DbManifest>,
+) -> Result<(), String> {
+    let Some(prev) = previous else {
+        return Ok(());
+    };
+    for (name, decl) in &prev.collections {
+        if decl.protected_handoffs {
+            let still_protected = next
+                .and_then(|manifest| manifest.collection(name))
+                .is_some_and(|next_decl| next_decl.protected_handoffs);
+            if !still_protected {
+                return Err(name.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A starter row that travels with a template.
@@ -1283,6 +1313,44 @@ mod tests {
         );
         // Nothing before and nothing now stays nothing.
         assert_eq!(db_for_version(false, None, None), None);
+    }
+
+    #[test]
+    fn protected_handoffs_flag_is_immutable_once_enabled() {
+        let mut protected = DbManifest::default();
+        protected.collections.insert(
+            "handoffs".to_string(),
+            DbCollectionDecl {
+                index: Some("routing_key".to_string()),
+                protected_handoffs: true,
+            },
+        );
+        let mut downgraded = DbManifest::default();
+        downgraded.collections.insert(
+            "handoffs".to_string(),
+            DbCollectionDecl {
+                index: Some("routing_key".to_string()),
+                protected_handoffs: false,
+            },
+        );
+        let empty = DbManifest::default();
+
+        assert_eq!(
+            check_protected_handoffs_immutable(Some(&protected), Some(&protected)),
+            Ok(())
+        );
+        assert_eq!(
+            check_protected_handoffs_immutable(Some(&protected), Some(&downgraded)),
+            Err("handoffs".to_string())
+        );
+        assert_eq!(
+            check_protected_handoffs_immutable(Some(&protected), Some(&empty)),
+            Err("handoffs".to_string())
+        );
+        assert_eq!(
+            check_protected_handoffs_immutable(Some(&protected), None),
+            Err("handoffs".to_string())
+        );
     }
 
     #[test]

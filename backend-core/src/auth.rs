@@ -77,6 +77,8 @@ pub(crate) struct OrgJwtClaims {
     /// other's tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) issued_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) actor_id: Option<String>,
     pub(crate) jti: String,
 }
 
@@ -92,6 +94,27 @@ pub(crate) struct OrgCredential {
     pub(crate) scope: Option<String>,
     pub(crate) token_id: String,
     pub(crate) issued_at: Option<i64>,
+    pub(crate) actor_id: Option<String>,
+}
+
+/// Require a signed, refresh-stable `actor_id` JWT claim (`conn:<id>`,
+/// `agent_token:<id>`, or `user:<id>`). Legacy tokens lacking `actor_id` are
+/// refused with `401 actor_id_required` — never falling back to `user_id`.
+pub(crate) fn require_actor_id(
+    credential: &OrgCredential,
+) -> EngineResult<std::result::Result<&str, EngineResponse>> {
+    match credential.actor_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(actor_id) => Ok(Ok(actor_id)),
+        None => Ok(Err(EngineResponse::from_json(
+            &serde_json::json!({
+                "error": {
+                    "code": "actor_id_required",
+                    "message": "This operation requires a credential with a signed actor_id claim. Re-authenticate or roll the token.",
+                }
+            }),
+            401,
+        )?)),
+    }
 }
 
 pub(crate) fn credential_has_scope(credential: &OrgCredential, required_scope: &str) -> bool {
@@ -220,6 +243,7 @@ pub(crate) fn resolve_org_credential(
         scope: claims.scope,
         token_id: claims.jti,
         issued_at: claims.issued_at,
+        actor_id: claims.actor_id,
     })
 }
 
@@ -272,6 +296,7 @@ pub(crate) async fn resolve_request_credential<E: EngineEnv>(
                 scope: None,
                 token_id: LEGACY_ORG_TOKEN_ID.to_string(),
                 issued_at: None,
+                actor_id: None,
             });
         }
     }

@@ -246,14 +246,15 @@ test('the Composio toolkit mirrors the hosted MCP tool contract', function () {
         $schema['additionalProperties'] = false;
 
         if ($mcpName === 'deploy_artifact') {
-            // collection, db, and the analytics-only source marker stay off Composio v1.
-            unset($schema['properties']['collection'], $schema['properties']['db'], $schema['properties']['source']);
+            // collection, db, handoff_fence, and the analytics-only source marker stay off Composio v1.
+            unset($schema['properties']['collection'], $schema['properties']['db'], $schema['properties']['source'], $schema['properties']['handoff_fence']);
             $schema['properties']['files']['minItems'] = 1;
 
             expect($oneOf)->not->toBeNull()
                 ->and($declared['properties'])->not->toHaveKey('collection')
                 ->and($declared['properties'])->not->toHaveKey('db')
                 ->and($declared['properties'])->not->toHaveKey('source')
+                ->and($declared['properties'])->not->toHaveKey('handoff_fence')
                 ->and($declared['properties']['artifact_id']['description'])->not->toContain('collection')
                 ->and($declared['properties']['artifact_id']['description'])->not->toContain('db');
         } else {

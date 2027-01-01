@@ -1,0 +1,23 @@
+{
+    "artifact_type": "dashboard",
+    "content_kept_in": {
+        "database": ["handoffs"]
+    },
+    "db": {
+        "collections": {
+            "handoffs": {
+                "index": "routing_key",
+                "protected_handoffs": true
+            }
+        },
+        "seed": []
+    },
+    "description": "A shared team handoffs board for cross-agent work coordination, claims, leases, and fenced artifact delivery.",
+    "edit_access": "edit",
+    "entrypoint": "index.html",
+    "key": "handoffs",
+    "requires": ["artifact-db"],
+    "sharing": "team",
+    "title": "Team handoffs",
+    "version": 1
+}

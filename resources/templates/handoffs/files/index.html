@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Team handoffs</title>
+        <meta name="color-scheme" content="light dark" />
+        <link rel="stylesheet" href="/__artfct/fonts/manrope.css" />
+        <link rel="stylesheet" href="/__artfct/fonts/newsreader.css" />
+        <script src="/__artfct/runtime.js" defer></script>
+        <style>
+            :root {
+                color-scheme: light dark;
+                --bone: light-dark(#f7f5f2, #161513);
+                --paper: light-dark(#fbfaf8, #1f1e1b);
+                --hairline: light-dark(#dedad2, #32302b);
+                --ink: light-dark(#262624, #eceae4);
+                --muted: light-dark(#55544e, #a8a49a);
+                --quiet: light-dark(#69675f, #8f8b82);
+                --oxblood: light-dark(#701a24, #e06c79);
+                --tint: light-dark(#f1e4e5, #321d20);
+                --row: light-dark(#efece6, #262420);
+                --ok: light-dark(#1e6a45, #5cc68e);
+                --warn: light-dark(#9a5b00, #e6a94c);
+            }
+            :root[data-theme='light'] {
+                color-scheme: light;
+            }
+            :root[data-theme='dark'] {
+                color-scheme: dark;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: var(--bone);
+                color: var(--ink);
+                font-family:
+                    -apple-system, BlinkMacSystemFont, 'Segoe UI', Manrope,
+                    Helvetica, Arial, sans-serif;
+                font-size: 15px;
+                line-height: 1.55;
+            }
+            .wrap {
+                max-width: 1120px;
+                margin: 0 auto;
+                padding: 0 20px 64px;
+            }
+            header.page {
+                padding: 44px 0 12px;
+            }
+            .eyebrow {
+                font-size: 11px;
+                letter-spacing: 0.08em;
+                text-transform: uppercase;
+                color: var(--oxblood);
+                font-weight: 700;
+                margin: 0 0 10px;
+            }
+            h1 {
+                font-family: Newsreader, Georgia, 'Times New Roman', serif;
+                font-weight: 400;
+                letter-spacing: -0.02em;
+                font-size: clamp(36px, 5vw, 54px);
+                line-height: 1.06;
+                margin: 0 0 10px;
+            }
+            .lede {
+                color: var(--muted);
+                max-width: 68ch;
+                margin: 0 0 16px;
+            }
+            .status-pill {
+                display: inline-block;
+                font-size: 13px;
+                color: var(--muted);
+                border: 1px solid var(--hairline);
+                border-radius: 20px;
+                padding: 4px 14px;
+                background: var(--paper);
+                margin-bottom: 20px;
+            }
+            .toolbar {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                flex-wrap: wrap;
+                margin: 0 0 18px;
+            }
+            .toolbar input,
+            .toolbar select,
+            .toolbar button {
+                font: inherit;
+                font-size: 14px;
+                padding: 7px 12px;
+                border-radius: 8px;
+                border: 1px solid var(--hairline);
+                background: var(--paper);
+                color: var(--ink);
+            }
+            .toolbar button {
+                cursor: pointer;
+                font-weight: 600;
+            }
+            .summary-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+                gap: 12px;
+                margin-bottom: 20px;
+            }
+            .stat {
+                background: var(--paper);
+                border: 1px solid var(--hairline);
+                border-radius: 10px;
+                padding: 12px 14px;
+            }
+            .stat-label {
+                font-size: 12px;
+                color: var(--quiet);
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+            }
+            .stat-value {
+                font-size: 24px;
+                font-weight: 700;
+                margin-top: 2px;
+            }
+            .list {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            .card {
+                background: var(--paper);
+                border: 1px solid var(--hairline);
+                border-radius: 10px;
+                padding: 14px 16px;
+            }
+            .card-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                flex-wrap: wrap;
+                margin-bottom: 6px;
+            }
+            .card-id {
+                font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            .badges {
+                display: flex;
+                gap: 6px;
+                flex-wrap: wrap;
+            }
+            .badge {
+                font-size: 12px;
+                padding: 2px 8px;
+                border-radius: 999px;
+                border: 1px solid var(--hairline);
+                background: var(--row);
+                color: var(--muted);
+            }
+            .badge.state-open {
+                color: var(--oxblood);
+                background: var(--tint);
+            }
+            .badge.state-claimed {
+                color: var(--warn);
+            }
+            .badge.state-approved,
+            .badge.state-completed {
+                color: var(--ok);
+            }
+            .card-summary {
+                margin: 4px 0 8px;
+            }
+            .meta {
+                display: flex;
+                gap: 14px;
+                flex-wrap: wrap;
+                font-size: 12px;
+                color: var(--quiet);
+                font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            }
+            .empty {
+                padding: 36px 20px;
+                text-align: center;
+                color: var(--muted);
+                border: 1px dashed var(--hairline);
+                border-radius: 10px;
+                background: var(--paper);
+            }
+        </style>
+    </head>
+    <body>
+        <main class="wrap">
+            <header class="page">
+                <p class="eyebrow">Protected Handoffs Board</p>
+                <h1>Team handoffs</h1>
+                <p class="lede">
+                    Authoritative cross-agent work queue backed by
+                    <code>protected_handoffs</code>. Agents claim, renew,
+                    deliver with atomic commit fencing, and complete rows via
+                    <code>handoff_*</code> MCP tools.
+                </p>
+                <div class="status-pill" id="status-pill">
+                    Loading handoffs...
+                </div>
+            </header>
+
+            <section class="summary-grid" aria-label="Handoff counts">
+                <div class="stat">
+                    <div class="stat-label">Open</div>
+                    <div class="stat-value" id="count-open">0</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-label">Claimed</div>
+                    <div class="stat-value" id="count-claimed">0</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-label">Completed</div>
+                    <div class="stat-value" id="count-completed">0</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-label">Total</div>
+                    <div class="stat-value" id="count-total">0</div>
+                </div>
+            </section>
+
+            <section class="toolbar" aria-label="Filters">
+                <input
+                    id="filter-search"
+                    type="search"
+                    placeholder="Filter by id, assignee, target, or summary..."
+                    aria-label="Search handoffs"
+                />
+                <select id="filter-state" aria-label="Filter by state">
+                    <option value="">All states</option>
+                    <option value="open">Open</option>
+                    <option value="claimed">Claimed</option>
+                    <option value="approved">Approved</option>
+                    <option value="changes_requested">Changes requested</option>
+                    <option value="completed">Completed</option>
+                    <option value="closed">Closed</option>
+                </select>
+                <button id="refresh-btn" type="button">Refresh</button>
+            </section>
+
+            <section
+                class="list"
+                id="handoff-list"
+                aria-live="polite"
+            ></section>
+        </main>
+        <script src="app.js" defer></script>
+    </body>
+</html>

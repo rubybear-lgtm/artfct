@@ -170,7 +170,7 @@ abstract class DatabaseTool extends FeatureFlaggedTool
             ),
             $status === 403 => McpErrorResponse::error(
                 $workerMessage ?? 'You are not allowed to do that here. You may lack the data:read or data:write scope, or you may not be allowed to edit this artifact.',
-                'forbidden',
+                $workerCode === 'protected_handoff_route' ? 'protected_handoff_route' : 'forbidden',
             ),
             $status === 409 => McpErrorResponse::error(
                 'The document changed since you read it. Read it again and retry with its current version.',

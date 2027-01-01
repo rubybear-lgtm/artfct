@@ -749,9 +749,17 @@ pub(crate) async fn delete_permanent_artifact<E: EngineEnv>(
     if !artifact_visible_to(storage.database, &org, artifact_id, &viewer).await? {
         return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
     }
-    match hard_delete_permanent(&storage, &org, artifact_id).await? {
+    match hard_delete_permanent(
+        env,
+        &storage,
+        &org,
+        artifact_id,
+        credential.actor_id.as_deref(),
+    )
+    .await?
+    {
         HardDeleteOutcome::Deleted => {
-            emit_artifact_deleted(env, &org, artifact_id);
+            env.events().wake_outbox();
             build_delete_response().into_response()
         }
         HardDeleteOutcome::NotFound => {
@@ -814,13 +822,15 @@ struct ArtifactRowId {
     row_id: String,
 }
 
-pub(crate) async fn hard_delete_permanent<D: SqlDb, B: BlobStore>(
+pub(crate) async fn hard_delete_permanent<E: EngineEnv, D: SqlDb, B: BlobStore>(
+    env: &E,
     storage: &store::DbBlobArtifactStore<'_, D, B>,
     org: &str,
     artifact_id: &str,
+    actor_id: Option<&str>,
 ) -> EngineResult<HardDeleteOutcome> {
     let database = storage.database;
-    let select = "SELECT (SELECT MAX(legal_hold) FROM artifacts held WHERE held.id = a.id AND held.org_id = a.org_id) AS legal_hold FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND o.slug = ? ORDER BY a.row_id LIMIT 1";
+    let select = "SELECT (SELECT MAX(legal_hold) FROM artifacts held WHERE held.id = a.id AND held.org_id = a.org_id) AS legal_hold, a.tier AS tier, a.user_id AS user_id FROM artifacts a JOIN orgs o ON o.id = a.org_id WHERE a.id = ? AND o.slug = ? ORDER BY a.row_id LIMIT 1";
     let lock_row = database
         .query_first::<PermanentHashRow>(
             SqlStatement::new(select)
@@ -908,6 +918,17 @@ pub(crate) async fn hard_delete_permanent<D: SqlDb, B: BlobStore>(
             org,
             governance::AuditEventType::ArtifactHardDeleted,
             artifact_id,
+        ));
+        let visibility_snapshot =
+            Sharing::from_tier(&sharing::honoured_tier(env, row.tier.clone())).as_str();
+        let occurred_at = events::now_utc_iso_millis();
+        statements.push(outbox_artifact_deleted_statement(
+            org,
+            artifact_id,
+            visibility_snapshot,
+            row.user_id.as_deref(),
+            actor_id,
+            &occurred_at,
         ));
         storage
             .execute_batch(statements)

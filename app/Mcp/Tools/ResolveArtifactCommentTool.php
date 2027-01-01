@@ -7,8 +7,12 @@ use App\Mcp\Support\McpContext;
 use App\Mcp\Support\McpErrorResponse;
 use App\Mcp\Support\McpTelemetry;
 use App\Models\ArtifactComment;
+use App\Models\McpConnection;
+use App\Services\Events\ArtifactEventFeed;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -77,10 +81,31 @@ final class ResolveArtifactCommentTool extends Tool
 
         // Re-resolve / re-open is a no-op so resolved_at / resolved_by stay put.
         if ($resolved !== $alreadyResolved) {
-            $root->forceFill([
-                'resolved_at' => $resolved ? now() : null,
-                'resolved_by' => $resolved ? McpContext::actor() : null,
-            ])->save();
+            $team = McpContext::team();
+            $connection = request()->attributes->get('mcp_connection');
+            $actorId = $connection instanceof McpConnection
+                ? "conn:{$connection->id}"
+                : 'user:'.McpContext::actor();
+
+            DB::transaction(function () use ($root, $resolved, $team, $validated, $actorId): void {
+                $root->forceFill([
+                    'resolved_at' => $resolved ? now() : null,
+                    'resolved_by' => $resolved ? McpContext::actor() : null,
+                ])->save();
+
+                app(ArtifactEventFeed::class)->appendInCurrentTransaction(
+                    team: $team,
+                    eventId: (string) Str::uuid(),
+                    eventType: 'comment.resolved',
+                    artifactId: $validated['id'],
+                    actorId: $actorId,
+                    payload: [
+                        'artifact_id' => $validated['id'],
+                        'comment_id' => $root->id,
+                        'resolved' => $resolved,
+                    ],
+                );
+            });
         }
 
         app(McpTelemetry::class)->record('resolve_artifact_comment', 'success', $startedAt, $validated['id']);

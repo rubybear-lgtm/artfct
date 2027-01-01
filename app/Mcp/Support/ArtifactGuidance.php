@@ -12,10 +12,10 @@ use App\Enums\ArtifactType;
 final class ArtifactGuidance
 {
     /** Bumped whenever a rule in the guidance or in a tool description changes. */
-    public const VERSION = '1.20.0';
+    public const VERSION = '1.21.0';
 
     /** @var list<string> */
-    public const TOPICS = ['publish', 'search', 'collaborate', 'data', 'onboarding', 'templates', 'kanban', 'team-wiki', 'announcements', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
+    public const TOPICS = ['publish', 'search', 'collaborate', 'data', 'onboarding', 'templates', 'kanban', 'team-wiki', 'announcements', 'handoffs', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
 
     /**
      * Topics mirrored word for word in `skills/artfct-{topic}/SKILL.md`.
@@ -24,7 +24,7 @@ final class ArtifactGuidance
      *
      * @var list<string>
      */
-    public const MIRRORED_TOPICS = ['publish', 'search', 'collaborate', 'data', 'templates', 'kanban', 'team-wiki', 'announcements', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
+    public const MIRRORED_TOPICS = ['publish', 'search', 'collaborate', 'data', 'templates', 'kanban', 'team-wiki', 'announcements', 'handoffs', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
 
     /** @var list<string> */
     public const INTENTS = ['dashboard', 'report', 'diagram', 'deck', 'doc', 'board', 'wiki', 'mockup', 'other'];
@@ -77,12 +77,12 @@ final class ArtifactGuidance
             'preferred_templates' => ['doc-starter'],
         ],
         'board' => [
-            'recommended_topics' => ['kanban', 'data', 'templates'],
+            'recommended_topics' => ['kanban', 'handoffs', 'data', 'templates'],
             'routing_rules' => [
-                'When templates lists kanban or announcements as available, prefer pulling it via pull_template over hand-rolling board chrome.',
+                'When templates lists kanban, announcements, or handoffs as available, prefer pulling it via pull_template over hand-rolling board chrome.',
                 'Wait for user consent before writing to shared boards.',
             ],
-            'preferred_templates' => ['kanban', 'announcements'],
+            'preferred_templates' => ['kanban', 'announcements', 'handoffs'],
         ],
         'wiki' => [
             'recommended_topics' => ['team-wiki', 'data', 'templates'],
@@ -252,6 +252,6 @@ final class ArtifactGuidance
         .'when asked to publish to Artfct, use deploy_artifact and give the link; '
         .'work the person did not ask to publish is saved only if they agree, and the save_to_artfct preference from get_connection (ask or never) says whether to offer; '
         .'an empty search means no matching artifact the person can open was found for that query. '
-        .'Call get_guidance with intent (dashboard, report, diagram, deck, doc, board, wiki, mockup, other) or topic (publish, search, collaborate, data, onboarding, templates, kanban, team-wiki, announcements, context-post, team-doc, handoff, design, diagrams, dataviz, editorial) for formats, taste rules, templates and limits; '
+        .'Call get_guidance with intent (dashboard, report, diagram, deck, doc, board, wiki, mockup, other) or topic (publish, search, collaborate, data, onboarding, templates, kanban, team-wiki, announcements, handoffs, context-post, team-doc, handoff, design, diagrams, dataviz, editorial) for formats, taste rules, templates and limits; '
         .'when the person asks to set up Artfct, its onboarding topic lists the steps for the app in host.';
 }

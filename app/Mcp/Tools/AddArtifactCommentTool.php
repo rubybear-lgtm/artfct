@@ -9,9 +9,12 @@ use App\Mcp\Support\McpTelemetry;
 use App\Models\ArtifactComment;
 use App\Models\McpConnection;
 use App\Models\User;
+use App\Services\Events\ArtifactEventFeed;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -104,15 +107,37 @@ final class AddArtifactCommentTool extends Tool
         $connection = request()->attributes->get('mcp_connection');
         $agentName = McpContext::agentName()
             ?? ($connection instanceof McpConnection ? $connection->client_name : null);
-        $comment = ArtifactComment::query()->create([
-            'team_id' => $team->id,
-            'artifact_id' => $validated['id'],
-            'parent_id' => $parentId,
-            'author_user_id' => McpContext::actor(),
-            'author_name' => McpContext::agentName() ?? $user?->name,
-            'author_agent' => $agentName,
-            'body' => $validated['body'],
-        ]);
+        $actorId = $connection instanceof McpConnection
+            ? "conn:{$connection->id}"
+            : 'user:'.McpContext::actor();
+
+        $comment = DB::transaction(function () use ($team, $validated, $parentId, $user, $agentName, $actorId): ArtifactComment {
+            $comment = ArtifactComment::query()->create([
+                'team_id' => $team->id,
+                'artifact_id' => $validated['id'],
+                'parent_id' => $parentId,
+                'author_user_id' => McpContext::actor(),
+                'author_name' => McpContext::agentName() ?? $user?->name,
+                'author_agent' => $agentName,
+                'body' => $validated['body'],
+            ]);
+
+            app(ArtifactEventFeed::class)->appendInCurrentTransaction(
+                team: $team,
+                eventId: (string) Str::uuid(),
+                eventType: 'comment.created',
+                artifactId: $validated['id'],
+                actorId: $actorId,
+                payload: [
+                    'artifact_id' => $validated['id'],
+                    'comment_id' => $comment->id,
+                    'parent_id' => $comment->parent_id,
+                ],
+                occurredAt: $comment->created_at ?? now(),
+            );
+
+            return $comment;
+        });
 
         app(McpTelemetry::class)->record('add_artifact_comment', 'success', $startedAt, $validated['id']);
 

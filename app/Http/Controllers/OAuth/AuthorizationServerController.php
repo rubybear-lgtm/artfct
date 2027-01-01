@@ -570,15 +570,31 @@ final class AuthorizationServerController extends Controller
             return $this->tokenError('invalid_scope', 'The requested scope is not available to this account.');
         }
 
+        $pendingJti = (string) Str::uuid();
+        $connection = $this->createOAuthConnection($team, $actor, $validated['client_id'], $pendingJti, $requestedScopes);
+
         try {
-            $minted = OrgJwtService::default()->mint($team, $actor, $role, SelfHosted::mcpAccessTokenTtlSeconds(), $requestedScopes, $resource);
+            $minted = OrgJwtService::default()->mint(
+                $team,
+                $actor,
+                $role,
+                SelfHosted::mcpAccessTokenTtlSeconds(),
+                $requestedScopes,
+                $resource,
+                actorId: "conn:{$connection->id}",
+            );
         } catch (\Throwable) {
+            $connection->delete();
+
             return $this->tokenError('server_error', 'The authorization server is not configured.');
         }
+
+        $connection->forceFill(['credential_jti' => $minted['jti']])->saveQuietly();
 
         $orgToken = OrgToken::query()->create([
             'team_id' => $team->id,
             'user_id' => $actor->id,
+            'mcp_connection_id' => $connection->id,
             'name' => $tokenName,
             'kind' => $tokenKind,
             'jti' => $minted['jti'],
@@ -587,8 +603,6 @@ final class AuthorizationServerController extends Controller
             'last_four' => Str::substr($minted['token'], -4),
             'expires_at' => $minted['expires_at'],
         ]);
-        $connection = $this->createOAuthConnection($team, $actor, $validated['client_id'], $minted['jti'], $requestedScopes);
-        $orgToken->forceFill(['mcp_connection_id' => $connection->id])->saveQuietly();
         if ($installation instanceof OAuthBotInstallation) {
             $installation->forceFill([
                 'mcp_connection_id' => $connection->id,
@@ -1065,7 +1079,15 @@ final class AuthorizationServerController extends Controller
         }
 
         try {
-            $minted = OrgJwtService::default()->mint($team, $user, $role, SelfHosted::mcpAccessTokenTtlSeconds(), $scopes, $stored->resource);
+            $minted = OrgJwtService::default()->mint(
+                $team,
+                $user,
+                $role,
+                SelfHosted::mcpAccessTokenTtlSeconds(),
+                $scopes,
+                $stored->resource,
+                actorId: $connection instanceof McpConnection ? "conn:{$connection->id}" : null,
+            );
         } catch (\Throwable) {
             return [...$base, 'status' => 'server_error'];
         }

@@ -17,6 +17,9 @@
         "enabled": true,
         "head_sampling_rate": 1,
     },
+    "triggers": {
+        "crons": ["* * * * *"],
+    },
     // Keep the workers.dev address alive until the RUB-366 cutover is
     // verified — adding "routes" without this explicitly disables it.
     "workers_dev": true,

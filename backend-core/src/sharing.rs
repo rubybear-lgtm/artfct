@@ -514,6 +514,7 @@ mod tests {
             scope: Some("artifacts:read artifacts:read_private".to_string()),
             token_id: "jti".to_string(),
             issued_at: None,
+            actor_id: None,
         };
         let viewer = Viewer::from_credential(&credential);
         assert_eq!(viewer.user_id, "7");

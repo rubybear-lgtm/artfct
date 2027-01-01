@@ -51,7 +51,7 @@ final class DeployArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.20.0',
+            'guidanceVersion' => '1.21.0',
             'toolVersion' => '1.2.2',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
@@ -120,10 +120,16 @@ final class DeployArtifactTool extends Tool
             'db.collections' => ['required_with:db', 'array', 'min:1', 'max:16'],
             'db.collections.*' => ['nullable', 'array'],
             'db.collections.*.index' => ['nullable', 'string', 'max:64'],
+            'db.collections.*.protected_handoffs' => ['nullable', 'boolean'],
             'db.seed' => ['nullable', 'array', 'max:200'],
             'db.seed.*.collection' => ['required', 'string', 'max:64'],
             'db.seed.*.doc_id' => ['required', 'string', 'max:128'],
             'db.seed.*.body' => ['present', 'array'],
+            'handoff_fence' => ['nullable', 'array'],
+            'handoff_fence.board_id' => ['required_with:handoff_fence', 'string', 'max:128'],
+            'handoff_fence.doc_id' => ['required_with:handoff_fence', 'string', 'max:128'],
+            'handoff_fence.claim_id' => ['required_with:handoff_fence', 'string', 'max:128'],
+            'handoff_fence.idempotency_key' => ['required_with:handoff_fence', 'string', 'min:1', 'max:128'],
         ]);
 
         // `validated()` drops a collection declared with no fields (an empty map),
@@ -319,6 +325,12 @@ final class DeployArtifactTool extends Tool
                 expectedSharing: $validated['expected_sharing'] ?? null,
                 expectedTitle: $validated['expected_title'] ?? null,
                 requirePublicConfirmation: $strictWriteGuards,
+                handoffFence: isset($validated['handoff_fence']) ? [
+                    'board_id' => (string) $validated['handoff_fence']['board_id'],
+                    'doc_id' => (string) $validated['handoff_fence']['doc_id'],
+                    'claim_id' => (string) $validated['handoff_fence']['claim_id'],
+                    'idempotency_key' => (string) $validated['handoff_fence']['idempotency_key'],
+                ] : null,
             ));
         } catch (PublishFailedException $exception) {
             return McpErrorResponse::error(
@@ -364,6 +376,10 @@ final class DeployArtifactTool extends Tool
             $result['base_version_checked'] = $baseVersion !== null;
         }
 
+        if (isset($published['handoff_version'])) {
+            $result['handoff_version'] = $published['handoff_version'];
+        }
+
         return Response::structured($result);
     }
 
@@ -379,8 +395,16 @@ final class DeployArtifactTool extends Tool
     {
         $collections = [];
         foreach ($db['collections'] ?? [] as $name => $declaration) {
-            $index = is_array($declaration) ? ($declaration['index'] ?? null) : null;
-            $collections[$name] = $index === null ? new \stdClass : ['index' => $index];
+            $entry = [];
+            if (is_array($declaration)) {
+                if (isset($declaration['index'])) {
+                    $entry['index'] = $declaration['index'];
+                }
+                if (! empty($declaration['protected_handoffs'])) {
+                    $entry['protected_handoffs'] = true;
+                }
+            }
+            $collections[$name] = $entry === [] ? new \stdClass : $entry;
         }
 
         return [
@@ -425,13 +449,19 @@ final class DeployArtifactTool extends Tool
             'collection' => $schema->string()->max(100)->description('Optional workspace collection name or numeric id. On a new publish, adds the artifact to that collection (requires collections:write). Ignored when publishing a new version with `artifact_id` (membership is kept).')->nullable(),
             'source' => $schema->string()->enum(['artfct-pstack'])->description('Optional. Set to `artfct-pstack` when the artfct-pstack add-on publishes the artifact, so analytics can tell that path apart from other MCP clients. Omit otherwise.')->nullable(),
             'db' => $schema->object([
-                'collections' => $schema->object()->description('Map of collection name to {index: field name}, e.g. {"cards": {"index": "column"}}. `index` is the one field db_list can filter on.')->required(),
+                'collections' => $schema->object()->description('Map of collection name to {index: field name, protected_handoffs?: boolean}, e.g. {"cards": {"index": "column"}}. `index` is the one field db_list can filter on.')->required(),
                 'seed' => $schema->array()->items($schema->object([
                     'collection' => $schema->string()->required(),
                     'doc_id' => $schema->string()->required(),
                     'body' => $schema->object()->required(),
                 ]))->description('Starter records written once when the artifact is first published, never on a new version.')->nullable(),
             ])->description('Give the artifact a shared database. Only for teams that have the artifact database.')->nullable(),
+            'handoff_fence' => $schema->object([
+                'board_id' => $schema->string()->required(),
+                'doc_id' => $schema->string()->required(),
+                'claim_id' => $schema->string()->required(),
+                'idempotency_key' => $schema->string()->required(),
+            ])->description('Optional atomic handoff claim fence for version publishes. Verifies your active claim and records result_version in the same transaction.')->nullable(),
         ];
     }
 

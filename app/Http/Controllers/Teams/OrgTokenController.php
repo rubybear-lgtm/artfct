@@ -132,38 +132,82 @@ class OrgTokenController extends Controller
 
         $ttlSeconds = (int) $request->validated('ttl_seconds', 31536000);
 
-        $minted = OrgJwtService::default()->mint($team, $tokenUser, $role, $ttlSeconds, $scopes);
+        $minted = null;
 
-        $orgToken = DB::transaction(function () use ($request, $team, $kind, $role, $scopes, $minted, $tokenUser): OrgToken {
+        $orgToken = DB::transaction(function () use ($request, $team, $kind, $role, $scopes, $ttlSeconds, $tokenUser, &$minted): OrgToken {
             $connection = null;
 
             if ($kind === OrgTokenKind::Agent) {
                 $connection = new McpConnection;
                 $connection->forceFill([
                     'public_id' => (string) Str::uuid(),
-                    'credential_jti' => $minted['jti'],
+                    'credential_jti' => (string) Str::uuid(),
                     'team_id' => $team->id,
                     'user_id' => $tokenUser->id,
                     'name' => $request->validated('name'),
                     'client_name' => $tokenUser->name,
                     'transport' => 'streamable-http',
                     'scopes' => $scopes,
+                    'expires_at' => now()->addSeconds($ttlSeconds),
+                ])->save();
+
+                $minted = OrgJwtService::default()->mint(
+                    $team,
+                    $tokenUser,
+                    $role,
+                    $ttlSeconds,
+                    $scopes,
+                    actorId: "conn:{$connection->id}",
+                );
+
+                $connection->forceFill([
+                    'credential_jti' => $minted['jti'],
                     'expires_at' => $minted['expires_at'],
                 ])->save();
+
+                return OrgToken::query()->create([
+                    'team_id' => $team->id,
+                    'user_id' => $tokenUser->id,
+                    'mcp_connection_id' => $connection->id,
+                    'name' => $request->validated('name'),
+                    'kind' => $kind,
+                    'jti' => $minted['jti'],
+                    'role' => $role,
+                    'scopes' => $scopes,
+                    'last_four' => Str::substr($minted['token'], -4),
+                    'expires_at' => $minted['expires_at'],
+                ]);
             }
 
-            return OrgToken::query()->create([
+            $orgToken = OrgToken::query()->create([
                 'team_id' => $team->id,
                 'user_id' => $tokenUser->id,
-                'mcp_connection_id' => $connection?->id,
+                'mcp_connection_id' => null,
                 'name' => $request->validated('name'),
                 'kind' => $kind,
-                'jti' => $minted['jti'],
+                'jti' => (string) Str::uuid(),
                 'role' => $role,
                 'scopes' => $scopes,
+                'last_four' => '0000',
+                'expires_at' => now()->addSeconds($ttlSeconds),
+            ]);
+
+            $minted = OrgJwtService::default()->mint(
+                $team,
+                $tokenUser,
+                $role,
+                $ttlSeconds,
+                $scopes,
+                actorId: "agent_token:{$orgToken->id}",
+            );
+
+            $orgToken->forceFill([
+                'jti' => $minted['jti'],
                 'last_four' => Str::substr($minted['token'], -4),
                 'expires_at' => $minted['expires_at'],
-            ]);
+            ])->save();
+
+            return $orgToken;
         });
 
         $auditLogger->recordForRequest($request, AuditEventType::TokenCreated, $team, (string) $request->user()->id, "token:{$orgToken->id}");
