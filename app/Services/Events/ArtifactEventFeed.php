@@ -29,6 +29,11 @@ final class ArtifactEventFeed
         'artifact_db.mutated',
         'comment.created',
         'comment.resolved',
+        'review.started',
+        'review.joined',
+        'review.submitted',
+        'review.approved',
+        'review.closed',
     ];
 
     /**

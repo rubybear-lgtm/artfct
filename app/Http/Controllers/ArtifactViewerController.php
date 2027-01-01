@@ -306,6 +306,7 @@ final class ArtifactViewerController extends Controller
             'downloadUrl' => route('artifacts.download', ['artifactId' => $artifactId]),
             'isSlideDeck' => $isSlideDeck,
             'comments' => fn (): array => ArtifactComment::query()
+                ->with('reviewSeat')
                 ->where('team_id', $team->id)
                 ->where('artifact_id', $artifactId)
                 ->orderByDesc('created_at')
