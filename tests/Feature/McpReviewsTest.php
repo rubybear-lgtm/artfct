@@ -11,6 +11,10 @@ use App\Models\Team;
 use App\Models\User;
 use App\Services\Auth\OrgJwtService;
 use App\Services\Events\ArtifactEventFeed;
+use App\Services\Reviews\ArtifactSnapshot;
+use App\Services\Reviews\ReviewActor;
+use App\Services\Reviews\ReviewException;
+use App\Services\Reviews\ReviewService;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -718,4 +722,15 @@ test('the text fallback carries the same seats and invites as the card', functio
     expect($text)->toBe($started['structuredContent'])
         ->and($text['seats'][0]['label'])->toBe('Security')
         ->and($text['seats'][0]['invite'])->toContain('Join Artfct review '.$text['review_id'].', seat ');
+});
+
+test('the service refuses to find a review for someone outside the team, whatever the caller checked first', function () {
+    $team = Team::factory()->create();
+    $starter = memberOfTeam($team, TeamRole::Member);
+    $outsider = User::factory()->create();
+    $service = app(ReviewService::class);
+    $review = $service->start($team, new ReviewActor($starter->id, "user:{$starter->id}"), new ArtifactSnapshot('rvw0000000a1b', 1), 'Ready?', ['Security'], 'k-find');
+
+    expect(fn () => $service->find($team, new ReviewActor($outsider->id, "user:{$outsider->id}"), $review->public_id))
+        ->toThrow(ReviewException::class, 'not a member');
 });
