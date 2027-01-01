@@ -1559,10 +1559,11 @@ test('a_real_dashboard_back_and_forward_frame_click_navigates', function () {
  * reset the frame — never assign and reload — or each Back reloads back to
  * the fragment and the dashboard is unreachable. No message is injected
  * here: the run clicks a real same-artifact fragment link and goes Back
- * with real Backs (the frame navigation creates a joint-history entry of
- * its own, so reaching the dashboard takes three Backs); the second Back
- * must reach the dashboard with a stable document (no loop) and a clean
- * frame.
+ * with real Backs. The iframe creates a joint-session history entry of its
+ * own; setting its fragment src after the top-level reload may create one
+ * more, depending on whether the iframe's initial navigation committed.
+ * Back must clear the hash without a reload loop, restore the clean frame
+ * and reach the original dashboard in exactly the recorded entry count.
  */
 test('a_real_frame_navigation_to_the_same_artifact_fragment_then_back_to_the_dashboard', function () {
     configureViewerBrowserLinks();
@@ -1579,6 +1580,7 @@ test('a_real_frame_navigation_to_the_same_artifact_fragment_then_back_to_the_das
     $page = visit($dashboardPath)
         ->assertPathIs($dashboardPath)
         ->assertVisible($artifactLink);
+    $dashboardHistoryLength = $page->script('history.length');
     $page->script('document.querySelector('.json_encode($artifactLink).').target = "_self"');
     $page->click('Fragment artifact');
 
@@ -1603,50 +1605,75 @@ test('a_real_frame_navigation_to_the_same_artifact_fragment_then_back_to_the_das
         ->assertSee('Fragment artifact')
         ->assertVisible('@artifact-frame');
 
+    // The settled history has no forward branch: we arrived here by
+    // following a link and then a new frame navigation. Its length relative
+    // to the dashboard is exactly the number of Back traversals needed.
+    $settledHistoryLength = $page->script('history.length');
+    $backs = $settledHistoryLength - $dashboardHistoryLength;
+    expect($backs)->toBeIn([3, 4]);
+
     // No reload loop behind the assertions above: the reloaded document stays
     // put once loaded. A same-path loop would replace the document, so the
-    // time origin would change.
+    // time origin would change, or add/replace history entries.
     $settledLoad = $page->script('performance.timeOrigin');
     $page->wait(1.5);
     expect($page->script('performance.timeOrigin'))->toBe($settledLoad);
+    $page->assertScript('history.length', $settledHistoryLength);
 
-    // First real Back: the frame is restored clean (a reload resets it to
-    // its src), so Back lands on A with no hash and the same document — a
-    // restored shim that re-posted would assign and reload instead, which
-    // the time-origin check below and the hash check would catch. Each Back
-    // gets its own wait: traversals commit asynchronously, so chained Backs
-    // would race each other. Use the browser's real joint-session history
-    // traversal directly: Playwright goBack waits for a main-frame navigation,
-    // and Pest retries a timeout, so it can issue a second Back when the
-    // traversal only moves the subframe.
-    $page->page()->evaluate('() => { window.history.back(); }');
-    $page->wait(1);
+    // Traverse each recorded entry exactly once. Playwright goBack waits for
+    // top-frame navigation and Pest retries a timeout, which can accidentally
+    // issue another Back when only the iframe moves. Real history.back()
+    // does not wait for that event; it traverses the joint session history.
+    $clearedHash = false;
+    for ($step = 1; $step <= $backs; $step++) {
+        $page->page()->evaluate('() => { window.history.back(); }');
+        $page->wait(1);
 
-    $page->assertNoJavaScriptErrors()
-        ->assertPathIs('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
-        ->assertScript('location.hash', '')
-        ->assertSee('Fragment artifact')
-        ->assertVisible('@artifact-frame')
-        // The frame holds the clean artifact URL, and the top document never
-        // reloaded (no loop).
-        ->assertScript("document.querySelector('[data-testid=\"artifact-frame\"]').src.includes('.localhost')")
-        ->assertScript('performance.timeOrigin', $settledLoad);
+        $page->assertNoJavaScriptErrors()
+            ->assertScript('history.length', $settledHistoryLength);
 
-    // Second real Back: the frame navigation created a joint-history entry
-    // of its own, so one more Back lands on the plain viewer again.
-    $page->page()->evaluate('() => { window.history.back(); }');
-    $page->wait(1);
+        if ($step === $backs) {
+            // Back neither skipped the dashboard nor got trapped in the
+            // viewer. A new top-level document is expected here.
+            $page->assertPathIs($dashboardPath);
+            break;
+        }
 
-    $page->assertNoJavaScriptErrors()
-        ->assertPathIs('/a/'.VIEWER_BROWSER_ARTIFACT_ID);
+        $page->assertPathIs(viewerBrowserArtifactUrl())
+            ->assertSee('Fragment artifact')
+            ->assertVisible('@artifact-frame');
 
-    // Third real Back reaches the dashboard: Back is not trapped. (A new
-    // document, so the time origin is not comparable here.)
-    $page->page()->evaluate('() => { window.history.back(); }');
-    $page->wait(1);
+        // A top-level traversal may still be committing on a slow browser.
+        // Wait on the actual hash when this cannot be the optional child-only
+        // entry. After it clears, sample immediately to catch any regression.
+        if (! $clearedHash && $step > 1) {
+            $page->assertScript('location.hash', '');
+        }
 
-    $page->assertNoJavaScriptErrors()
-        ->assertPathIs($dashboardPath);
+        $hash = $page->script('location.hash');
+        if ($hash === '#option-b') {
+            // At most the first frame-only traversal may leave the top
+            // hash untouched, regardless of the entry ordering. It must not
+            // have reloaded the viewer.
+            expect($step)->toBe(1)
+                ->and($clearedHash)->toBeFalse();
+            $page->assertScript('performance.timeOrigin', $settledLoad);
+
+            continue;
+        }
+
+        // The first top-level Back must clear the hash without reload. It
+        // must stay clear on later entries; a restored shim must not post
+        // the fragment again and trap Back in a reload loop.
+        expect($hash)->toBe('');
+        if (! $clearedHash) {
+            $page->assertScript('performance.timeOrigin', $settledLoad);
+            $clearedHash = true;
+        }
+        $page->assertScript("document.querySelector('[data-testid=\"artifact-frame\"]').src.includes('.localhost')");
+    }
+
+    expect($clearedHash)->toBeTrue();
 });
 
 /**
