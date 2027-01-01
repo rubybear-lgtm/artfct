@@ -52,5 +52,5 @@
     "requires": ["artifact-db"],
     "sharing": "team",
     "title": "Sprint board",
-    "version": 3
+    "version": 4
 }

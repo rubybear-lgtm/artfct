@@ -53,5 +53,5 @@
     "requires": ["artifact-db"],
     "sharing": "team",
     "title": "Living dashboard",
-    "version": 1
+    "version": 2
 }

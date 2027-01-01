@@ -17,6 +17,7 @@
         data: null,
         items: [],
         db: null,
+        dbAvailable: false,
     };
 
     var titleEl = document.getElementById('report-title');
@@ -49,6 +50,26 @@
                 "'": '&#39;',
             }[c];
         });
+    }
+
+    function tipAttributes(tip) {
+        return 'data-tip="' + esc(tip) + '" aria-label="' + esc(tip) + '"';
+    }
+
+    // Replace a chart without dropping keyboard focus from its current mark.
+    function replaceChart(host, markup) {
+        var marks = host.querySelectorAll('[data-tip]');
+        var focused = Array.prototype.indexOf.call(
+            marks,
+            document.activeElement,
+        );
+        host.innerHTML = markup;
+
+        if (focused >= 0) {
+            var next = host.querySelectorAll('[data-tip]')[focused];
+
+            if (next) next.focus();
+        }
     }
 
     function renderKpis(kpis) {
@@ -92,8 +113,12 @@
             })
             .join('');
 
-        var width = Math.max(300, Math.floor(trendHost.clientWidth || 640));
-        var height = 220;
+        var width = Math.max(200, Math.floor(trendHost.clientWidth || 640));
+        // The chart is the primary visual: about 42% of the viewport.
+        var height = Math.max(
+            220,
+            Math.min(520, Math.round(window.innerHeight * 0.42)),
+        );
         var pad = { top: 16, right: 16, bottom: 28, left: 42 };
         var innerW = width - pad.left - pad.right;
         var innerH = height - pad.top - pad.bottom;
@@ -114,7 +139,7 @@
                 width +
                 ' ' +
                 height +
-                '" role="img" aria-label="' +
+                '" role="group" aria-label="' +
                 esc(trend.heading || 'Trend chart') +
                 '">',
         ];
@@ -144,7 +169,17 @@
             );
         }
 
+        // Skip x labels that would collide, and keep the end ones inside.
+        var every = Math.max(1, Math.ceil((labels.length * 56) / innerW));
+
         labels.forEach(function (lbl, i) {
+            var last = labels.length - 1;
+
+            if (i !== last && (i % every !== 0 || last - i < every)) {
+                return;
+            }
+
+            var anchor = i === 0 ? 'start' : i === last ? 'end' : 'middle';
             var x =
                 pad.left +
                 (labels.length > 1 ? (innerW * i) / (labels.length - 1) : 0);
@@ -153,7 +188,9 @@
                     x +
                     '" y="' +
                     (height - 6) +
-                    '" text-anchor="middle" fill="var(--chart-axis)" font-size="11">' +
+                    '" text-anchor="' +
+                    anchor +
+                    '" fill="var(--chart-axis)" font-size="11">' +
                     esc(lbl) +
                     '</text>',
             );
@@ -196,8 +233,8 @@
                         p.y.toFixed(1) +
                         '" r="4.5" fill="' +
                         color +
-                        '" tabindex="0" data-tip="' +
-                        esc(
+                        '" tabindex="0" role="img" ' +
+                        tipAttributes(
                             s.name +
                                 ' (' +
                                 p.label +
@@ -206,13 +243,13 @@
                                 ' ' +
                                 (trend.unit || ''),
                         ) +
-                        '" />',
+                        ' />',
                 );
             });
         });
 
         svgParts.push('</svg>');
-        trendHost.innerHTML = svgParts.join('');
+        replaceChart(trendHost, svgParts.join(''));
 
         trendHost.querySelectorAll('circle[data-tip]').forEach(function (el) {
             var show = function () {
@@ -254,9 +291,9 @@
             return;
         }
         rankedHeading.textContent = ranked.heading || 'Breakdown';
-        var width = Math.max(300, Math.floor(rankedHost.clientWidth || 640));
-        var rowH = 34;
-        var pad = { top: 8, right: 56, bottom: 8, left: 118 };
+        var width = Math.max(200, Math.floor(rankedHost.clientWidth || 640));
+        var rowH = 48;
+        var pad = { top: 4, right: 56, bottom: 4, left: 4 };
         var height = pad.top + pad.bottom + ranked.items.length * rowH;
         var innerW = Math.max(80, width - pad.left - pad.right);
         var maxVal = Math.max.apply(
@@ -267,56 +304,62 @@
                 })
                 .concat([1]),
         );
+        // Labels sit above their bars so a long one has the whole width.
+        var maxChars = Math.floor(width / 7.5);
 
         var svgParts = [
             '<svg viewBox="0 0 ' +
                 width +
                 ' ' +
                 height +
-                '" role="img" aria-label="' +
+                '" role="group" aria-label="' +
                 esc(ranked.heading || 'Ranked bar chart') +
                 '">',
         ];
         ranked.items.forEach(function (it, idx) {
             var y = pad.top + idx * rowH;
             var barW = (Number(it.value) / maxVal) * innerW;
-            var color = SERIES_VARS[idx % SERIES_VARS.length];
+            var label = String(it.label);
+            var shown =
+                label.length > maxChars
+                    ? label.slice(0, maxChars - 1) + '…'
+                    : label;
             svgParts.push(
                 '<text x="' +
-                    (pad.left - 8) +
+                    pad.left +
                     '" y="' +
-                    (y + 20) +
-                    '" text-anchor="end" fill="var(--ink)" font-size="13">' +
-                    esc(it.label) +
+                    (y + 14) +
+                    '" fill="var(--ink)" font-size="13">' +
+                    esc(shown) +
                     '</text>',
             );
             svgParts.push(
                 '<rect x="' +
                     pad.left +
                     '" y="' +
-                    (y + 6) +
+                    (y + 22) +
                     '" width="' +
                     barW.toFixed(1) +
-                    '" height="20" rx="4" fill="' +
-                    color +
-                    '" tabindex="0" data-tip="' +
-                    esc(
+                    '" height="18" rx="4" fill="' +
+                    SERIES_VARS[0] +
+                    '" tabindex="0" role="img" ' +
+                    tipAttributes(
                         it.label + ': ' + it.value + ' ' + (ranked.unit || ''),
                     ) +
-                    '" />',
+                    ' />',
             );
             svgParts.push(
                 '<text x="' +
                     (pad.left + barW + 8).toFixed(1) +
                     '" y="' +
-                    (y + 20) +
+                    (y + 35) +
                     '" fill="var(--muted)" font-size="12">' +
                     esc(it.value) +
                     '</text>',
             );
         });
         svgParts.push('</svg>');
-        rankedHost.innerHTML = svgParts.join('');
+        replaceChart(rankedHost, svgParts.join(''));
 
         rankedHost.querySelectorAll('rect[data-tip]').forEach(function (el) {
             var show = function () {
@@ -353,7 +396,11 @@
         });
         if (!visible.length) {
             trackerList.innerHTML =
-                '<p class="tracker-meta">No workstreams match this filter.</p>';
+                '<p class="tracker-meta">' +
+                (state.dbAvailable
+                    ? 'No workstreams match this filter.'
+                    : 'Shared status is not available here.') +
+                '</p>';
             return;
         }
         var canWrite = Boolean(state.db && state.db.canWrite);
@@ -449,8 +496,10 @@
         return state.db.list('items', { limit: 50 }).then(function (res) {
             if (!res || !res.ok || !res.data) {
                 dbBadgeEl.textContent = 'Shared status: unavailable';
+                renderTracker();
                 return;
             }
+            state.dbAvailable = true;
             state.items = res.data.documents || [];
             dbBadgeEl.textContent = state.db.canWrite
                 ? 'Shared db: editable'

@@ -54,6 +54,10 @@
     }
   }
 
+  function isReading() {
+    return root.classList.contains('deck-reading');
+  }
+
   function goTo(index) {
     if (!isOrdinaryIndex(index)) {
       return false;
@@ -83,6 +87,10 @@
 
     setHash(index);
 
+    if (isReading()) {
+      slides[index].scrollIntoView();
+    }
+
     return true;
   }
 
@@ -92,6 +100,16 @@
 
   function fit() {
     if (noScale) {
+      stage.style.transform = '';
+
+      return;
+    }
+
+    var reading = window.innerWidth < 700 && window.innerHeight > window.innerWidth;
+
+    root.classList.toggle('deck-reading', reading);
+
+    if (reading) {
       stage.style.transform = '';
 
       return;
@@ -204,6 +222,11 @@
       return;
     }
 
+    // In reading mode the keys scroll the page as usual.
+    if (isReading()) {
+      return;
+    }
+
     // Typing in a field inside a slide is never a shortcut.
     if (isEditable(event.target)) {
       return;
@@ -286,7 +309,7 @@
       }
 
       if (message.cmd === 'describe') {
-        reply(event.source, event.origin, message.id, { ok: true, result: describe() });
+        reply(event.source, event.origin, message.id, { ok: true, result: describeStage() });
 
         return;
       }
@@ -336,6 +359,19 @@
     return /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(src) &&
       src.indexOf('\\') === -1 &&
       src.split('/').indexOf('..') === -1;
+  }
+
+  // The export measures the 1920 by 1080 stage, never the reading layout.
+  function describeStage() {
+    var reading = isReading();
+    var transform = stage.style.transform;
+
+    root.classList.remove('deck-reading');
+    var result = describe();
+    root.classList.toggle('deck-reading', reading);
+    stage.style.transform = transform;
+
+    return result;
   }
 
   function describe() {

@@ -35,10 +35,11 @@ test('index.html carries the deck@1 meta and the slot and upgrade comment', func
         ->and($html)->toContain('<link rel="stylesheet" href="deck.css">');
 });
 
-test('index.html has one script tag, app.js, loaded with defer', function () {
+test('index.html loads the viewer runtime and app.js, both with defer', function () {
     $html = deckStarterFiles()['index.html'];
 
-    expect(preg_match_all('/<script\b[^>]*>/i', $html))->toBe(1)
+    expect(preg_match_all('/<script\b[^>]*>/i', $html))->toBe(2)
+        ->and($html)->toContain('<script src="/__artfct/runtime.js" defer></script>')
         ->and($html)->toContain('<script src="app.js" defer></script>');
 });
 

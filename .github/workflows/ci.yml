@@ -326,6 +326,9 @@ jobs:
       - name: Run Pest (browser)
         run: php -d memory_limit=512M vendor/bin/pest --parallel --passthru-php='-d memory_limit=512M' --compact --testsuite=Browser
 
+      - name: Render the starter templates
+        run: node scripts/render-starters.mjs
+
       - name: Check rendered-DOM SEO link graph
         run: npm run seo:link-graph
 

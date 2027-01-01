@@ -47,6 +47,7 @@ body {
         sans-serif;
     font-size: 16px;
     line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .shell {
@@ -294,7 +295,12 @@ h1 {
 }
 
 @media (max-width: 480px) {
-    .kpis {
-        grid-template-columns: 1fr;
+    .shell {
+        gap: 12px;
+        padding-top: 16px;
+    }
+
+    .panel {
+        padding: 12px;
     }
 }

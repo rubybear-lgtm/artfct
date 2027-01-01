@@ -9,7 +9,7 @@ Use hand-authored inline SVG for architecture maps, state machines, sequence flo
 
 ## Authoring rules
 
-- **Explicit `viewBox`.** Always declare `viewBox="0 0 <w> <h>"` with `width="100%"` and `height="auto"` so the diagram scales cleanly across `360px`, `720px`, and desktop viewports.
+- **Explicit `viewBox`.** Always declare `viewBox="0 0 <w> <h>"` with `width="100%"`, and set `height: auto` in CSS (`style="height: auto"`; `height="auto"` is not a valid SVG attribute and logs a console error), so the diagram scales cleanly across `360px`, `720px`, and desktop viewports.
 - **Theme-aware strokes and fills.** Use `currentColor` and CSS custom properties (`var(--ink)`, `var(--muted)`, `var(--surface)`, `var(--line)`, `var(--accent)`) so the SVG adapts automatically to light and dark themes. Never hardcode light-only `#000` text on transparent backgrounds.
 - **CSP and safety.** Never put `<script>` or `<foreignObject>` inside `<svg>`. Use plain `<text>`, `<tspan>`, `<rect>`, `<path>`, `<line>`, and `<marker>` elements.
 - **Labeled relationships.** Every arrow needs a short verb label (`reads`, `validates`, `writes`) and a clear `<marker>` arrowhead. Keep line crossings minimal and align boxes on a consistent 8px or 16px grid.
@@ -22,7 +22,7 @@ Use hand-authored inline SVG for architecture maps, state machines, sequence flo
     <svg
         viewBox="0 0 640 180"
         width="100%"
-        height="auto"
+        style="height: auto"
         role="img"
         aria-label="Request flow from browser to engine to storage"
     >

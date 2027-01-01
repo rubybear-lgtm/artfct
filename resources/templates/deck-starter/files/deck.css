@@ -135,6 +135,57 @@ html.deck-js .deck-stage > .slide:not([data-deck-active]) {
   pointer-events: none;
 }
 
+/* Reading mode: set by app.js on a narrow portrait screen, where the scaled
+   stage would make body text about 8px. Slides stack and scroll at text size. */
+@media screen {
+  html.deck-js.deck-reading {
+    --type-kicker: 12px;
+    --type-title: 34px;
+    --type-heading: 26px;
+    --type-body: 17px;
+  }
+
+  html.deck-js.deck-reading,
+  html.deck-js.deck-reading body {
+    height: auto;
+    overflow: auto;
+  }
+
+  html.deck-js.deck-reading .deck-stage {
+    position: static;
+    width: auto;
+    height: auto;
+  }
+
+  html.deck-js.deck-reading .deck-stage > .slide {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    padding: 32px 20px;
+    margin: 0 0 8px;
+    visibility: visible;
+    pointer-events: auto;
+    overflow-wrap: anywhere;
+  }
+
+  html.deck-js.deck-reading .slide .kicker,
+  html.deck-js.deck-reading .slide h1,
+  html.deck-js.deck-reading .slide h2,
+  html.deck-js.deck-reading .slide p,
+  html.deck-js.deck-reading .slide li {
+    margin-bottom: 12px;
+  }
+
+  html.deck-js.deck-reading .slide ul {
+    padding-left: 22px;
+  }
+
+  html.deck-js.deck-reading .deck-controls {
+    display: none;
+  }
+}
+
 /* Navigation chrome, built by app.js. Not part of any slide. */
 .deck-controls {
   position: fixed;
@@ -178,6 +229,11 @@ html.deck-js .deck-stage > .slide:not([data-deck-active]) {
 @page { size: 1920px 1080px; margin: 0 }
 
 @media print {
+  html,
+  html[data-theme] {
+    color-scheme: light;
+  }
+
   html,
   html body {
     background: none;
