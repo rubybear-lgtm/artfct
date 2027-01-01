@@ -152,9 +152,11 @@ test('a burst of versions queues one unique job per review, delayed so quick edi
 
     amPublishVersion($this->team, 2);
     amPublishVersion($this->team, 3);
+    amPublishVersion($this->team, 4);
     app(ReviewService::class)->noteNewVersion($this->team, AM_ARTIFACT_ID);
     app(ReviewService::class)->noteNewVersion($this->team, AM_ARTIFACT_ID);
 
+    Queue::assertPushed(SendReviewAttentionMail::class, 1);
     Queue::assertPushed(SendReviewAttentionMail::class, fn (SendReviewAttentionMail $job): bool => $job->reviewId === $review->id && $job->delay !== null);
     expect(new SendReviewAttentionMail($review->id))->toBeInstanceOf(ShouldBeUnique::class)
         ->and((new SendReviewAttentionMail($review->id))->uniqueId())->toBe("review-attention:{$review->id}");
