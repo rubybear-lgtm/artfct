@@ -4,10 +4,11 @@
  * a throwaway repo, home directory and personal config directory, the way the
  * skill does.
  *
- * The sandbox sets ARTFCT_CONFIG_DIR, XDG_CONFIG_HOME and HOME itself, because
+ * The sandbox sets ARTFCT_CONFIG_DIR, XDG_CONFIG_HOME, CODEX_HOME and HOME itself, because
  * hosted runners export XDG_CONFIG_HOME (the ubuntu image sets it to
  * $HOME/.config in /etc/environment), which would otherwise send USER.md
- * outside the sandbox.
+ * outside the sandbox. A user-defined CODEX_HOME must also never point test writes
+ * into the real Codex configuration directory.
  *
  *   node skills/artfct-init/scripts/test-init.mjs
  */
@@ -33,7 +34,7 @@ function sandbox() {
 	const repo = join(root, "repo");
 	const home = join(root, "home");
 	const configDir = join(root, "config");
-	const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(root, "xdg"), ARTFCT_CONFIG_DIR: configDir };
+	const env = { ...process.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CONFIG_HOME: join(root, "xdg"), ARTFCT_CONFIG_DIR: configDir };
 	const args = (command, extra = []) => [INIT, command, "--repo", repo, "--home", home, ...extra];
 	const raw = (command, extra = []) => run("node", args(command, extra), { env });
 
