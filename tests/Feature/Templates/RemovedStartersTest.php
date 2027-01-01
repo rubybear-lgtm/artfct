@@ -41,13 +41,13 @@ function callCatalogTool(string $token, string $tool, array $arguments = []): Te
     ])->assertOk();
 }
 
-test('list_templates returns exactly the seven shipped templates, all available', function () {
+test('list_templates returns exactly the eight shipped templates, all available', function () {
     $templates = callCatalogTool(remoteMcpToken(catalogTeam()), 'list_templates')
         ->assertJsonPath('result.isError', false)
         ->json('result.structuredContent.templates');
 
     expect(array_column($templates, 'key'))->toEqualCanonicalizing([
-        'announcements', 'dashboard', 'deck-starter', 'doc-starter', 'kanban', 'post-starter', 'team-wiki',
+        'announcements', 'dashboard', 'deck-starter', 'doc-starter', 'handoffs', 'kanban', 'post-starter', 'team-wiki',
     ])->and(array_unique(array_column($templates, 'available')))->toBe([true]);
 });
 
@@ -56,7 +56,7 @@ test('no intent recommends or lists a removed starter', function (string $intent
         ->assertJsonPath('result.isError', false)
         ->json('result.structuredContent');
 
-    expect($guidance['templates'])->toHaveCount(7);
+    expect($guidance['templates'])->toHaveCount(8);
     foreach (REMOVED_STARTERS as $key) {
         expect((string) json_encode($guidance))->not->toContain($key);
     }
