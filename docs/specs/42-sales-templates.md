@@ -1,5 +1,7 @@
 # Spec 42: Sales templates, HTML email and single-page flier (RUB-565)
 
+> **Superseded (2026-12-31, RUB-704):** The flier starter and the email template were removed. The `team-doc` guidance topic now covers one-page layouts, fliers and email previews. This page is kept as a historical record.
+
 **Track:** Official artifact types (RUB-551 epic, Next) · **Depends on:** 30 (doc starter, RUB-557), 34 (brand and voice rule, RUB-556), 26 (publish contract validator, RUB-574), 35 (team-doc topic, RUB-554) · **Blocks:** none in the epic · **Related:** RUB-537 (board templates, complementary), RUB-551 decisions 5, 6, 7
 
 This page is both the spec and the plan. It is one combined page because the issue is size M.

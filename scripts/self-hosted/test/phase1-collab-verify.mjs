@@ -265,6 +265,24 @@ results.legacy_actor_id_refusal = { pass: true };
 //    handoff_open -> handoff_claim (v2) -> non-open claim rejected ->
 //    fenced deploy (v3->v4, result_version=4) -> idempotent retry returns cached v4/hv3 ->
 //    fenced edit (v4->v5, result_version=5) -> handoff_complete with REFRESHED token (same conn:<id>)
+if (engineUrl) {
+    const oversized = await fetch(`${engineUrl}/v1/artifacts/${boardId}/handoffs/open`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            doc_id: 'h-oversize',
+            kind: 'implement',
+            target_artifact_id: targetId,
+            target_version: 3,
+            assignee: 'claude',
+            summary: 'x'.repeat(65536),
+            idempotency_key: randomUUID(),
+        }),
+    });
+    assert.equal(oversized.status, 413);
+    assert.equal((await oversized.json()).error.code, 'too_large');
+}
+
 const open1 = await agentA.callTool('handoff_open', {
     board_id: boardId,
     doc_id: 'h-delivery',

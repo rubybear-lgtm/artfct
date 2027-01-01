@@ -51,7 +51,7 @@ final class ArtifactGuidance
                 'Lead with the finding in headings and pair charts with table twins.',
                 'Summarize key entities, metrics, and decisions in visible page text and the publish description so pages stay findable via search_artifacts.',
             ],
-            'preferred_templates' => ['doc-starter', 'one-pager-starter'],
+            'preferred_templates' => ['doc-starter'],
         ],
         'diagram' => [
             'recommended_topics' => ['diagrams', 'design', 'publish'],
@@ -74,7 +74,7 @@ final class ArtifactGuidance
             'routing_rules' => [
                 'Start from a team doc template or design_system tokens and lead with the answer.',
             ],
-            'preferred_templates' => ['doc-starter', 'one-pager-starter'],
+            'preferred_templates' => ['doc-starter'],
         ],
         'board' => [
             'recommended_topics' => ['kanban', 'handoffs', 'data', 'templates'],
@@ -99,11 +99,12 @@ final class ArtifactGuidance
             'preferred_templates' => [],
         ],
         'other' => [
-            'recommended_topics' => ['design', 'publish', 'templates'],
+            'recommended_topics' => ['design', 'publish', 'templates', 'team-doc'],
             'routing_rules' => [
                 'Follow strict zero-external-origin CSP (bundle JS/CSS/assets, use /__artfct/fonts/) and check for duplicates before publishing.',
+                'For a flier, one-page layout or email preview, read the team-doc topic.',
             ],
-            'preferred_templates' => ['post-starter', 'flier-starter', 'email-template'],
+            'preferred_templates' => ['post-starter'],
         ],
     ];
 

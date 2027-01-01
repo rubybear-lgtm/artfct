@@ -81,8 +81,8 @@ use governance_routes::governance_route;
 use org_admin::{
     delete_permanent_artifact, download_export_blob, export_organization, get_org_usage,
     hard_delete_permanent, owner_backfill, parse_owner_backfill_path, parse_usage_path,
-    quota_refusal, release_blob_if_unreferenced, revoke_org_artifact, write_jwks, write_org_limits,
-    write_org_settings, HardDeleteOutcome,
+    quota_refusal, release_blob_if_unreferenced, release_blobs_if_unreferenced,
+    revoke_org_artifact, write_jwks, write_org_limits, write_org_settings, HardDeleteOutcome,
 };
 #[cfg(test)]
 use org_admin::{

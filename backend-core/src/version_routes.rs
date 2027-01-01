@@ -881,15 +881,22 @@ async fn create_version<E: EngineEnv>(
         Err(store::StoreError::Contention) => return retryable_contention_response(),
         Err(error) => return Err(EngineError::new(error.to_string())),
     };
-    if let Some(refusal) = quota_refusal(
+    let refusal = match quota_refusal(
         storage.database,
         env,
         &artifact_org,
         declared,
         quota::AddKind::Create,
     )
-    .await?
+    .await
     {
+        Ok(refusal) => refusal,
+        Err(error) => {
+            let _ = storage.release_content_locks(&locks).await;
+            return Err(error);
+        }
+    };
+    if let Some(refusal) = refusal {
         let _ = storage.release_content_locks(&locks).await;
         return Ok(refusal);
     }
@@ -991,15 +998,17 @@ async fn create_version<E: EngineEnv>(
             .map(|row| row.highest)
             .unwrap_or(0);
         let version = next_version(u32::try_from(highest).ok());
-        let mut present = Vec::with_capacity(manifest.files.len());
-        for file in &manifest.files {
-            present.push(
-                storage
-                    .blob_reusable_in_org(&artifact_org, &file.sha256, file.size_bytes)
-                    .await
-                    .map_err(|error| EngineError::new(error.to_string()))?,
-            );
-        }
+        let present = storage
+            .blobs_reusable_in_org(
+                &artifact_org,
+                &manifest
+                    .files
+                    .iter()
+                    .map(|file| (file.sha256.clone(), file.size_bytes))
+                    .collect::<Vec<_>>(),
+            )
+            .await
+            .map_err(|error| EngineError::new(error.to_string()))?;
         let missing_files = missing_manifest_files(&manifest, &present);
         let expires_opt = if missing_files.is_empty() {
             None

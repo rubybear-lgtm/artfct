@@ -41,6 +41,7 @@ impl Engine {
             "acme",
             "bundle",
             &viewer,
+            None,
         )
         .await
         .unwrap()
@@ -64,7 +65,9 @@ impl SqlDb for Engine {
             if std::mem::take(&mut *self.deletes_mid_publish.lock().unwrap()) {
                 *live = None;
             }
-            return Ok(live.is_some().then(|| json!({ "present": 1 })));
+            return Ok(live
+                .is_some()
+                .then(|| json!({ "content_hash": FILE_HASH, "size_bytes": 11 })));
         }
         assert!(stmt.sql.contains("FROM artifacts"), "{}", stmt.sql);
         Ok(live.map(|id| {
