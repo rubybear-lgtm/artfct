@@ -188,13 +188,31 @@ test('rub_632_and_rub_633_ux_fixes_work_end_to_end_in_browser', function () {
 
     // 7. /audit: deduplicated Person dropdown options.
     $page->navigate("/settings/teams/{$team->slug}/audit")
-        ->resize(1280, 800)
-        ->wait(0.4)
+        ->resize(1280, 800);
+
+    // Wait for the Person control to contain both seeded actor options.
+    // Pest polls this DOM condition instead of relying on a fixed sleep or
+    // the ordinal position of a select elsewhere in the page.
+    $personSelector = 'form select:has(option[value="'.$botHoku->id.'"]):has(option[value="'.$owner->id.'"])';
+    $page->assertSee('Audit log')
+        ->assertPresent($personSelector)
         ->assertNoJavaScriptErrors();
 
-    $personOptions = $page->script("Array.from(document.querySelectorAll('select')[1]?.querySelectorAll('option') ?? []).map(o => o.textContent?.trim())");
-    expect($personOptions)->toContain('Hoku (bot)', 'Hoku (hoku@artfct.dev)')
-        ->and(count($personOptions))->toBe(count(array_unique($personOptions)));
+    $selector = json_encode($personSelector, JSON_THROW_ON_ERROR);
+    $person = $page->script("(() => {
+        const select = document.querySelector({$selector});
+        return {
+            label: select?.closest('label')?.firstChild?.textContent?.trim(),
+            options: Array.from(select?.options ?? []).map(o => ({ value: o.value, text: o.textContent?.trim() }))
+        };
+    })()");
+    $personOptions = array_column($person['options'], 'text');
+    $personById = array_column($person['options'], 'text', 'value');
+    expect($person['label'])->toBe('Person')
+        ->and($personOptions)->toContain('Hoku (bot)', 'Hoku (hoku@artfct.dev)')
+        ->and(count($personOptions))->toBe(count(array_unique($personOptions)))
+        ->and($personById[$botHoku->id] ?? null)->toBe('Hoku (bot)')
+        ->and($personById[$owner->id] ?? null)->toBe('Hoku (hoku@artfct.dev)');
 
     // 8. /settings/account: real identity provider name.
     $page->navigate('/settings/account')
