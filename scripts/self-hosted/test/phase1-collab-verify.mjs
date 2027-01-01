@@ -350,7 +350,10 @@ assert.equal(afterV4.data.version, 3);
 assert.equal(afterV4.data.data.result_version, 4);
 
 // Idempotent retry of fenced deploy v4 returns cached result without creating v5
-const deployV4Retry = await agentA.callTool('deploy_artifact', {
+const reconnected = new McpClient('claude-d5-reconnected', TOKEN_A);
+await reconnected.initialize();
+assert.notEqual(reconnected.sessionId, agentA.sessionId);
+const deployV4Retry = await reconnected.callTool('deploy_artifact', {
     artifact_id: targetId,
     base_version: 3,
     html: '<!doctype html><html><body><h1>Target v4</h1><p>Fenced deploy 1.</p></body></html>',
@@ -383,7 +386,7 @@ assert.equal(editV5.data.version, 5);
 assert.equal(editV5.data.handoff_version, 4);
 
 // Idempotent retry of fenced edit v5 returns cached result without stale_base
-const editV5Retry = await agentA.callTool('edit_artifact', {
+const editV5Retry = await reconnected.callTool('edit_artifact', {
     artifact_id: targetId,
     base_version: 4,
     edits: [{ old_text: 'Fenced deploy 1.', new_text: 'Fenced edit 2.' }],

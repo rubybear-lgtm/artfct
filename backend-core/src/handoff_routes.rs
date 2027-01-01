@@ -262,7 +262,15 @@ pub(crate) struct RequestIdentity {
 impl RequestIdentity {
     pub(crate) fn new(operation: &str, target: &str, raw: &Value) -> EngineResult<Self> {
         use sha2::{Digest, Sha256};
-        let bytes = serde_json::to_vec(&(target, raw))?;
+        // MCP regenerates provenance when the same actor reconnects. It is
+        // recorded on the version but does not change the requested mutation.
+        let mutation = raw
+            .as_object()
+            .ok_or_else(|| EngineError::new("Expected a mutation object"))?
+            .iter()
+            .filter(|(field, _)| field.as_str() != "provenance")
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let bytes = serde_json::to_vec(&(target, mutation))?;
         Ok(Self {
             operation: operation.into(),
             fingerprint: format!("{:x}", Sha256::digest(bytes)),
@@ -1455,6 +1463,24 @@ async fn op_takeover<E: EngineEnv>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fenced_retries_ignore_provenance_but_preserve_write_inputs() {
+        for op in ["deploy_artifact", "edit_artifact"] {
+            let mut request = json!({"base_version":1,"handoff_fence":{"claim_id":"abc"}});
+            let original = RequestIdentity::new(op, "target", &request).unwrap();
+            request["provenance"] = json!({"session_id":"reconnected","agent":"other client"});
+            assert_eq!(
+                original,
+                RequestIdentity::new(op, "target", &request).unwrap()
+            );
+            request["base_version"] = json!(2);
+            assert_ne!(
+                original,
+                RequestIdentity::new(op, "target", &request).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn replay_requires_same_operation_target_and_payload() {
