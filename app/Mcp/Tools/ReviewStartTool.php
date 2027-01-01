@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Resources\ReviewCard;
 use App\Mcp\Support\McpArtifactAccess;
 use App\Mcp\Support\McpContext;
 use App\Models\ReviewSeat;
@@ -12,6 +13,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
@@ -25,6 +27,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsIdempotent]
 #[IsDestructive(false)]
 #[IsOpenWorld(false)]
+#[RendersApp(ReviewCard::class)]
 final class ReviewStartTool extends ReviewTool
 {
     /** @var array<string, mixed> */
@@ -67,6 +70,8 @@ final class ReviewStartTool extends ReviewTool
                 'artifact_id' => $review->artifact_id,
                 'version' => $review->started_version,
                 'question' => $review->question,
+                'state' => 'open',
+                'can_record_outcome' => true,
                 'seats' => $review->seats()->get()->map(fn (ReviewSeat $seat): array => [
                     'label' => $seat->label,
                     'invite' => $reviews->invite($review, $seat),

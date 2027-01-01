@@ -638,3 +638,84 @@ test('a closed review stops its notices', function () {
 
     expect(notices(reviewCall($codex, 'get_connection', [])))->toBe([]);
 });
+
+/*
+ * RUB-716: the review card. Uses the fake Worker page and helpers above.
+ */
+
+/** @return array<string, array<string, mixed>> */
+function reviewToolCatalog(array $session): array
+{
+    return collect(test()->flushHeaders()->withToken($session['token'])
+        ->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])
+        ->assertOk()->json('result.tools'))->keyBy('name')->all();
+}
+
+test('review_start and review_status open the review card', function () {
+    $session = reviewSession($this->team);
+    $catalog = reviewToolCatalog($session);
+
+    foreach (['review_start', 'review_status'] as $tool) {
+        expect($catalog[$tool]['_meta']['ui']['resourceUri'] ?? null)->toBe('ui://artfct/review-card');
+    }
+});
+
+test('the review card resource is served with the host origin, clipboard permission and no remote fonts', function () {
+    $session = reviewSession($this->team);
+    $origin = rtrim((string) config('app.url'), '/');
+
+    $resource = test()->flushHeaders()->withToken($session['token'])
+        ->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'resources/read', 'params' => ['uri' => 'ui://artfct/review-card']])
+        ->assertOk()
+        ->assertJsonPath('result.contents.0.mimeType', 'text/html;profile=mcp-app')
+        ->assertJsonPath('result.contents.0._meta.ui.domain', $origin)
+        ->assertJsonPath('result.contents.0._meta.ui.csp.resourceDomains', [$origin])
+        ->json('result.contents.0');
+
+    expect($resource['text'])->toContain('Record outcome', 'Copy invite', 'review_status', 'refresh: true')
+        ->not->toContain('fonts.bunny.net')
+        ->and(json_encode($resource['_meta']['ui']['permissions'] ?? []))->toContain('clipboardWrite');
+});
+
+test('the card refresh does not count as the seat checking in, but an agent call does', function (bool $refresh, bool $checksIn) {
+    $main = reviewSession($this->team);
+    [$security] = startReview($main);
+    $codex = reviewSession($this->team);
+    joinSeat($codex, $security);
+    $joinedAt = now()->utc()->format('Y-m-d\TH:i:s\Z');
+
+    $this->travel(10)->minutes();
+    $checkedAt = now()->utc()->format('Y-m-d\TH:i:s\Z');
+    $arguments = ['review_id' => $security['review_id']] + ($refresh ? ['refresh' => true] : []);
+    reviewOk($codex, 'review_status', $arguments);
+
+    $seat = reviewOk($codex, 'review_status', ['review_id' => $security['review_id'], 'refresh' => true])['seats'][0];
+    $expected = $checksIn ? $checkedAt : $joinedAt;
+
+    expect($seat['last_checked_in_at'])->toBe($expected);
+})->with([
+    'a card refresh leaves the check-in time alone' => [true, false],
+    'an agent status call records the check-in' => [false, true],
+]);
+
+test('only the person who started the review can record the outcome from the card', function () {
+    $main = reviewSession($this->team);
+    [$security] = startReview($main);
+    $teammate = reviewSession($this->team);
+
+    expect(reviewOk($main, 'review_status', ['review_id' => $security['review_id']])['can_record_outcome'])->toBeTrue()
+        ->and(reviewOk($teammate, 'review_status', ['review_id' => $security['review_id']])['can_record_outcome'])->toBeFalse();
+});
+
+test('the text fallback carries the same seats and invites as the card', function () {
+    $main = reviewSession($this->team);
+    $started = reviewCall($main, 'review_start', [
+        'artifact_id' => REVIEWED_ARTIFACT_ID, 'question' => 'Is this safe to ship?', 'seats' => ['Security', 'Product'], 'idempotency_key' => 'fallback-1',
+    ]);
+
+    $text = json_decode($started['content'][0]['text'], true);
+
+    expect($text)->toBe($started['structuredContent'])
+        ->and($text['seats'][0]['label'])->toBe('Security')
+        ->and($text['seats'][0]['invite'])->toContain('Join Artfct review '.$text['review_id'].', seat ');
+});

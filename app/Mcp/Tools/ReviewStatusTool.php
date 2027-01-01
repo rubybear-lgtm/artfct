@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Resources\ReviewCard;
 use App\Mcp\Support\McpArtifactAccess;
 use App\Mcp\Support\McpContext;
 use App\Services\Reviews\ReviewService;
@@ -11,6 +12,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
@@ -24,6 +26,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsIdempotent]
 #[IsDestructive(false)]
 #[IsOpenWorld(false)]
+#[RendersApp(ReviewCard::class)]
 final class ReviewStatusTool extends ReviewTool
 {
     /** @var array<string, mixed> */
@@ -48,6 +51,7 @@ final class ReviewStatusTool extends ReviewTool
         $validated = $request->validate([
             'review_id' => ['nullable', 'string', 'max:64', 'required_without:artifact_id', 'prohibits:artifact_id'],
             'artifact_id' => ['nullable', 'string', 'max:128', 'required_without:review_id'],
+            'refresh' => ['nullable', 'boolean'],
         ]);
 
         return $this->respond('review_status', $startedAt, function () use ($validated, $startedAt, $reviews): array|ResponseFactory {
@@ -62,7 +66,10 @@ final class ReviewStatusTool extends ReviewTool
             }
 
             $review ??= $reviews->findForArtifact(McpContext::team(), $actor, $artifact->artifactId);
-            $reviews->checkIn($review, $actor);
+            // The review card refreshes itself with refresh=true. That is not the seat's agent looking at the review.
+            if (! ($validated['refresh'] ?? false)) {
+                $reviews->checkIn($review, $actor);
+            }
 
             return $reviews->status($review, $actor, $artifact);
         });
@@ -74,6 +81,7 @@ final class ReviewStatusTool extends ReviewTool
         return [
             'review_id' => $schema->string()->max(64)->description('The review ID. Pass this or artifact_id.')->nullable(),
             'artifact_id' => $schema->string()->max(128)->description('The artifact whose review to look up. Pass this or review_id.')->nullable(),
+            'refresh' => $schema->boolean()->description('Set only by the review card when it refreshes itself. A refresh does not count as a seat checking in.')->nullable(),
         ];
     }
 }

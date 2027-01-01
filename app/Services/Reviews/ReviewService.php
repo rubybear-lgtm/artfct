@@ -388,6 +388,7 @@ final class ReviewService
             'title' => $artifact->title,
             'question' => $review->question,
             'state' => $review->isOpen() ? 'open' : 'closed',
+            'can_record_outcome' => $this->canManage($review, $actor),
             'outcome' => $review->outcome?->value,
             'closing_note' => $review->closing_note,
             'started_version' => $review->started_version,

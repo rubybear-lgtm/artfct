@@ -8,6 +8,7 @@ use App\Mcp\Methods\ListToolsWithAnnotationTitles;
 use App\Mcp\Methods\ReviewNoticeCallTool;
 use App\Mcp\Resources\ArtifactCard;
 use App\Mcp\Resources\LibraryBrowser;
+use App\Mcp\Resources\ReviewCard;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Mcp\Tools\AddArtifactCommentTool;
 use App\Mcp\Tools\AddCollectionArtifactTool;
@@ -155,6 +156,7 @@ final class ArtfctServer extends Server
     protected array $resources = [
         ArtifactCard::class,
         LibraryBrowser::class,
+        ReviewCard::class,
     ];
 
     protected array $prompts = [
