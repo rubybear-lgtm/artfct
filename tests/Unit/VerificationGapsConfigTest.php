@@ -39,6 +39,24 @@ test('pre_push_builds_production_ssr_before_lint_and_types', function () use ($r
         ->and($order)->toContain('APP_ENV=production npm run build:ssr');
 });
 
+test('pre_push_runs_all_pest_suites_in_separate_ci_like_groups', function () use ($repoRoot) {
+    $hook = file_get_contents($repoRoot.'/.githooks/pre-push');
+    $workflow = file_get_contents($repoRoot.'/.github/workflows/ci.yml');
+    $xml = simplexml_load_file($repoRoot.'/phpunit.xml');
+    $suiteNames = [];
+    foreach ($xml->testsuites->testsuite as $suite) {
+        $suiteNames[] = (string) $suite['name'];
+    }
+
+    expect($suiteNames)->toBe(['Unit', 'Feature', 'Browser'])
+        ->and($hook)->toContain('--compact --testsuite=Unit,Feature')
+        ->and($hook)->toContain('--compact --testsuite=Browser --processes=4')
+        ->and($hook)->not->toContain('--exclude-testsuite')
+        ->and($hook)->not->toContain('--filter=')
+        ->and($workflow)->toContain('--testsuite=Unit,Feature')
+        ->and($workflow)->toContain('--testsuite=Browser');
+});
+
 test('pre_commit_treats_routes_controllers_and_skill_scripts_as_frontend', function () use ($repoRoot) {
     $hook = file_get_contents($repoRoot.'/.githooks/pre-commit');
 
