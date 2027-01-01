@@ -211,6 +211,7 @@ const artifact = createServer((req, res) => {
             (_, index) => LONG + ' — Week ' + index,
         );
         data.ranked.items[0].label = LONG_RANKED_LABEL;
+
         return json(200, data);
     }
 
@@ -484,6 +485,7 @@ async function render(key, width, theme, state) {
         const labelProblems = await frame.evaluate(
             ([trendLabel, rankedLabel]) => {
                 const issues = [];
+
                 for (const [kind, label] of [
                     ['trend', trendLabel],
                     ['ranked', rankedLabel],
@@ -492,9 +494,11 @@ async function render(key, width, theme, state) {
                     const text = [...host.querySelectorAll('text')].find(
                         (el) => el.getAttribute('aria-label') === label,
                     );
+
                     if (!text || !text.textContent.endsWith('…')) {
                         issues.push(kind + ' long label was not fitted');
                     }
+
                     if (
                         !document
                             .getElementById(kind + '-table')
@@ -502,12 +506,16 @@ async function render(key, width, theme, state) {
                     ) {
                         issues.push(kind + ' table lost the full label');
                     }
+
                     const mark = [...host.querySelectorAll('[data-tip]')].find(
                         (el) => el.getAttribute('aria-label')?.includes(label),
                     );
-                    if (!mark)
+
+                    if (!mark) {
                         issues.push(kind + ' chart lost the full mark label');
+                    }
                 }
+
                 return issues;
             },
             [LONG + ' — Week 0', LONG_RANKED_LABEL],
