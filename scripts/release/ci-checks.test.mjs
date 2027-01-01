@@ -533,6 +533,7 @@ test('only the exact GitHub Actions advisory check names are optional', async ()
         },
         { name: 'GitGuardian Security Checks', appSlug: 'gitguardian' },
     ];
+
     for (const check of strictChecks) {
         assert.equal(isIgnoredCheck(check), false, check.name);
         const result = await assertRequiredChecksSucceeded({
