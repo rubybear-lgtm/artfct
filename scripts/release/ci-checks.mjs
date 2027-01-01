@@ -5,6 +5,16 @@
 const RAILWAY_CONTEXT = /^artfct\s*-/i;
 const RAILWAY_NAME = /railway/i;
 const RAILWAY_APPS = new Set(['railway', 'railway-app']);
+// Exact check-run names from the three advisory review workflows. Keep these
+// independent of merge/release readiness, even when a requested review fails
+// or is still running. The app guard keeps unrelated status contexts strict.
+const ADVISORY_REVIEW_CHECK_NAMES = new Set([
+    'Claude advisory provider',
+    'OpenCode advisory provider',
+    'claude-review',
+    'specialist-review',
+    'claude',
+]);
 const MCP_E2E_CHECK_NAME =
     'MCP local end-to-end (Postgres + Worker + hosted OAuth)';
 const RELEASE_CHECK_NAME = 'Release to production';
@@ -21,8 +31,9 @@ export const REQUIRED_CHECK_NAMES = [
 
 /**
  * Railway deploy statuses / PR preview checks are ignored so a production
- * release is not blocked by (or waiting on) Railway itself. Other apps
- * (Workers Builds, GitGuardian, …) are still evaluated when present.
+ * release is not blocked by (or waiting on) Railway itself. The optional
+ * GitHub Actions review jobs are also ignored. Other apps (Workers Builds,
+ * GitGuardian, …) and all other check runs are still evaluated when present.
  *
  * @param {{ name?: string, context?: string, appSlug?: string }} check
  * @returns {boolean}
@@ -31,6 +42,10 @@ export function isIgnoredCheck(check) {
     const name = check.name ?? '';
     const context = check.context ?? '';
     const appSlug = (check.appSlug ?? '').toLowerCase();
+
+    if (appSlug === 'github-actions' && ADVISORY_REVIEW_CHECK_NAMES.has(name)) {
+        return true;
+    }
 
     if (appSlug && RAILWAY_APPS.has(appSlug)) {
         return true;
