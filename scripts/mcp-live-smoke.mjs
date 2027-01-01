@@ -690,6 +690,7 @@ async function assertManyFilePublish(token, session) {
             const label = nonce + ':' + prefix + ':' + i + '\n';
             const size =
                 Math.floor(bytes / count) + (i < bytes % count ? 1 : 0);
+
             return {
                 path: 'data/' + prefix + '-' + i + '.txt',
                 content: label + 'x'.repeat(size - label.length),
@@ -709,6 +710,7 @@ async function assertManyFilePublish(token, session) {
             result.result?.isError !== true,
             name + ' failed: ' + describeResult(result),
         );
+
         return result.result?.structuredContent;
     };
     const checkManifest = async (id, version, files) => {
@@ -722,6 +724,7 @@ async function assertManyFilePublish(token, session) {
         assert(source.content?.text === html, 'Entrypoint changed');
         assert(source.files.length === files.length, 'Wrong manifest size');
         const manifest = new Map(source.files.map((file) => [file.path, file]));
+
         for (const file of files) {
             const stored = manifest.get(file.path);
             assert(
@@ -735,6 +738,7 @@ async function assertManyFilePublish(token, session) {
     const checkFileBytes = async (id, version, file) => {
         const parts = [];
         let offset = 0;
+
         do {
             const source = await call('read_artifact', {
                 id,
@@ -750,6 +754,7 @@ async function assertManyFilePublish(token, session) {
             assert(next == null || next > offset, 'Source pagination did not advance');
             offset = next;
         } while (offset != null);
+
         assert(parts.join('') === file.content, 'Wrong uploaded bytes: ' + file.path);
     };
 
@@ -790,6 +795,7 @@ async function assertManyFilePublish(token, session) {
         listed.artifacts.filter((artifact) => artifact.title === title).length === 1,
         'Create/patch did not retain a single artifact',
     );
+
     return { createMs, patchMs, files: [74, 18], bytes: [923303, 99294] };
 }
 
