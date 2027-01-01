@@ -479,6 +479,75 @@ test('a skipped required check still fails the gate', async () => {
     assert.deepEqual(result.failed, ['Pest (browser)']);
 });
 
+test('requested agent reviews never block the production CI gate', async () => {
+    const advisoryChecks = [
+        {
+            name: 'Claude advisory provider',
+            status: 'in_progress',
+            conclusion: null,
+        },
+        {
+            name: 'OpenCode advisory provider',
+            status: 'queued',
+            conclusion: null,
+        },
+        { name: 'claude-review', status: 'completed', conclusion: 'failure' },
+        {
+            name: 'specialist-review',
+            status: 'completed',
+            conclusion: 'timed_out',
+        },
+        { name: 'claude', status: 'completed', conclusion: 'cancelled' },
+    ].map((check) => ({ ...check, appSlug: 'github-actions' }));
+
+    const result = await assertRequiredChecksSucceeded({
+        sha: 'abc',
+        sleep: async () => assert.fail('advisory checks must not wait'),
+        listCheckRuns: async () => [
+            ...passingRequiredChecks(),
+            ...advisoryChecks,
+        ],
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(
+        result.checks,
+        passingRequiredChecks().map(({ name, conclusion }) => ({
+            name,
+            conclusion,
+        })),
+    );
+});
+
+test('only the exact GitHub Actions advisory check names are optional', async () => {
+    const strictChecks = [
+        { name: 'specialist-review', appSlug: 'gitguardian' },
+        {
+            name: 'claude-review additional security gate',
+            appSlug: 'github-actions',
+        },
+        { name: 'specialist-review' },
+        {
+            name: 'Workers Builds: artfct-engine',
+            appSlug: 'cloudflare-workers-and-pages',
+        },
+        { name: 'GitGuardian Security Checks', appSlug: 'gitguardian' },
+    ];
+    for (const check of strictChecks) {
+        assert.equal(isIgnoredCheck(check), false, check.name);
+        const result = await assertRequiredChecksSucceeded({
+            sha: 'abc',
+            sleep: async () => {},
+            listCheckRuns: async () => [
+                ...passingRequiredChecks(),
+                { ...check, status: 'completed', conclusion: 'failure' },
+            ],
+        });
+        assert.equal(result.ok, false);
+        assert.deepEqual(result.failed, [check.name]);
+    }
+});
+
 test('a non-required job that failed still fails the gate', async () => {
     const result = await assertRequiredChecksSucceeded({
         sha: 'abc',
