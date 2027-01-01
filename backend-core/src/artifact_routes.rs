@@ -272,6 +272,8 @@ struct VersionCompletionRow {
     expires_at: Option<String>,
     handoff_fence_json: Option<String>,
     title: Option<String>,
+    expected_sharing: Option<String>,
+    expected_title: Option<String>,
 }
 
 async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
@@ -960,8 +962,8 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         );
         let completion_sql = pick_sql(
             dialect,
-            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
-            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title, v.expected_sharing AS expected_sharing, v.expected_title AS expected_title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title, v.expected_sharing AS expected_sharing, v.expected_title AS expected_title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
         let target_count = targets.len();
         let mut promoted_handoff_version: Option<u64> = None;
@@ -1004,6 +1006,23 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     any_progressed = true;
                     continue;
                 }
+                // The target snapshot was loaded before taking the artifact
+                // lock. A sibling may have expired it (including a public
+                // confirmation refusal) while this upload waited. Even if
+                // all files now exist, never promote an expired reservation.
+                if upload_expired(completion.expires_at.as_deref(), Utc::now()) {
+                    stale_cleanups.push(PendingCleanup {
+                        version_id: version_id.to_string(),
+                        manifest: target.manifest.clone(),
+                        guard: PendingCleanupGuard::Expired,
+                    });
+                    stale_conflict = Some(json_error(
+                        ErrorCode::ArtifactNotFound,
+                        "Artifact upload expired.",
+                        404,
+                    )?);
+                    continue;
+                }
                 let expected_base = completion
                     .expected_base_version
                     .and_then(|value| u32::try_from(value).ok());
@@ -1021,7 +1040,21 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 }
                 if completion.expected > 0 && completion.present >= completion.expected {
                     let version = target.version.unwrap_or(1).max(1) as u32;
-                    let mut statements = version_routes::promotion_statements(
+                    let mut statements = version_routes::public_overwrite_transaction_guard(
+                        &target.row_id,
+                        &now,
+                        completion.expected_sharing.as_deref(),
+                        completion.expected_title.as_deref(),
+                        events::regulated_mode_enabled(env),
+                    );
+                    if let Some(condition) = version_routes::cross_org_write_guard(same_org) {
+                        statements.push(version_routes::cross_org_guard_statement(
+                            &target.row_id,
+                            &now,
+                            condition,
+                        ));
+                    }
+                    statements.extend(version_routes::promotion_statements(
                         &target.row_id,
                         version_id,
                         version,
@@ -1029,7 +1062,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                         &now,
                         !same_org,
                         expected_base,
-                    );
+                    ));
                     if let Some(raw_fence) = completion.handoff_fence_json.as_deref() {
                         if let Ok(fence) =
                             serde_json::from_str::<crate::handoff_routes::HandoffFence>(raw_fence)
@@ -1108,6 +1141,44 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     ));
                     if let Err(error) = storage.execute_batch(statements).await {
                         let message = error.to_string();
+                        if version_routes::is_public_overwrite_guard_violation(&message)
+                            || version_routes::is_cross_org_guard_violation(&message)
+                        {
+                            // Permanently expire the refused pending version before
+                            // releasing the artifact lock. A sibling PUT must not
+                            // promote it later if the public audience changes again.
+                            database
+                                .execute(
+                                    SqlStatement::new(
+                                        "UPDATE artifact_versions SET expires_at = ? WHERE id = ? AND expires_at IS NOT NULL",
+                                    )
+                                    .bind_str(&now)
+                                    .bind_str(version_id),
+                                )
+                                .await?;
+                            stale_cleanups.push(PendingCleanup {
+                                version_id: version_id.to_string(),
+                                manifest: target.manifest.clone(),
+                                guard: PendingCleanupGuard::Expired,
+                            });
+                            stale_conflict = Some(
+                                if version_routes::is_public_overwrite_guard_violation(&message) {
+                                    version_routes::public_overwrite_commit_refusal(
+                                        env,
+                                        &credential.org_id,
+                                        artifact_id,
+                                        &target.row_id,
+                                        &viewer,
+                                        completion.expected_sharing.as_deref(),
+                                        completion.expected_title.as_deref(),
+                                    )
+                                    .await?
+                                } else {
+                                    json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404)?
+                                },
+                            );
+                            continue;
+                        }
                         if crate::handoff_routes::is_handoff_fence_guard_violation(&message) {
                             stale_cleanups.push(PendingCleanup {
                                 version_id: version_id.to_string(),
@@ -1169,6 +1240,20 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             match run_pending_cleanups(&storage, &stale_cleanups, &row.row_id).await? {
                 PendingCleanupOutcome::Contention => {
                     release_result.map_err(|error| EngineError::new(error.to_string()))?;
+                    // The refused upload is already permanently expired.
+                    // Do not hide its approval conflict behind cleanup
+                    // contention and instruct callers to retry the write.
+                    if let Some(response) = conflict {
+                        let public_refusal = serde_json::from_slice::<Value>(&response.body)
+                            .ok()
+                            .is_some_and(|body| {
+                                body["error"]["details"]["reason"]
+                                    == "public_overwrite_requires_confirmation"
+                            });
+                        if public_refusal {
+                            return Ok(response);
+                        }
+                    }
                     return retryable_contention_response();
                 }
                 PendingCleanupOutcome::Cleaned => {}

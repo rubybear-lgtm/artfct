@@ -35,7 +35,7 @@ function versioningBrowserUser(string $teamName = 'Version Users', string $email
     return [$team, $owner];
 }
 
-function seedVersionedConsoleArtifact(Team $team, User $owner, string $artifactId, bool $revoked): void
+function seedVersionedConsoleArtifact(Team $team, User $owner, string $artifactId, bool $revoked, string $sharing = 'team'): void
 {
     /** @var FakeArtifactDirectory $directory */
     $directory = app(ArtifactDirectory::class);
@@ -43,6 +43,7 @@ function seedVersionedConsoleArtifact(Team $team, User $owner, string $artifactI
         'id' => $artifactId,
         'org_id' => $team->slug,
         'user_id' => $owner->id,
+        'sharing' => $sharing,
         'title' => 'Browser version history',
         'description' => 'Seeded for the console version-history browser tests.',
         'content_hash' => str_repeat('c', 64),
@@ -162,4 +163,22 @@ test('a_restore_conflict_preserves_history_and_explains_the_retry', function () 
     $history = $directory->listVersions($team->slug, BROWSER_VERSIONED_ARTIFACT_ID);
     expect($history['current_version'])->toBe(3)
         ->and($history['versions'])->toHaveCount(3);
+});
+
+test('restoring a public version displays its public audience and submits explicit confirmation', function () {
+    [$team, $owner] = versioningBrowserUser('Public Restore Users', 'public-restore@example.com');
+    seedVersionedConsoleArtifact($team, $owner, BROWSER_VERSIONED_ARTIFACT_ID, revoked: false, sharing: 'public');
+    test()->actingAs($owner);
+
+    visit('/settings/teams/'.$team->slug.'/console/artifacts/'.BROWSER_VERSIONED_ARTIFACT_ID.'/versions')
+        ->assertSee('This artifact is public')
+        ->assertSee('visible to anyone with the link')
+        ->assertSee('Restore publicly')
+        ->click('@version-restore-1')
+        ->assertSee('Version 4')
+        ->assertSee('Restored from version 1')
+        ->assertNoJavaScriptErrors();
+
+    $history = app(ArtifactDirectory::class)->listVersions($team->slug, BROWSER_VERSIONED_ARTIFACT_ID);
+    expect($history['current_version'])->toBe(4);
 });

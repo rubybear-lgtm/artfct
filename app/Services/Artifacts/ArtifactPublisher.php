@@ -148,6 +148,9 @@ final class ArtifactPublisher
             // A new version keeps the artifact's existing sharing, so those
             // fields are deliberately absent from a version request.
             if ($versionPublish) {
+                // A stale Worker still honors this legacy flag. New Workers
+                // ignore it and enforce public confirmation unconditionally.
+                $payload['require_public_confirmation'] = true;
                 if ($command->baseVersion !== null) {
                     $payload['base_version'] = $command->baseVersion;
                 }
@@ -301,7 +304,7 @@ final class ArtifactPublisher
                 ], $artifactIdInput);
             }
             if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
-                $this->fail($command, 'public_overwrite_requires_confirmation', (string) ($created->json('error.message') ?? 'Updating a live public artifact requires expected_sharing: "public".'), false, 'get_artifact', $details, $artifactIdInput);
+                $this->fail($command, 'public_overwrite_requires_confirmation', PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, false, 'get_artifact', $details, $artifactIdInput);
             }
             $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $artifactIdInput);
         }
@@ -487,7 +490,7 @@ final class ArtifactPublisher
                         continue;
                     }
 
-                    if ($this->isStaleBaseResponse($response)) {
+                    if ($this->isDefinitiveWriteRefusal($response)) {
                         $this->failUploadTerminalResponse($response, $command, $createdId, $createdVersion, $referenceId);
                     }
 
@@ -541,10 +544,12 @@ final class ArtifactPublisher
         return ($deadline - hrtime(true)) / 1_000_000_000;
     }
 
-    /** Whether a failed upload carries the stale-base verdict for this publish. */
-    private function isStaleBaseResponse(Response $response): bool
+    /** Prioritize the actual refusal over sibling PUTs observing the discarded version. */
+    private function isDefinitiveWriteRefusal(Response $response): bool
     {
-        return $response->status() === 409 && $response->json('error.code') === 'stale_base';
+        return $response->status() === 409
+            && ($response->json('error.code') === 'stale_base'
+                || $response->json('error.details.reason') === 'public_overwrite_requires_confirmation');
     }
 
     /**
@@ -559,6 +564,9 @@ final class ArtifactPublisher
         if ($command->artifactId !== null && $response->status() === 409) {
             $errorCode = $response->json('error.code');
             $details = is_array($response->json('error.details')) ? $response->json('error.details') : [];
+            if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
+                $this->fail($command, 'public_overwrite_requires_confirmation', PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, false, 'get_artifact', $details, $command->artifactId);
+            }
             if ($errorCode === 'stale_base') {
                 $liveVersion = (int) ($details['live_version'] ?? 0);
                 if ($command->baseVersion !== null) {

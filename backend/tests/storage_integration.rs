@@ -6278,6 +6278,121 @@ async fn public_overwrite_without_expected_sharing_fails_closed() -> Result<(), 
     Ok(())
 }
 
+/// A sharing change does not increment base_version. The final PUT must
+/// refuse to promote a version reserved without public confirmation.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn pending_version_cannot_promote_after_sharing_becomes_public() -> Result<(), Box<dyn Error>>
+{
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let first = format!("<p>team-v1</p>{}", uuid::Uuid::new_v4());
+    let (id, _) = create_and_upload_payload(
+        &context,
+        &client,
+        first.as_bytes(),
+        permanent_payload_with_tier(first.as_bytes(), json!({}), "secure"),
+    )
+    .await?;
+    let second = format!("<p>unconfirmed-v2</p>{}", uuid::Uuid::new_v4());
+    let mut payload = version_payload(second.as_bytes(), json!({}));
+    payload.as_object_mut().unwrap().remove("expected_sharing");
+    payload["base_version"] = json!(1);
+    let (status, reserved) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{reserved}");
+    assert_eq!(reserved["version"], 2);
+    assert_eq!(reserved["missing_files"].as_array().map(Vec::len), Some(1));
+
+    let (status, sharing) = patch_sharing_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        json!({"sharing":"public"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sharing}");
+    let versions = version_list(&context, &client, &id).await?;
+    assert_eq!(versions["current_version"], 1);
+
+    let hash = sha256(second.as_bytes());
+    let put = || {
+        client
+            .put(format!(
+                "{}/v1/artifacts/{id}/files/{hash}?version=2",
+                context.base
+            ))
+            .bearer_auth(&context.token)
+            .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(second.clone().into_bytes())
+    };
+    let refusal = put().send().await?;
+    assert_eq!(refusal.status(), reqwest::StatusCode::CONFLICT);
+    let refusal: Value = refusal.json().await?;
+    assert_eq!(
+        refusal["error"]["details"]["reason"], "public_overwrite_requires_confirmation",
+        "{refusal}"
+    );
+    let versions = version_list(&context, &client, &id).await?;
+    assert_eq!(versions["current_version"], 1);
+    assert_eq!(versions["versions"].as_array().map(Vec::len), Some(1));
+    let versions_in_storage = d1_row(
+        &context,
+        &format!("SELECT COUNT(*) AS total FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE a.id = '{id}'"),
+    )?;
+    assert_eq!(
+        versions_in_storage["total"], 1,
+        "refused reservation was not cleaned up"
+    );
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["content"], first);
+
+    // Even moving the audience back to team cannot revive the refused PUT.
+    let (status, sharing) = patch_sharing_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        json!({"sharing":"team"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sharing}");
+    let stale_retry = put().send().await?;
+    assert_eq!(stale_retry.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // A fresh, explicitly approved public write still succeeds.
+    let (status, sharing) = patch_sharing_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        json!({"sharing":"public"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sharing}");
+    let approved = format!("<p>approved-public</p>{}", uuid::Uuid::new_v4());
+    let mut approved_payload = version_payload(approved.as_bytes(), json!({}));
+    approved_payload["base_version"] = json!(1);
+    let (status, reserved) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&approved_payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{reserved}");
+    upload_version_file(&context, &client, &id, approved.as_bytes()).await?;
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["content"], approved);
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires an isolated local Wrangler Worker"]
 async fn concurrent_edits_of_one_version_publish_once() -> Result<(), Box<dyn Error>> {

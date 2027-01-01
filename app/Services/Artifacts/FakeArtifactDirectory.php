@@ -347,6 +347,13 @@ class FakeArtifactDirectory implements ArtifactDirectory
             return ['status' => 'unchanged', 'version' => $version];
         }
 
+        $artifact = $this->getArtifact($orgSlug, $artifactId);
+        if (($artifact['sharing'] ?? null) === 'public'
+            && ($expectedSharing !== 'public'
+                || ($expectedTitle !== null && $expectedTitle !== ($artifact['title'] ?? '')))) {
+            return ['status' => 'public_confirmation_required', 'version' => null];
+        }
+
         // Restoring republishes the past version's content as a new version,
         // exactly as the Worker does: history stays append-only.
         $next = (int) $history['current_version'] + 1;

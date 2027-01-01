@@ -2086,7 +2086,8 @@
           "mode": { "type": "string", "enum": ["replace", "patch"], "description": "Defaults to replace. Patch merges manifest files into the live version and deletes paths in remove." },
           "remove": { "type": "array", "maxItems": 500, "items": { "type": "string", "maxLength": 255 }, "description": "Relative paths to remove when mode is patch." },
           "expected_sharing": { "type": "string", "enum": ["private", "team", "public"], "description": "Required to match \"public\" when overwriting a live public artifact." },
-          "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing on a live public artifact." }
+          "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing on a live public artifact." },
+          "require_public_confirmation": { "type": "boolean", "deprecated": true, "description": "Legacy compatibility only. The current Worker always enforces public confirmation; false does not disable it." }
         }
       },
       "ArtifactSourceFile": {
@@ -2141,7 +2142,8 @@
           },
           "provenance": { "type": "object" },
           "expected_sharing": { "type": "string", "enum": ["private", "team", "public"], "description": "Required to match \"public\" when editing a live public artifact." },
-          "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing on a live public artifact." }
+          "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing on a live public artifact." },
+          "require_public_confirmation": { "type": "boolean", "deprecated": true, "description": "Legacy compatibility only. The current Worker always enforces public confirmation; false does not disable it." }
         }
       },
       "ArtifactEditResponse": {

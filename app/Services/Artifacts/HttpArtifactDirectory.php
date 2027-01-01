@@ -282,7 +282,9 @@ final class HttpArtifactDirectory implements ArtifactDirectory
         return match ($response->status()) {
             403 => ['status' => 'forbidden', 'version' => null],
             404 => ['status' => 'not_found', 'version' => null],
-            409 => ['status' => 'conflict', 'version' => null],
+            409 => ['status' => $response->json('error.details.reason') === 'public_overwrite_requires_confirmation'
+                ? 'public_confirmation_required'
+                : 'conflict', 'version' => null],
             default => throw new HttpResponseException(response()->json(['error' => 'Artifact service error'], 502)),
         };
     }

@@ -24,6 +24,8 @@ interface Props {
     artifactId: string;
     title: string | null;
     currentVersion: number;
+    sharing: 'private' | 'team' | 'public' | null;
+    expectedTitle: string | null;
     versions: VersionRow[];
 }
 
@@ -41,6 +43,8 @@ export default function ArtifactVersions({
     artifactId,
     title,
     currentVersion,
+    sharing,
+    expectedTitle,
     versions,
 }: Props) {
     // The console's own open route, addressed at one version: it authorizes the
@@ -65,6 +69,12 @@ export default function ArtifactVersions({
                         {versionCountLabel(versions.length)}. Version{' '}
                         {currentVersion} is current.
                     </p>
+                    {sharing === 'public' && (
+                        <p className="mt-2 text-sm font-medium text-muted-foreground">
+                            This artifact is public. Restoring a version makes
+                            its content visible to anyone with the link.
+                        </p>
+                    )}
                     <Link
                         href={consoleRoutes.index.url({ team: team.slug })}
                         className="mt-3 inline-block text-sm font-medium text-primary hover:underline"
@@ -153,14 +163,39 @@ export default function ArtifactVersions({
                                                 method="post"
                                             >
                                                 {({ processing }) => (
-                                                    <Button
-                                                        type="submit"
-                                                        size="sm"
-                                                        disabled={processing}
-                                                        data-testid={`version-restore-${version.number}`}
-                                                    >
-                                                        Restore
-                                                    </Button>
+                                                    <>
+                                                        {sharing !== null && (
+                                                            <input
+                                                                type="hidden"
+                                                                name="expected_sharing"
+                                                                value={sharing}
+                                                            />
+                                                        )}
+                                                        {sharing === 'public' &&
+                                                            expectedTitle !==
+                                                                null && (
+                                                                <input
+                                                                    type="hidden"
+                                                                    name="expected_title"
+                                                                    value={
+                                                                        expectedTitle
+                                                                    }
+                                                                />
+                                                            )}
+                                                        <Button
+                                                            type="submit"
+                                                            size="sm"
+                                                            disabled={
+                                                                processing
+                                                            }
+                                                            data-testid={`version-restore-${version.number}`}
+                                                        >
+                                                            {sharing ===
+                                                            'public'
+                                                                ? 'Restore publicly'
+                                                                : 'Restore'}
+                                                        </Button>
+                                                    </>
                                                 )}
                                             </Form>
                                         )}

@@ -48,6 +48,7 @@ final class ArtifactVersionController extends Controller
 
         abort_if($history === null, 404);
 
+        $artifact = $artifacts->getArtifact($team->slug, $artifactId);
         $memberNames = $this->memberNames($team);
         $versions = collect($history['versions'])
             ->map(fn (array $version): array => [
@@ -65,9 +66,12 @@ final class ArtifactVersionController extends Controller
         return Inertia::render('console/artifact-versions', [
             'team' => ['slug' => $team->slug, 'name' => $team->name],
             'artifactId' => $artifactId,
-            // The newest version names the artifact, matching the console list.
-            'title' => $versions[0]['title'] ?? null,
+            // The page heading and the submitted public confirmation must
+            // describe the same metadata snapshot, even if the history moved.
+            'title' => $artifact['title'] ?? ($versions[0]['title'] ?? null),
             'currentVersion' => $history['current_version'],
+            'sharing' => $artifact['sharing'] ?? null,
+            'expectedTitle' => $artifact['title'] ?? null,
             'versions' => $versions,
         ]);
     }
@@ -86,19 +90,25 @@ final class ArtifactVersionController extends Controller
         abort_unless(ArtifactIdShape::isPermanent($artifactId), 404);
         abort_unless($version >= 1, 404);
 
-        $artifact = $artifacts->getArtifact($team->slug, $artifactId);
+        // The form carries the audience and title the person saw. Never mint
+        // a new public confirmation from a metadata read at mutation time.
+        $confirmed = $request->validate([
+            'expected_sharing' => ['nullable', 'string', 'in:private,team,public'],
+            'expected_title' => ['nullable', 'string', 'max:200'],
+        ]);
         $result = $artifacts->restoreVersion(
             $team->slug,
             $artifactId,
             $version,
-            is_string($artifact['sharing'] ?? null) ? $artifact['sharing'] : null,
-            is_string($artifact['title'] ?? null) ? $artifact['title'] : null,
+            $confirmed['expected_sharing'] ?? null,
+            $confirmed['expected_title'] ?? null,
         );
 
         return match ($result['status']) {
             'restored' => $this->restored($request, $team, $artifactId, $version),
             'unchanged' => $this->redirectToHistory($team, $artifactId, 'That version is already current.', 'success'),
             'forbidden' => $this->redirectToHistory($team, $artifactId, 'Only the owner can restore this artifact.', 'error'),
+            'public_confirmation_required' => $this->redirectToHistory($team, $artifactId, 'The artifact is public or its title changed. Check the current page and audience before restoring.', 'error'),
             'conflict' => $this->redirectToHistory($team, $artifactId, 'Someone else published a version at the same moment. Try again.', 'error'),
             'not_found' => $this->redirectToHistory($team, $artifactId, 'That version was not found.', 'error'),
         };
