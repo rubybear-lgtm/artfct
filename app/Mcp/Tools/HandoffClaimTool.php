@@ -32,6 +32,18 @@ final class HandoffClaimTool extends HandoffTool
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['data:write'],
             'compatibility' => 'stable',
+            'examples' => [
+                [
+                    'description' => 'Claim an open handoff with a five-minute lease.',
+                    'arguments' => [
+                        'board_id' => 'abc123def456x',
+                        'doc_id' => 'handoff-1',
+                        'if_version' => 1,
+                        'lease_seconds' => 300,
+                        'idempotency_key' => 'claim-1',
+                    ],
+                ],
+            ],
         ],
     ];
 

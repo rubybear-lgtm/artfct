@@ -32,6 +32,20 @@ final class HandoffCompleteTool extends HandoffTool
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['data:write'],
             'compatibility' => 'stable',
+            'examples' => [
+                [
+                    'description' => 'Complete a claimed handoff with an approved verdict.',
+                    'arguments' => [
+                        'board_id' => 'abc123def456x',
+                        'doc_id' => 'handoff-1',
+                        'claim_id' => 'claim-1',
+                        'if_version' => 3,
+                        'verdict' => 'approved',
+                        'summary' => 'Reviewed and approved.',
+                        'idempotency_key' => 'complete-handoff-1-v3',
+                    ],
+                ],
+            ],
         ],
     ];
 

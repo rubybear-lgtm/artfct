@@ -32,6 +32,18 @@ final class HandoffReleaseTool extends HandoffTool
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['data:write'],
             'compatibility' => 'stable',
+            'examples' => [
+                [
+                    'description' => 'Release a claim without completing the handoff.',
+                    'arguments' => [
+                        'board_id' => 'abc123def456x',
+                        'doc_id' => 'handoff-1',
+                        'claim_id' => 'claim-1',
+                        'if_version' => 2,
+                        'idempotency_key' => 'release-handoff-1-v2',
+                    ],
+                ],
+            ],
         ],
     ];
 

@@ -32,6 +32,19 @@ final class HandoffRenewTool extends HandoffTool
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['data:write'],
             'compatibility' => 'stable',
+            'examples' => [
+                [
+                    'description' => 'Renew a claim lease before it expires.',
+                    'arguments' => [
+                        'board_id' => 'abc123def456x',
+                        'doc_id' => 'handoff-1',
+                        'claim_id' => 'claim-1',
+                        'if_version' => 2,
+                        'lease_seconds' => 600,
+                        'idempotency_key' => 'renew-handoff-1-v2',
+                    ],
+                ],
+            ],
         ],
     ];
 

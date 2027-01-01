@@ -32,6 +32,21 @@ final class HandoffOpenTool extends HandoffTool
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['data:write'],
             'compatibility' => 'stable',
+            'examples' => [
+                [
+                    'description' => 'Open a review handoff for a draft artifact.',
+                    'arguments' => [
+                        'board_id' => 'abc123def456x',
+                        'doc_id' => 'handoff-1',
+                        'kind' => 'review',
+                        'target_artifact_id' => 'abc123def789y',
+                        'target_version' => 2,
+                        'assignee' => 'claude',
+                        'summary' => 'Please review the release notes draft.',
+                        'idempotency_key' => 'open-handoff-1-v1',
+                    ],
+                ],
+            ],
         ],
     ];
 
