@@ -427,7 +427,7 @@ test('a transient Worker create failure preserves diagnostic metadata on a templ
     releaseTemplates($team);
     $token = pullToken($team, ['artifacts:deploy', 'artifacts:read', 'data:read', 'data:write']);
     config(['services.worker.base_url' => 'https://worker.test']);
-    app()->bind(UsageContract::class, FakeUsage::class);
+    app()->bind(\App\Services\Billing\UsageContract::class, FakeUsage::class);
     Http::fake(['worker.test/v1/artifacts' => Http::response(['error' => ['code' => 'internal_error']], 500)]);
 
     test()->withToken($token)->postJson('/mcp', [

@@ -440,6 +440,9 @@ mod worker_adapter {
                     })
             })
             .map(str::to_owned);
+        if let Some(reference_id) = reference_id.as_deref() {
+            worker::console_log!("artifact write started reference_id={}", reference_id);
+        }
         let worker_env = WorkerEnv {
             env: &env,
             db: D1SqlDb(env.d1("ARTIFACTS_DB")?),
@@ -448,14 +451,12 @@ mod worker_adapter {
             events: WorkerEventSink::new(&ctx),
         };
         let response = artfct_backend_core::handle_request(engine_req, &worker_env).await;
-        if response.status >= 400 {
-            if let Some(reference_id) = reference_id {
-                worker::console_log!(
-                    "artifact write rejected reference_id={} status={}",
-                    reference_id,
-                    response.status
-                );
-            }
+        if let Some(reference_id) = reference_id {
+            worker::console_log!(
+                "artifact write completed reference_id={} status={}",
+                reference_id,
+                response.status
+            );
         }
         if worker_env.events.outbox_dirty.load(Ordering::Relaxed) {
             if let (Ok(url), Ok(secret), Ok(d1)) = (
