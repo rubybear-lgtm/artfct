@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ArtifactReviewController;
 use App\Http\Controllers\ArtifactViewerController;
 use App\Http\Controllers\BlogController;
 use App\Http\Controllers\ConnectController;
@@ -144,6 +145,16 @@ Route::middleware('auth')->group(function () {
     Route::get('a/{artifactId}/download', [ArtifactViewerController::class, 'download'])->name('artifacts.download');
     Route::get('a/{artifactId}/download.html', [ArtifactViewerController::class, 'downloadHtml'])->name('artifacts.download.html');
     Route::get('a/{artifactId}/download-handoff.zip', [ArtifactViewerController::class, 'downloadHandoff'])->name('artifacts.download.handoff');
+
+    // The review page (RUB-714). Sign-off is the only write here that a person
+    // makes as themselves; no MCP, API or org-token route reaches these.
+    Route::get('a/{artifactId}/review', [ArtifactReviewController::class, 'show'])->name('artifacts.review');
+    Route::post('a/{artifactId}/review', [ArtifactReviewController::class, 'start'])->name('artifacts.review.start');
+    Route::post('a/{artifactId}/review/seats', [ArtifactReviewController::class, 'storeSeat'])->name('artifacts.review.seats.store');
+    Route::delete('a/{artifactId}/review/seats/{seatId}', [ArtifactReviewController::class, 'removeSeat'])->whereNumber('seatId')->name('artifacts.review.seats.remove');
+    Route::post('a/{artifactId}/review/seats/{seatId}/reset', [ArtifactReviewController::class, 'resetSeat'])->whereNumber('seatId')->name('artifacts.review.seats.reset');
+    Route::post('a/{artifactId}/review/comments', [ArtifactReviewController::class, 'storeComment'])->middleware('throttle:artifact-comment-store')->name('artifacts.review.comments.store');
+    Route::post('a/{artifactId}/review/approve', [ArtifactReviewController::class, 'approve'])->name('artifacts.review.approve');
 });
 
 // ── identity (spec 06) ──────────────────────────────────────────────────────

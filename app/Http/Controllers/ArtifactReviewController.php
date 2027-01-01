@@ -1,0 +1,191 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Contracts\ArtifactContentSource;
+use App\Models\ArtifactComment;
+use App\Models\Review;
+use App\Models\Team;
+use App\Models\User;
+use App\Services\Artifacts\ArtifactIdShape;
+use App\Services\Artifacts\SignedInArtifactLookup;
+use App\Services\Reviews\ArtifactSnapshot;
+use App\Services\Reviews\ReviewActor;
+use App\Services\Reviews\ReviewException;
+use App\Services\Reviews\ReviewPageProps;
+use App\Services\Reviews\ReviewService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
+
+/**
+ * The review page (RUB-714), reached from an artifact's page by signed-in team
+ * members who can open that artifact. Every rule is in ReviewService; this
+ * resolves access the way the artifact viewer does, then hands over.
+ */
+final class ArtifactReviewController extends Controller
+{
+    public function __construct(
+        private readonly ReviewService $reviews,
+        private readonly SignedInArtifactLookup $lookup,
+        private readonly ReviewPageProps $pageProps,
+    ) {}
+
+    public function show(Request $request, string $artifactId, ArtifactContentSource $content): InertiaResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+        $snapshot = $this->snapshot($artifactId, $artifact);
+        $actor = $this->actor($user);
+
+        try {
+            $review = $this->reviews->findForArtifact($team, $actor, $artifactId);
+        } catch (ReviewException) {
+            $review = null;
+        }
+
+        $html = $content->fetch($team->slug, $artifactId)['html'] ?? null;
+
+        return Inertia::render('artifacts/review', $this->pageProps->build($team, $user, $actor, $snapshot, $artifact, $html, $review));
+    }
+
+    public function start(Request $request, string $artifactId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+        $validated = $request->validate([
+            'question' => ['required', 'string', 'max:'.ReviewService::MAX_QUESTION_LENGTH],
+            'seats' => ['required', 'array', 'min:1', 'max:'.ReviewService::MAX_SEATS],
+            'seats.*' => ['required', 'string', 'max:'.ReviewService::MAX_SEAT_LABEL_LENGTH],
+        ]);
+
+        return $this->act($artifactId, fn () => $this->reviews->start(
+            $team,
+            $this->actor($user),
+            $this->snapshot($artifactId, $artifact),
+            $validated['question'],
+            array_values($validated['seats']),
+            (string) Str::uuid(),
+        ));
+    }
+
+    public function storeSeat(Request $request, string $artifactId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+        $validated = $request->validate(['label' => ['required', 'string', 'max:'.ReviewService::MAX_SEAT_LABEL_LENGTH]]);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $validated): void {
+            $this->reviews->addSeat($this->currentReview($team, $user, $artifactId), $this->actor($user), $this->snapshot($artifactId, $artifact), $validated['label']);
+        });
+    }
+
+    public function removeSeat(Request $request, string $artifactId, int $seatId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $seatId): void {
+            $this->reviews->removeSeat($this->currentReview($team, $user, $artifactId), $this->actor($user), $this->snapshot($artifactId, $artifact), $seatId);
+        });
+    }
+
+    public function resetSeat(Request $request, string $artifactId, int $seatId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $seatId): void {
+            $this->reviews->resetSeat($this->currentReview($team, $user, $artifactId), $this->actor($user), $this->snapshot($artifactId, $artifact), $seatId);
+        });
+    }
+
+    public function storeComment(Request $request, string $artifactId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:'.ArtifactComment::MAX_BODY_LENGTH],
+            'request_changes' => ['sometimes', 'boolean'],
+        ]);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $validated): void {
+            $this->reviews->commentOnPage(
+                $this->currentReview($team, $user, $artifactId),
+                $this->actor($user),
+                $this->snapshot($artifactId, $artifact),
+                $validated['body'],
+                (bool) ($validated['request_changes'] ?? false),
+            );
+        });
+    }
+
+    public function approve(Request $request, string $artifactId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId): void {
+            $this->reviews->signOff(
+                $this->currentReview($team, $user, $artifactId),
+                $this->actor($user, signedInBrowser: true),
+                $this->snapshot($artifactId, $artifact),
+            );
+        });
+    }
+
+    /**
+     * The signed-in member and the artifact they may open, or a 404. The same
+     * rule the artifact viewer uses: a team they are not in is never asked.
+     *
+     * @return array{0: User, 1: Team, 2: array<string, mixed>}
+     */
+    private function member(Request $request, string $artifactId): array
+    {
+        abort_unless(ArtifactIdShape::isPermanent($artifactId), 404);
+
+        /** @var User $user */
+        $user = $request->user();
+        $found = $this->lookup->find($user, $artifactId);
+
+        abort_if($found === null, 404);
+
+        [$team, $artifact] = $found;
+        Gate::authorize('view', $team);
+
+        return [$user, $team, $artifact];
+    }
+
+    private function currentReview(Team $team, User $user, string $artifactId): Review
+    {
+        return $this->reviews->findForArtifact($team, $this->actor($user), $artifactId);
+    }
+
+    /** @param  array<string, mixed>  $artifact */
+    private function snapshot(string $artifactId, array $artifact): ArtifactSnapshot
+    {
+        return new ArtifactSnapshot(
+            artifactId: $artifactId,
+            version: (int) ($artifact['version'] ?? 1),
+            title: $artifact['title'] ?? null,
+        );
+    }
+
+    private function actor(User $user, bool $signedInBrowser = false): ReviewActor
+    {
+        return new ReviewActor(
+            userId: $user->id,
+            actorId: "user:{$user->id}",
+            clientName: null,
+            signedInBrowser: $signedInBrowser,
+        );
+    }
+
+    /** Runs a rule and returns to the page, with its refusal shown on the page. */
+    private function act(string $artifactId, callable $work): RedirectResponse
+    {
+        try {
+            $work();
+        } catch (ReviewException $exception) {
+            return back()->withErrors(['review' => $exception->getMessage()]);
+        }
+
+        return redirect()->route('artifacts.review', ['artifactId' => $artifactId]);
+    }
+}

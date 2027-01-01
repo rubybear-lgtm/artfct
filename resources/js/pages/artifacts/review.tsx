@@ -1,0 +1,813 @@
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { toast } from 'sonner';
+
+import { AiToolIcon } from '@/components/ai-tool-icon';
+import ArtifactComments from '@/components/artifact-comments';
+import type { ArtifactComment } from '@/components/artifact-comments';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import ViewerLayout from '@/layouts/viewer-layout';
+import { cn } from '@/lib/utils';
+import artifacts from '@/routes/artifacts';
+import review from '@/routes/artifacts/review';
+
+type Tab = 'overview' | 'page' | 'comments';
+
+interface ReviewState {
+    id: string;
+    question: string;
+    state: 'open' | 'closed';
+    outcome: string | null;
+    closingNote: string | null;
+    startedVersion: number;
+    label: 'open' | 'approved' | 'changes_requested' | 'unreviewed';
+    labelNote: string | null;
+    starterName: string | null;
+    isStarter: boolean;
+}
+
+interface Seat {
+    id: number;
+    label: string;
+    joined: boolean;
+    removed: boolean;
+    isAuthor: boolean;
+    app: string | null;
+    saysItIs: string | null;
+    monitoring: string;
+    verdict: {
+        verdict: 'approve' | 'changes' | 'comment';
+        summary: string;
+        version: number;
+        stale: boolean;
+    } | null;
+}
+
+interface PageComment {
+    id: number;
+    body: string;
+    author: string | null;
+    seat: string | null;
+    app: string | null;
+    version: number | null;
+    blocking: boolean;
+    quote: string | null;
+    outdated: boolean;
+    resolved: boolean;
+    created_at: string | null;
+}
+
+interface Activity {
+    type: string;
+    at: string | null;
+    seat: string | null;
+    version: number | null;
+    verdict: string | null;
+    approver: string | null;
+}
+
+interface Props {
+    team: { name: string; slug: string };
+    artifact: {
+        id: string;
+        title: string | null;
+        version: number;
+        versionCount: number;
+    };
+    outline: { level: number; text: string }[];
+    review: ReviewState | null;
+    seats: Seat[];
+    comments: PageComment[];
+    activity: Activity[];
+    signoffs: {
+        name: string | null;
+        version: number;
+        approvedAt: string | null;
+    }[];
+    canManageSeats: boolean;
+    canApprove: boolean;
+    viewerSignedOff: boolean;
+    invites: Record<string, string>;
+}
+
+const LABELS: Record<ReviewState['label'], string> = {
+    open: 'Open',
+    approved: 'Approved',
+    changes_requested: 'Changes requested',
+    unreviewed: 'Not reviewed',
+};
+
+const VERDICTS: Record<string, string> = {
+    approve: 'Approves',
+    changes: 'Requests changes',
+    comment: 'Commented',
+};
+
+const ACTIVITY: Record<string, string> = {
+    'review.started': 'Review started',
+    'review.joined': 'Seat joined',
+    'review.submitted': 'Verdict sent',
+    'review.approved': 'Approved',
+    'review.closed': 'Review closed',
+};
+
+function activityLine(item: Activity): string {
+    const base = ACTIVITY[item.type] ?? item.type;
+
+    if (item.type === 'review.approved') {
+        return `${base} v${item.version}${item.approver ? ` by ${item.approver}` : ''}`;
+    }
+
+    if (item.type === 'review.submitted') {
+        const verdict = item.verdict
+            ? (VERDICTS[item.verdict] ?? item.verdict)
+            : 'Verdict';
+
+        return `${item.seat ?? 'A seat'}: ${verdict.toLowerCase()} on v${item.version}`;
+    }
+
+    return item.seat ? `${base}: ${item.seat}` : base;
+}
+
+function seatStatus(seat: Seat): string {
+    if (seat.removed) {
+        return 'Removed';
+    }
+
+    if (seat.verdict) {
+        const verdict = VERDICTS[seat.verdict.verdict];
+        const stale = seat.verdict.stale ? ' (older version)' : '';
+
+        return `${verdict} on v${seat.verdict.version}${stale}`;
+    }
+
+    return seat.joined ? 'Joined, no verdict yet' : 'Not joined yet';
+}
+
+function copyText(text: string): void {
+    navigator.clipboard.writeText(text).then(
+        () => toast.success('Invite copied. Paste it into another agent.'),
+        () => toast.error('Could not copy the invite.'),
+    );
+}
+
+export default function ArtifactReview({
+    team,
+    artifact,
+    outline,
+    review: current,
+    seats,
+    comments,
+    activity,
+    signoffs,
+    canManageSeats,
+    canApprove,
+    viewerSignedOff,
+    invites,
+}: Props) {
+    const [tab, setTab] = useState<Tab>('overview');
+    const [busy, setBusy] = useState(false);
+    const [body, setBody] = useState('');
+    const [seatLabel, setSeatLabel] = useState('');
+    const [question, setQuestion] = useState('');
+    const [seatLines, setSeatLines] = useState('');
+    const errors = usePage().props.errors as Record<string, string> | undefined;
+    const error =
+        errors?.review ??
+        errors?.body ??
+        errors?.label ??
+        errors?.question ??
+        errors?.seats;
+    const closed = current?.state === 'closed';
+    const inviteIds = Object.keys(invites);
+    const firstOpenInvite =
+        inviteIds.find((id) =>
+            seats.find((seat) => String(seat.id) === id && !seat.joined),
+        ) ?? inviteIds[0];
+    const artifactName = artifact.title ?? 'Untitled artifact';
+    const comment: ArtifactComment[] = comments.map((item) => ({
+        id: item.id,
+        parent_id: null,
+        author: item.author,
+        agent: null,
+        body: item.body,
+        created_at: item.created_at ?? '',
+        resolved: item.resolved,
+        review: {
+            seat: item.seat,
+            app: item.app,
+            version: item.version,
+            blocking: item.blocking,
+            quote: item.quote,
+            outdated: item.outdated,
+        },
+    }));
+
+    const run = (action: () => void) => {
+        setBusy(true);
+        action();
+    };
+    const done = () => setBusy(false);
+
+    const submitComment = (requestChanges: boolean) => {
+        if (body.trim() === '' || busy) {
+            return;
+        }
+
+        run(() =>
+            router.post(
+                review.comments.store.url(artifact.id),
+                { body, request_changes: requestChanges },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => setBody(''),
+                    onFinish: done,
+                },
+            ),
+        );
+    };
+
+    const approve = () =>
+        run(() =>
+            router.post(
+                review.approve.url(artifact.id),
+                {},
+                {
+                    preserveScroll: true,
+                    onSuccess: () =>
+                        toast.success(`Approved v${artifact.version}.`),
+                    onFinish: done,
+                },
+            ),
+        );
+
+    const startReview = (event: FormEvent) => {
+        event.preventDefault();
+        const seatNames = seatLines
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean);
+
+        run(() =>
+            router.post(
+                review.start.url(artifact.id),
+                { question, seats: seatNames },
+                {
+                    preserveScroll: true,
+                    onFinish: done,
+                },
+            ),
+        );
+    };
+
+    const addSeat = (event: FormEvent) => {
+        event.preventDefault();
+
+        if (seatLabel.trim() === '') {
+            return;
+        }
+
+        run(() =>
+            router.post(
+                review.seats.store.url(artifact.id),
+                { label: seatLabel },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => setSeatLabel(''),
+                    onFinish: done,
+                },
+            ),
+        );
+    };
+
+    const removeSeat = (seat: Seat) =>
+        run(() =>
+            router.delete(
+                review.seats.remove.url({
+                    artifactId: artifact.id,
+                    seatId: seat.id,
+                }),
+                {
+                    preserveScroll: true,
+                    onFinish: done,
+                },
+            ),
+        );
+
+    const resetSeat = (seat: Seat) =>
+        run(() =>
+            router.post(
+                review.seats.reset.url({
+                    artifactId: artifact.id,
+                    seatId: seat.id,
+                }),
+                {},
+                {
+                    preserveScroll: true,
+                    onFinish: done,
+                },
+            ),
+        );
+
+    return (
+        <ViewerLayout>
+            <Head title={`Review: ${artifactName}`} />
+            <header className="flex flex-wrap items-center gap-3 border-b border-border bg-background px-4 py-3">
+                <Link
+                    href={artifacts.show.url(artifact.id)}
+                    className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+                >
+                    <ArrowLeft className="size-4" aria-hidden="true" />
+                    Back to artifact
+                </Link>
+                <div className="min-w-0 flex-1">
+                    <p className="truncate text-base font-medium">
+                        {artifactName}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                        {team.name} · v{artifact.version}
+                        {current && ` · ${LABELS[current.label]}`}
+                        {current?.labelNote && ` · ${current.labelNote}`}
+                    </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    {current?.isStarter && firstOpenInvite && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="min-h-11"
+                            onClick={() => copyText(invites[firstOpenInvite])}
+                        >
+                            Copy invite
+                        </Button>
+                    )}
+                    {current && !closed && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="min-h-11"
+                            onClick={() =>
+                                document
+                                    .getElementById('review-composer')
+                                    ?.scrollIntoView({ behavior: 'smooth' })
+                            }
+                        >
+                            Review
+                        </Button>
+                    )}
+                    {current && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="min-h-11"
+                            disabled={!canApprove || busy}
+                            onClick={approve}
+                        >
+                            {viewerSignedOff
+                                ? 'Approved by you'
+                                : `Approve v${artifact.version}`}
+                        </Button>
+                    )}
+                </div>
+            </header>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+                    <main className="min-w-0">
+                        {error && (
+                            <Alert variant="destructive" className="mb-4">
+                                {error}
+                            </Alert>
+                        )}
+
+                        {!current && (
+                            <section
+                                aria-label="Start a review"
+                                className="max-w-xl"
+                            >
+                                <h2 className="text-xl font-normal">
+                                    No review yet
+                                </h2>
+                                <p className="mt-2 text-sm text-muted-foreground">
+                                    Ask the question you want answered, then
+                                    name one seat per reviewer. Each seat gets
+                                    an invite to paste into an agent.
+                                </p>
+                                <form
+                                    className="mt-4 flex flex-col gap-3"
+                                    onSubmit={startReview}
+                                >
+                                    <label className="flex flex-col gap-1 text-sm">
+                                        Question
+                                        <textarea
+                                            value={question}
+                                            onChange={(event) =>
+                                                setQuestion(event.target.value)
+                                            }
+                                            rows={2}
+                                            maxLength={1000}
+                                            className="rounded-md border border-border bg-transparent p-2 text-base"
+                                        />
+                                    </label>
+                                    <label className="flex flex-col gap-1 text-sm">
+                                        Seats, one per line
+                                        <textarea
+                                            value={seatLines}
+                                            onChange={(event) =>
+                                                setSeatLines(event.target.value)
+                                            }
+                                            rows={4}
+                                            className="rounded-md border border-border bg-transparent p-2 text-base"
+                                        />
+                                    </label>
+                                    <Button
+                                        type="submit"
+                                        className="min-h-11 self-start"
+                                        disabled={busy}
+                                    >
+                                        Start review
+                                    </Button>
+                                </form>
+                            </section>
+                        )}
+
+                        {current && tab === 'overview' && (
+                            <section
+                                aria-label="Overview"
+                                className="max-w-2xl"
+                            >
+                                <TabBar tab={tab} onChange={setTab} />
+                                <h2 className="mt-6 text-xl font-normal">
+                                    {current.question}
+                                </h2>
+                                <p className="mt-2 text-sm text-muted-foreground">
+                                    Started by{' '}
+                                    {current.starterName ?? 'a team member'} on
+                                    v{current.startedVersion}.
+                                </p>
+                                {current.labelNote && (
+                                    <p className="mt-2 text-sm">
+                                        {current.labelNote}
+                                    </p>
+                                )}
+                                {closed && (
+                                    <p className="mt-2 text-sm">
+                                        This review is closed
+                                        {current.outcome
+                                            ? `: ${current.outcome}`
+                                            : ''}
+                                        . {current.closingNote}
+                                    </p>
+                                )}
+                                <h3 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                                    Approvals
+                                </h3>
+                                {signoffs.length === 0 ? (
+                                    <p className="mt-2 text-sm">
+                                        No one has approved this page yet.
+                                    </p>
+                                ) : (
+                                    <ul className="mt-2 divide-y divide-border">
+                                        {signoffs.map((signoff) => (
+                                            <li
+                                                key={`${signoff.name}-${signoff.version}`}
+                                                className="py-2 text-sm"
+                                            >
+                                                {signoff.name ?? 'Someone'}{' '}
+                                                approved v{signoff.version}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {outline.length > 0 && (
+                                    <>
+                                        <h3 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                                            Sections
+                                        </h3>
+                                        <ol className="mt-2 space-y-1 text-sm">
+                                            {outline.map((heading, index) => (
+                                                <li
+                                                    key={`${heading.text}-${index}`}
+                                                    className={cn(
+                                                        heading.level === 1
+                                                            ? 'font-medium'
+                                                            : '',
+                                                        heading.level === 3
+                                                            ? 'pl-4 text-muted-foreground'
+                                                            : heading.level ===
+                                                                2
+                                                              ? 'pl-2'
+                                                              : '',
+                                                    )}
+                                                >
+                                                    {heading.text}
+                                                </li>
+                                            ))}
+                                        </ol>
+                                    </>
+                                )}
+                            </section>
+                        )}
+
+                        {current && tab === 'page' && (
+                            <section aria-label="Page" className="max-w-2xl">
+                                <TabBar tab={tab} onChange={setTab} />
+                                <p className="mt-6 text-sm">
+                                    Read the page in the viewer, then come back
+                                    to comment. Comments that quote it appear
+                                    here.
+                                </p>
+                                <a
+                                    href={artifacts.show.url(artifact.id)}
+                                    className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-sm underline-offset-4 hover:underline"
+                                >
+                                    Open the page
+                                    <ExternalLink
+                                        className="size-3.5"
+                                        aria-hidden="true"
+                                    />
+                                </a>
+                                <div className="mt-8">
+                                    <ArtifactComments
+                                        artifactId={artifact.id}
+                                        comments={comment}
+                                        showComposer={false}
+                                        className="mt-0 max-w-none border-t-0 pt-0"
+                                    />
+                                </div>
+                            </section>
+                        )}
+
+                        {current && tab === 'comments' && (
+                            <section
+                                aria-label="Comments and activity"
+                                className="max-w-2xl"
+                            >
+                                <TabBar tab={tab} onChange={setTab} />
+                                <div className="mt-6">
+                                    <ArtifactComments
+                                        artifactId={artifact.id}
+                                        comments={comment}
+                                        showComposer={false}
+                                        className="mt-0 max-w-none border-t-0 pt-0"
+                                    />
+                                </div>
+                                <h3 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                                    Activity
+                                </h3>
+                                {activity.length === 0 ? (
+                                    <p className="mt-2 text-sm">Nothing yet.</p>
+                                ) : (
+                                    <ul className="mt-2 divide-y divide-border">
+                                        {activity.map((item, index) => (
+                                            <li
+                                                key={`${item.type}-${index}`}
+                                                className="py-2 text-sm"
+                                            >
+                                                {activityLine(item)}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </section>
+                        )}
+                    </main>
+
+                    {current && (
+                        <aside
+                            aria-label="Reviewers"
+                            className="min-w-0 space-y-8"
+                        >
+                            <section>
+                                <h2 className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                                    Reviewers
+                                </h2>
+                                {seats.length === 0 ? (
+                                    <p className="mt-2 text-sm">
+                                        No seats yet.
+                                    </p>
+                                ) : (
+                                    <ul className="mt-2 divide-y divide-border">
+                                        {seats
+                                            .filter(
+                                                (seat) =>
+                                                    !seat.removed ||
+                                                    canManageSeats,
+                                            )
+                                            .map((seat) => (
+                                                <li
+                                                    key={seat.id}
+                                                    className={cn(
+                                                        'py-3 text-sm',
+                                                        seat.removed &&
+                                                            'opacity-60',
+                                                    )}
+                                                >
+                                                    <div className="flex items-center gap-2">
+                                                        <AiToolIcon
+                                                            tool={seat.app}
+                                                            size={16}
+                                                        />
+                                                        <span className="font-medium">
+                                                            {seat.label}
+                                                        </span>
+                                                        {seat.isAuthor && (
+                                                            <span className="text-xs text-muted-foreground">
+                                                                Starter
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <p className="mt-1 text-xs text-muted-foreground">
+                                                        {seatStatus(seat)}
+                                                    </p>
+                                                    {seat.saysItIs && (
+                                                        <p className="text-xs text-muted-foreground">
+                                                            Says it is{' '}
+                                                            {seat.saysItIs}
+                                                        </p>
+                                                    )}
+                                                    {canManageSeats &&
+                                                        !seat.removed && (
+                                                            <div className="mt-2 flex flex-wrap gap-2">
+                                                                {invites[
+                                                                    String(
+                                                                        seat.id,
+                                                                    )
+                                                                ] && (
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        className="min-h-11"
+                                                                        onClick={() =>
+                                                                            copyText(
+                                                                                invites[
+                                                                                    String(
+                                                                                        seat.id,
+                                                                                    )
+                                                                                ],
+                                                                            )
+                                                                        }
+                                                                    >
+                                                                        Copy
+                                                                        invite
+                                                                    </Button>
+                                                                )}
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    className="min-h-11"
+                                                                    disabled={
+                                                                        busy ||
+                                                                        closed
+                                                                    }
+                                                                    onClick={() =>
+                                                                        resetSeat(
+                                                                            seat,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    Reset
+                                                                </Button>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    className="min-h-11"
+                                                                    disabled={
+                                                                        busy ||
+                                                                        closed
+                                                                    }
+                                                                    onClick={() =>
+                                                                        removeSeat(
+                                                                            seat,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    Remove
+                                                                </Button>
+                                                            </div>
+                                                        )}
+                                                </li>
+                                            ))}
+                                    </ul>
+                                )}
+                                {canManageSeats && !closed && (
+                                    <form
+                                        className="mt-4 flex gap-2"
+                                        onSubmit={addSeat}
+                                    >
+                                        <input
+                                            value={seatLabel}
+                                            onChange={(event) =>
+                                                setSeatLabel(event.target.value)
+                                            }
+                                            maxLength={80}
+                                            aria-label="Seat name"
+                                            placeholder="Seat name"
+                                            className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 text-base"
+                                        />
+                                        <Button
+                                            type="submit"
+                                            variant="outline"
+                                            className="min-h-11"
+                                            disabled={busy}
+                                        >
+                                            Add seat
+                                        </Button>
+                                    </form>
+                                )}
+                            </section>
+
+                            <section
+                                id="review-composer"
+                                aria-label="Your review"
+                            >
+                                <h2 className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                                    Your review
+                                </h2>
+                                <form
+                                    className="mt-3 flex flex-col gap-2"
+                                    onSubmit={(event) => {
+                                        event.preventDefault();
+                                        submitComment(false);
+                                    }}
+                                >
+                                    <textarea
+                                        value={body}
+                                        onChange={(event) =>
+                                            setBody(event.target.value)
+                                        }
+                                        rows={4}
+                                        maxLength={4000}
+                                        disabled={closed || busy}
+                                        aria-label="Review comment"
+                                        placeholder="Write a comment or what needs to change"
+                                        className="rounded-md border border-border bg-transparent p-2 text-base"
+                                    />
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button
+                                            type="submit"
+                                            variant="outline"
+                                            className="min-h-11"
+                                            disabled={closed || busy}
+                                        >
+                                            Comment
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            className="min-h-11"
+                                            disabled={closed || busy}
+                                            onClick={() => submitComment(true)}
+                                        >
+                                            Request changes
+                                        </Button>
+                                    </div>
+                                </form>
+                            </section>
+                        </aside>
+                    )}
+                </div>
+            </div>
+        </ViewerLayout>
+    );
+}
+
+function TabBar({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
+    const tabs: { id: Tab; label: string }[] = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'page', label: 'Page' },
+        { id: 'comments', label: 'Comments and activity' },
+    ];
+
+    return (
+        <nav
+            aria-label="Review sections"
+            className="flex flex-wrap gap-1 border-b border-border"
+        >
+            {tabs.map((item) => (
+                <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={tab === item.id}
+                    onClick={() => onChange(item.id)}
+                    className={cn(
+                        'min-h-11 border-b-2 px-3 text-sm',
+                        tab === item.id
+                            ? 'border-foreground font-medium'
+                            : 'border-transparent text-muted-foreground hover:text-foreground',
+                    )}
+                >
+                    {item.label}
+                </button>
+            ))}
+        </nav>
+    );
+}

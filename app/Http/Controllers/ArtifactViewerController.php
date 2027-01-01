@@ -17,6 +17,7 @@ use App\Services\Artifacts\ArtifactTypeResolver;
 use App\Services\Artifacts\ArtifactViewLink;
 use App\Services\Artifacts\HandoffPackBuilder;
 use App\Services\Artifacts\HandoffPackException;
+use App\Services\Artifacts\SignedInArtifactLookup;
 use App\Services\Artifacts\StandaloneBundlePacker;
 use App\Services\Artifacts\StandalonePackException;
 use App\Services\Events\ArtifactEventFeed;
@@ -795,26 +796,7 @@ final class ArtifactViewerController extends Controller
      */
     private function findArtifact(User $user, string $artifactId, ArtifactDirectory $artifacts): ?array
     {
-        $teams = $user->teams()->orderBy('teams.id')->get();
-
-        if ($user->current_team_id !== null) {
-            $currentTeamId = $user->current_team_id;
-            $teams = $teams->sortBy(fn (Team $team): int => $team->id === $currentTeamId ? 0 : 1)->values();
-        }
-
-        foreach ($teams as $team) {
-            $artifact = $artifacts->getArtifact($team->slug, $artifactId);
-
-            // A deleted/revoked artifact must 404 for a signed-in member the
-            // same way a missing id does — never a login redirect (RUB-515).
-            // The Worker normally answers 404 already; this also covers a row
-            // that still carries revoked_at.
-            if ($artifact !== null && ($artifact['revoked_at'] ?? null) === null) {
-                return [$team, $artifact];
-            }
-        }
-
-        return null;
+        return app(SignedInArtifactLookup::class)->find($user, $artifactId);
     }
 
     /**
