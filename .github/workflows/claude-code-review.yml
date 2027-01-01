@@ -1,11 +1,14 @@
 name: Artfct PR Review
 
+# Advisory review: GitHub requires triage or higher to apply the matching label.
+# A push, reopen or ready-for-review event does not request another review.
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
+    types: [labeled]
 
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
+  # Keep unrelated label events from cancelling a requested review.
+  group: claude-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
@@ -16,6 +19,9 @@ jobs:
     # anyone who can push a branch here can change this job or the code it runs,
     # and so can use that token.
     if: >-
+      github.event.label.name == 'review:primary' &&
+      github.event.sender.type == 'User' &&
+      github.event.pull_request.state == 'open' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.type != 'Bot' &&
       !github.event.pull_request.draft
@@ -393,7 +399,7 @@ jobs:
             '{commit_id:$head,event:"COMMENT",body:$body}' > review.json
           gh api "$endpoint/reviews" --input review.json --jq '.html_url'
 
-  # Preserve the repo's existing check name and require a review on this exact head.
+  # Report whether the requested advisory review posted on this exact head.
   claude-review:
     needs: [claude, opencode-advisory]
     if: ${{ !cancelled() && needs.claude.outputs.started_at != '' }}
