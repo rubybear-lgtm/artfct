@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Contracts\ArtifactContentSource;
+use App\Enums\ReviewOutcome;
 use App\Models\ArtifactComment;
 use App\Models\Review;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\Artifacts\ArtifactFrameUrl;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\SignedInArtifactLookup;
 use App\Services\Reviews\ArtifactSnapshot;
@@ -18,6 +20,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -32,6 +35,7 @@ final class ArtifactReviewController extends Controller
         private readonly ReviewService $reviews,
         private readonly SignedInArtifactLookup $lookup,
         private readonly ReviewPageProps $pageProps,
+        private readonly ArtifactFrameUrl $frames,
     ) {}
 
     public function show(Request $request, string $artifactId, ArtifactContentSource $content): InertiaResponse
@@ -47,8 +51,13 @@ final class ArtifactReviewController extends Controller
         }
 
         $html = $content->fetch($team->slug, $artifactId)['html'] ?? null;
+        $props = $this->pageProps->build($team, $user, $actor, $snapshot, $artifact, $html, $review);
 
-        return Inertia::render('artifacts/review', $this->pageProps->build($team, $user, $actor, $snapshot, $artifact, $html, $review));
+        // The frame is a prop closure, so only a full load mints a signed link;
+        // partial reloads (comments, seats, approval) never do.
+        $props['frameUrl'] = fn (): string => $this->frames->forMember($request, $user, $team, $artifactId, null, $artifact['sharing'] ?? null);
+
+        return Inertia::render('artifacts/review', $props);
     }
 
     public function start(Request $request, string $artifactId): RedirectResponse
@@ -113,6 +122,24 @@ final class ArtifactReviewController extends Controller
                 $this->snapshot($artifactId, $artifact),
                 $validated['body'],
                 (bool) ($validated['request_changes'] ?? false),
+            );
+        });
+    }
+
+    public function close(Request $request, string $artifactId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+        $validated = $request->validate([
+            'outcome' => ['required', Rule::enum(ReviewOutcome::class)],
+            'closing_note' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifactId, $validated): void {
+            $this->reviews->close(
+                $this->currentReview($team, $user, $artifactId),
+                $this->actor($user),
+                ReviewOutcome::from($validated['outcome']),
+                $validated['closing_note'] ?? null,
             );
         });
     }
