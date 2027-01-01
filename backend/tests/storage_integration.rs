@@ -1515,6 +1515,74 @@ async fn reposting_identical_content_keeps_one_artifact_and_one_blob() -> Result
     Ok(())
 }
 
+/// Every copy of a template starts with the same bytes. A pull must be the
+/// caller's own page, with the title and sharing they asked for. Asking again
+/// for the same thing is a retry and returns the page the first try made.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn template_pulls_with_identical_bytes_are_separate_artifacts() -> Result<(), Box<dyn Error>>
+{
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let (first_user, second_user) = require_member_pair(&context)?;
+    ensure_org_provisioned(&context, &client).await?;
+    let bytes = unique_html("template-pull");
+    let hash = sha256(&bytes);
+    let mut ids = Vec::new();
+    for (token, title, sharing) in [
+        (first_user, "First deck", "team"),
+        (second_user, "First deck", "team"),
+        (second_user, "First deck", "private"),
+        (second_user, "Second deck", "private"),
+        (second_user, "Second deck", "private"),
+    ] {
+        let mut payload = sharing_payload(&bytes, sharing, "edit");
+        payload["title"] = json!(title);
+        payload["provenance"]["tool"] = json!("pull_template");
+        let (status, body) = send_json(
+            client
+                .post(format!("{}/v1/artifacts", context.base))
+                .json(&payload),
+            token,
+        )
+        .await?;
+        assert_eq!(status, reqwest::StatusCode::CREATED, "pull failed: {body}");
+        let id = body["id"].as_str().ok_or("create omitted id")?.to_string();
+        if body["missing_files"]
+            .as_array()
+            .is_some_and(|files| !files.is_empty())
+        {
+            let upload = client
+                .put(format!("{}/v1/artifacts/{id}/files/{hash}", context.base))
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+                .body(bytes.clone())
+                .send()
+                .await?;
+            assert_eq!(upload.status(), reqwest::StatusCode::NO_CONTENT);
+        }
+        let (status, stored) = artifact_metadata_as(&context, &client, token, &id).await?;
+        assert_eq!(status, reqwest::StatusCode::OK, "metadata failed: {stored}");
+        assert_eq!(stored["title"], title, "the pull keeps its own title");
+        assert_eq!(stored["sharing"], sharing, "the pull keeps its own sharing");
+        ids.push(id);
+    }
+    assert_eq!(ids[3], ids[4], "a repeated pull returns the same artifact");
+    ids.pop();
+    let distinct: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(distinct.len(), 4, "each different pull is its own artifact");
+    assert_eq!(
+        count_value(
+            &context,
+            &format!("SELECT ref_count AS count FROM blobs WHERE content_hash = '{hash}'"),
+            "count"
+        )?,
+        4,
+        "each artifact holds its own reference to the shared file"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires an isolated local Wrangler Worker"]
 async fn concurrent_identical_creates_keep_one_artifact_and_one_reference(
