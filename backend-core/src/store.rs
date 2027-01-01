@@ -587,10 +587,11 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
     /// first blocked key are released and later chunks are not attempted
     /// until a later round, so no acquirer ever holds a later key while
     /// waiting for an earlier one and no acquisition cycle can form. On
-    /// contention after 100 rounds, or on any backend error, every
-    /// requested hash is released for this owner before returning,
-    /// including a chunk whose insert committed but whose ownership check
-    /// or batch reply failed.
+    /// contention after the polling budget, or on any backend error, every
+    /// requested hash is released for this owner before returning, including
+    /// a chunk whose upsert committed but whose reply failed. Each chunk
+    /// uses one conditional upsert with RETURNING, so acquiring a normally
+    /// uncontested upload lock does not pay a separate ownership round trip.
     pub async fn acquire_content_locks(
         &self,
         content_hashes: &[String],
@@ -609,47 +610,27 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
         let mut held: HashSet<String> = HashSet::new();
         let mut pending: Vec<String> = hashes.clone();
         let mut attempt = 0;
+        // The original 100 x 25ms delay was only a sleep budget. On D1,
+        // each polling round also pays network/queue latency; cap elapsed
+        // contention time rather than multiplying that latency by 100.
+        let contention_deadline = Utc::now() + chrono::Duration::milliseconds(2500);
         while !pending.is_empty() {
             attempt += 1;
             for chunk in pending.chunks(LOCK_ACQUIRE_CHUNK) {
                 let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
                 let now = Utc::now().to_rfc3339();
-                let insert_sql = match self.dialect() {
-                    SqlDialect::Sqlite => format!(
-                        "INSERT OR IGNORE INTO blob_locks (content_hash, owner, expires_at) VALUES {}",
-                        multi_row_placeholders(chunk.len())
-                    ),
-                    SqlDialect::Postgres => format!(
-                        "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES {} ON CONFLICT DO NOTHING",
-                        multi_row_placeholders(chunk.len())
-                    ),
-                };
-                let mut insert = SqlStatement::new(insert_sql);
-                for hash in chunk {
-                    insert = insert.bind_str(hash).bind_str(&owner).bind_str(&expires_at);
-                }
-                let mut steal = SqlStatement::new(format!(
-                    "UPDATE blob_locks SET owner = ?, expires_at = ? WHERE content_hash IN ({}) AND (expires_at <= ? OR owner = ?)",
-                    in_placeholders(chunk.len())
-                ))
-                .bind_str(&owner)
-                .bind_str(&expires_at);
-                for hash in chunk {
-                    steal = steal.bind_str(hash);
-                }
-                let steal = steal.bind_str(&now).bind_str(&owner);
-                if let Err(error) = self.database.batch(vec![insert, steal]).await {
-                    let _ = self.release_content_locks(&release_all).await;
-                    return Err(StoreError::Backend(error.to_string()));
-                }
-                let mut select = SqlStatement::new(format!(
-                    "SELECT content_hash, owner FROM blob_locks WHERE content_hash IN ({})",
-                    in_placeholders(chunk.len())
+                let mut upsert = SqlStatement::new(format!(
+                    "INSERT INTO blob_locks (content_hash, owner, expires_at) VALUES {} ON CONFLICT(content_hash) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at WHERE blob_locks.expires_at <= ? OR blob_locks.owner = excluded.owner RETURNING content_hash, owner",
+                    multi_row_placeholders(chunk.len())
                 ));
                 for hash in chunk {
-                    select = select.bind_str(hash);
+                    upsert = upsert.bind_str(hash).bind_str(&owner).bind_str(&expires_at);
                 }
-                let rows = match self.database.query_all::<LockOwnerHashRow>(select).await {
+                let rows = match self
+                    .database
+                    .query_all::<LockOwnerHashRow>(upsert.bind_str(&now))
+                    .await
+                {
                     Ok(rows) => rows,
                     Err(error) => {
                         let _ = self.release_content_locks(&release_all).await;
@@ -673,7 +654,10 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
                     .filter(|hash| mine.contains(*hash))
                     .map(|hash| (hash.clone(), owner.clone()))
                     .collect::<Vec<_>>();
-                let _ = self.release_content_locks(&beyond).await;
+                if let Err(error) = self.release_content_locks(&beyond).await {
+                    let _ = self.release_content_locks(&release_all).await;
+                    return Err(error);
+                }
                 if prefix < chunk.len() {
                     break;
                 }
@@ -682,7 +666,7 @@ impl<'a, D: SqlDb, B: BlobStore> DbBlobArtifactStore<'a, D, B> {
             if pending.is_empty() {
                 break;
             }
-            if attempt >= 100 {
+            if attempt >= 100 || Utc::now() >= contention_deadline {
                 let _ = self.release_content_locks(&release_all).await;
                 return Err(StoreError::Contention);
             }
@@ -1359,7 +1343,7 @@ struct LockOwnerHashRow {
     owner: String,
 }
 
-/// Hashes per multi-row lock statement. 25 hashes bind 75 parameters on
+/// Hashes per multi-row lock statement. 25 hashes bind 76 parameters on
 /// the insert, inside the parameter limits of both engines (D1 binds far
 /// fewer parameters per statement than SQLite or Postgres).
 const LOCK_ACQUIRE_CHUNK: usize = 25;
@@ -2453,14 +2437,13 @@ mod tests {
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum LockFakeFail {
-        Select,
-        BatchAfterApply,
+        BeforeApply,
+        AfterApply,
     }
 
     /// In-memory `blob_locks` model for `acquire_content_locks` tests:
-    /// INSERT OR IGNORE plus steal-expired-or-own UPDATE semantics, the
-    /// ownership SELECT, and owner-scoped DELETEs. `sleep_ms` really
-    /// sleeps so concurrent acquirer threads interleave between rounds.
+    /// Conditional UPSERT RETURNING semantics and owner-scoped DELETEs.
+    /// `sleep_ms` really sleeps so acquirer threads interleave between rounds.
     #[derive(Clone)]
     struct LockFakeDb {
         locks: std::sync::Arc<Mutex<HashMap<String, (String, String)>>>,
@@ -2491,25 +2474,34 @@ mod tests {
         }
 
         async fn query_json(&self, stmt: SqlStatement) -> Result<Vec<Value>, DbError> {
-            if stmt.sql.contains("FROM blob_locks WHERE content_hash IN") {
+            if stmt.sql.contains("INSERT INTO blob_locks") && stmt.sql.contains("RETURNING") {
                 {
                     let mut fail = self.fail.lock().unwrap();
-                    if *fail == Some(LockFakeFail::Select) {
+                    if *fail == Some(LockFakeFail::BeforeApply) {
                         *fail = None;
-                        return Err(DbError("injected ownership select failure".to_string()));
+                        return Err(DbError("injected lock statement failure".to_string()));
                     }
                 }
-                let locks = self.locks.lock().unwrap();
-                return Ok(stmt
-                    .params
-                    .iter()
-                    .filter_map(|param| match param {
-                        crate::runtime::SqlParam::Text(hash) => locks
-                            .get(hash)
-                            .map(|(owner, _)| serde_json::json!({ "content_hash": hash, "owner": owner })),
-                        other => panic!("unexpected lock query param {other:?}"),
-                    })
-                    .collect());
+                let mut locks = self.locks.lock().unwrap();
+                let now = Self::text_param(&stmt, stmt.params.len() - 1);
+                let mut rows = Vec::new();
+                for row in (0..stmt.params.len() - 1).step_by(3) {
+                    let hash = Self::text_param(&stmt, row);
+                    let owner = Self::text_param(&stmt, row + 1);
+                    let expires_at = Self::text_param(&stmt, row + 2);
+                    if locks.get(&hash).is_none_or(|(held_owner, held_expires)| {
+                        *held_owner == owner || *held_expires <= now
+                    }) {
+                        locks.insert(hash.clone(), (owner.clone(), expires_at));
+                        rows.push(serde_json::json!({ "content_hash": hash, "owner": owner }));
+                    }
+                }
+                let mut fail = self.fail.lock().unwrap();
+                if *fail == Some(LockFakeFail::AfterApply) {
+                    *fail = None;
+                    return Err(DbError("injected lock reply failure after apply".to_string()));
+                }
+                return Ok(rows);
             }
             panic!("unexpected query: {}", stmt.sql);
         }
@@ -2541,45 +2533,8 @@ mod tests {
             panic!("unexpected execute: {}", stmt.sql);
         }
 
-        async fn batch(&self, stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
-            for stmt in &stmts {
-                if stmt.sql.contains("INSERT") && stmt.sql.contains("blob_locks") {
-                    let mut locks = self.locks.lock().unwrap();
-                    for row in (0..stmt.params.len()).step_by(3) {
-                        let hash = Self::text_param(stmt, row);
-                        let owner = Self::text_param(stmt, row + 1);
-                        let expires_at = Self::text_param(stmt, row + 2);
-                        locks.entry(hash).or_insert((owner, expires_at));
-                    }
-                } else if stmt.sql.contains("UPDATE blob_locks") {
-                    let owner = Self::text_param(stmt, 0);
-                    let expires_at = Self::text_param(stmt, 1);
-                    let now = Self::text_param(stmt, stmt.params.len() - 2);
-                    let mut locks = self.locks.lock().unwrap();
-                    for index in 2..stmt.params.len() - 2 {
-                        let hash = Self::text_param(stmt, index);
-                        let steal = match locks.get(&hash) {
-                            None => false,
-                            Some((held_owner, held_expires)) => {
-                                *held_owner == owner || *held_expires <= now
-                            }
-                        };
-                        if steal {
-                            locks.insert(hash, (owner.clone(), expires_at.clone()));
-                        }
-                    }
-                } else {
-                    panic!("unexpected batch statement: {}", stmt.sql);
-                }
-            }
-            {
-                let mut fail = self.fail.lock().unwrap();
-                if *fail == Some(LockFakeFail::BatchAfterApply) {
-                    *fail = None;
-                    return Err(DbError("injected batch failure after apply".to_string()));
-                }
-            }
-            Ok(stmts.iter().map(|_| ExecuteResult::default()).collect())
+        async fn batch(&self, _stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
+            panic!("lock acquisition must not use a separate batch");
         }
 
         async fn sleep_ms(&self, ms: u64) {
@@ -2614,8 +2569,8 @@ mod tests {
     }
 
     #[test]
-    fn failed_lock_batch_or_select_releases_every_requested_lock() {
-        for fail in [LockFakeFail::Select, LockFakeFail::BatchAfterApply] {
+    fn failed_lock_upsert_or_reply_releases_every_requested_lock() {
+        for fail in [LockFakeFail::BeforeApply, LockFakeFail::AfterApply] {
             let db = LockFakeDb::new(Some(fail));
             let blobs = LockFakeBlobs;
             let store = DbBlobArtifactStore::new(&db, &blobs);
@@ -2630,6 +2585,50 @@ mod tests {
                 db.locks.lock().unwrap()
             );
         }
+    }
+
+    #[test]
+    fn contention_preserves_other_owner_and_releases_the_waiters_prefix() {
+        let db = LockFakeDb::new(None);
+        let blobs = LockFakeBlobs;
+        let store = DbBlobArtifactStore::new(&db, &blobs);
+        let first = "1".repeat(64);
+        let blocked = "2".repeat(64);
+        let org = "org:acme:quota".to_string();
+        db.locks.lock().unwrap().insert(
+            blocked.clone(),
+            ("other".to_string(), "2999-01-01T00:00:00+00:00".to_string()),
+        );
+
+        let result = block_on(store.acquire_content_locks(&[
+            org,
+            blocked.clone(),
+            first,
+        ]));
+
+        assert!(matches!(result, Err(StoreError::Contention)));
+        let held = db.locks.lock().unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held.get(&blocked).unwrap().0, "other");
+    }
+
+    #[test]
+    fn an_expired_lock_can_be_stolen_and_released_by_the_new_owner() {
+        let db = LockFakeDb::new(None);
+        let blobs = LockFakeBlobs;
+        let store = DbBlobArtifactStore::new(&db, &blobs);
+        let hash = "1".repeat(64);
+        db.locks.lock().unwrap().insert(
+            hash.clone(),
+            ("old".to_string(), "2000-01-01T00:00:00+00:00".to_string()),
+        );
+
+        let locks = block_on(store.acquire_content_locks(std::slice::from_ref(&hash))).unwrap();
+        assert_ne!(locks[0].1, "old");
+        block_on(store.release_content_lock(&hash, "old")).unwrap();
+        assert_eq!(db.locks.lock().unwrap().len(), 1);
+        block_on(store.release_content_locks(&locks)).unwrap();
+        assert!(db.locks.lock().unwrap().is_empty());
     }
 
     #[test]
