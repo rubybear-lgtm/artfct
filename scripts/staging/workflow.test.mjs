@@ -45,16 +45,16 @@ test('advisory PR reviews are label-requested, never triggered on every push', (
         // whether a previously requested label is still on the PR.
         assert.match(
             workflow,
-            /^on:\n  pull_request:\n    types: \[labeled\]\n\n/m,
+            /^on:\n {2}pull_request:\n {4}types: \[labeled\]\n\n/m,
         );
         assert.doesNotMatch(
             workflow,
-            /^  (?:push|pull_request_target|workflow_dispatch):/m,
+            /^ {2}(?:push|pull_request_target|workflow_dispatch):/m,
         );
 
         const job = workflow.split('\n  ' + gate + ':\n')[1];
         const condition = job.match(
-            /^    if: >-\n([\s\S]*?)\n    runs-on:/m,
+            /^ {4}if: >-\n([\s\S]*?)\n {4}runs-on:/m,
         )?.[1];
         assert.ok(condition, path + ' review has no job condition');
         assert.ok(
@@ -75,7 +75,7 @@ test('advisory PR reviews are label-requested, never triggered on every push', (
         // An unrelated label must not cancel the requested review on that PR.
         assert.match(
             workflow,
-            /^  group:.*github.event.pull_request.number.*github.event.label.name.*$/m,
+            /^ {2}group:.*github.event.pull_request.number.*github.event.label.name.*$/m,
         );
     }
 
@@ -84,7 +84,7 @@ test('advisory PR reviews are label-requested, never triggered on every push', (
 
     // The separate @claude mention workflow is already opt-in.
     const mentions = read('.github/workflows/claude.yml');
-    assert.doesNotMatch(mentions, /^  (?:push|pull_request):/m);
+    assert.doesNotMatch(mentions, /^ {2}(?:push|pull_request):/m);
     assert.match(mentions, /contains\(github.event.comment.body, '@claude'\)/);
 });
 
@@ -133,7 +133,7 @@ test('hosted staging smoke expects artifact-db when it is released to the test o
         assert.ok(smoke, path + ' omitted the hosted MCP smoke step');
         assert.match(
             smoke,
-            /^          MCP_LIVE_ARTIFACT_DATA: '1'$/m,
+            /^ {10}MCP_LIVE_ARTIFACT_DATA: '1'$/m,
             path + ' must enable the expanded staging catalog expectation',
         );
     }
