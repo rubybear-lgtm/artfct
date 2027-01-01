@@ -17,6 +17,7 @@ use App\Models\ReviewVerdict;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Events\ArtifactEventFeed;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -322,9 +323,9 @@ final class ReviewService
         $showInvites = $review->isOpen() && $review->starter_user_id === $actor->userId;
         $standing = $this->standing($review, $artifact);
         $seats = $review->seats()->get();
+        $waiting = $this->waitingSeats($review, $artifact)->pluck('label')->all();
         $views = [];
         $warnings = [];
-        $waiting = [];
 
         foreach ($seats as $seat) {
             $verdict = $seat->latestVerdict();
@@ -332,10 +333,6 @@ final class ReviewService
             $joined = $seat->joined_actor_id !== null;
             $counts = $joined && ! $removed && ! $this->isAuthorSeat($review, $seat);
             $stale = $verdict !== null && $verdict->version < $artifact->version;
-
-            if (! $removed && ! $this->isAuthorSeat($review, $seat) && ($verdict === null || $stale)) {
-                $waiting[] = $seat->label;
-            }
 
             if ($counts && $verdict?->verdict === ReviewVerdictKind::Changes) {
                 $warnings[] = "{$seat->label} asked for changes on v{$verdict->version}.";
@@ -398,6 +395,30 @@ final class ReviewService
             'untrusted' => true,
             'notice' => self::UNTRUSTED_NOTICE,
         ];
+    }
+
+    /**
+     * Seats the review still waits on at this version: joined or not, agent
+     * seats with no verdict or a stale one. A person who only commented on the
+     * page holds no verdict to wait for, so it is never listed.
+     *
+     * @return Collection<int, ReviewSeat>
+     */
+    public function waitingSeats(Review $review, ArtifactSnapshot $artifact): Collection
+    {
+        return $review->seats()->get()->filter(function (ReviewSeat $seat) use ($review, $artifact): bool {
+            if ($seat->removed_at !== null || $this->isAuthorSeat($review, $seat)) {
+                return false;
+            }
+
+            $verdict = $seat->latestVerdict();
+
+            if ($verdict === null) {
+                return ! $seat->isPersonSeat();
+            }
+
+            return $verdict->version < $artifact->version;
+        })->values();
     }
 
     /** The prompt the person pastes into another agent to fill a seat. */

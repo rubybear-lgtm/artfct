@@ -3,7 +3,9 @@
 use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
 use App\Enums\ReviewApp;
+use App\Enums\ReviewMonitoring;
 use App\Enums\ReviewOutcome;
+use App\Enums\ReviewVerdictKind;
 use App\Enums\TeamRole;
 use App\Models\ArtifactComment;
 use App\Models\ArtifactEvent;
@@ -362,4 +364,29 @@ test('the activity list shows only the events of the page current review', funct
         ->where('review.question', 'Second round?')
         ->has('activity', 1)
         ->where('activity.0.type', 'review.started'));
+});
+
+test('a person who only commented does not hold up an agent seat or the all-in state', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $reviewer = memberOfTeam($this->team, TeamRole::Member);
+    $review = rpStartReview($this->team, $starter, ['Claude seat']);
+    $service = app(ReviewService::class);
+
+    $this->actingAs($reviewer)
+        ->post(route('artifacts.review.comments.store', ['artifactId' => RP_ARTIFACT_ID]), ['body' => 'Looks fine to me.'])
+        ->assertRedirect(rpPageUrl());
+
+    $agentSeat = ReviewSeat::query()->where('review_id', $review->id)->where('label', 'Claude seat')->sole();
+    $code = $service->seatCode($review, $agentSeat);
+    $agent = new ReviewActor($starter->id, 'conn:agent-1');
+    $service->join($review, $agent, rpSnapshot(), $code, ReviewApp::Claude, 'test-model');
+
+    $waitingWhileAgentIsOut = $service->status($review, rpActor($starter), rpSnapshot())['next'];
+    expect($waitingWhileAgentIsOut)->toContain('Claude seat')->not->toContain($reviewer->name);
+
+    $service->submit($review, $agent, rpSnapshot(), $code, 1, ReviewVerdictKind::Approve, 'Fine.', ReviewMonitoring::NoneReported, 'agent-verdict');
+
+    $status = $service->status($review, rpActor($starter), rpSnapshot());
+    expect($status['next'])->toStartWith('Every seat has a verdict on v1')
+        ->and($status['waiting'] ?? null)->toBeNull();
 });

@@ -49,6 +49,15 @@ class ReviewSeat extends Model
         return $this->hasMany(ReviewVerdict::class);
     }
 
+    /**
+     * A seat a signed-in person took by commenting on the page. Agent joins
+     * always record an app, so a seat with no app was never an agent's.
+     */
+    public function isPersonSeat(): bool
+    {
+        return $this->app === null && $this->joined_user_id !== null;
+    }
+
     /** The newest verdict from whoever holds the seat now. */
     public function latestVerdict(): ?ReviewVerdict
     {
