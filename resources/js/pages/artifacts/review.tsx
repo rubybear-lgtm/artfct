@@ -120,10 +120,15 @@ const ACTIVITY: Record<string, string> = {
     'review.submitted': 'Verdict sent',
     'review.approved': 'Approved',
     'review.closed': 'Review closed',
+    'review.stale': 'Verdicts went stale',
 };
 
 function activityLine(item: Activity): string {
     const base = ACTIVITY[item.type] ?? item.type;
+
+    if (item.type === 'review.stale') {
+        return `${base} on v${item.version}`;
+    }
 
     if (item.type === 'review.approved') {
         return `${base} v${item.version}${item.approver ? ` by ${item.approver}` : ''}`;

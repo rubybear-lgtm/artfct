@@ -36,7 +36,8 @@ class SendReviewAttentionMail implements ShouldBeUnique, ShouldQueue
         $review = Review::query()->find($this->reviewId);
         $starter = $review?->starter_user_id === null ? null : User::query()->find($review->starter_user_id);
 
-        if ($review === null || $starter === null) {
+        // A starter who left the team or can no longer see the page is not mailed about it.
+        if ($review === null || $starter === null || ! $reviews->mayOpenPage($review, $starter)) {
             return;
         }
 

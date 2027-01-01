@@ -34,6 +34,7 @@ final class ArtifactEventFeed
         'review.submitted',
         'review.approved',
         'review.closed',
+        'review.stale',
     ];
 
     /**

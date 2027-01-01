@@ -1,5 +1,6 @@
 <?php
 
+use App\Contracts\ArtifactDirectory;
 use App\Enums\TeamRole;
 use App\Models\ArtifactComment;
 use App\Models\ArtifactEvent;
@@ -43,6 +44,18 @@ beforeEach(function () {
         return Http::response(['id' => REVIEWED_ARTIFACT_ID, 'version' => reviewedPage()->version, 'title' => 'Rollout plan']);
     }]);
     $this->team = Team::factory()->create();
+    app(ArtifactDirectory::class)->seedArtifact([
+        'id' => REVIEWED_ARTIFACT_ID,
+        'org_id' => $this->team->slug,
+        'user_id' => 1,
+        'owner_user_id' => null,
+        'sharing' => 'team',
+        'title' => 'Rollout plan',
+        'version' => 1,
+        'content_hash' => md5('page'),
+        'created_at' => now()->subDay()->toIso8601String(),
+        'revoked_at' => null,
+    ]);
 });
 
 /** @return array{token: string, user: User, client: string} */

@@ -1,11 +1,13 @@
 <?php
 
+use App\Contracts\ArtifactDirectory;
 use App\Enums\ReviewApp;
 use App\Enums\ReviewMonitoring;
 use App\Enums\ReviewOutcome;
 use App\Enums\ReviewVerdictKind;
 use App\Enums\TeamRole;
 use App\Jobs\SendReviewAttentionMail;
+use App\Models\ArtifactEvent;
 use App\Models\Review;
 use App\Models\ReviewSeat;
 use App\Models\Team;
@@ -33,7 +35,25 @@ beforeEach(function () {
     $this->team = Team::factory()->create();
     $this->starter = memberOfTeam($this->team, TeamRole::Member);
     $this->reviewer = memberOfTeam($this->team, TeamRole::Member);
+    seedAmArtifact($this->team, 'team', $this->starter);
 });
+
+/** The page as the team sees it. A member can open it only while it is shared with the team or they own it. */
+function seedAmArtifact(Team $team, string $sharing, User $owner): void
+{
+    app(ArtifactDirectory::class)->seedArtifact([
+        'id' => AM_ARTIFACT_ID,
+        'org_id' => $team->slug,
+        'user_id' => $owner->id,
+        'owner_user_id' => (string) $owner->id,
+        'sharing' => $sharing,
+        'title' => 'Rollout plan',
+        'version' => 1,
+        'content_hash' => md5('page'),
+        'created_at' => now()->subDay()->toIso8601String(),
+        'revoked_at' => null,
+    ]);
+}
 
 function amSnapshot(int $version = 1): ArtifactSnapshot
 {
@@ -178,4 +198,76 @@ test('the mail goes to the starter and to nobody else on the team', function () 
 
     Notification::assertSentTo($this->starter, ReviewAttention::class, fn (ReviewAttention $notice): bool => $notice->kind === 'stale');
     Notification::assertNotSentTo($this->reviewer, ReviewAttention::class);
+});
+
+test('a starter who has left the team is not mailed about the review', function () {
+    Notification::fake();
+    $review = amStart($this->team, $this->starter, ['Claude seat', 'Cursor seat']);
+    amAgentVerdict($review, $this->starter, 'Claude seat', ReviewVerdictKind::Approve);
+    $this->team->members()->detach($this->starter->id);
+
+    amAgentVerdict($review, $this->reviewer, 'Cursor seat', ReviewVerdictKind::Approve, 1, 'conn:cursor');
+
+    Notification::assertNothingSent();
+});
+
+test('a starter is not mailed when someone else has made the page private since', function () {
+    $review = amStart($this->team, $this->starter, ['Claude seat']);
+    amAgentVerdict($review, $this->starter, 'Claude seat', ReviewVerdictKind::Approve);
+    Notification::fake();
+    seedAmArtifact($this->team, 'private', $this->reviewer);
+
+    amPublishVersion($this->team, 2);
+    app(ReviewService::class)->noteNewVersion($this->team, AM_ARTIFACT_ID);
+
+    Notification::assertNothingSent();
+});
+
+test('a stale notice is not shown to a connection whose user can no longer open the page', function () {
+    $review = amStart($this->team, $this->starter, ['Claude seat']);
+    amAgentVerdict($review, $this->starter, 'Claude seat', ReviewVerdictKind::Approve);
+    amPublishVersion($this->team, 2);
+    $service = app(ReviewService::class);
+
+    expect($service->staleNotices($this->team, 'conn:agent', $this->starter))->toHaveCount(1);
+
+    $this->team->members()->detach($this->starter->id);
+    expect($service->staleNotices($this->team, 'conn:agent', $this->starter))->toBe([]);
+});
+
+test('a stale notice is not shown once the artifact is private to its owner', function () {
+    $review = amStart($this->team, $this->starter, ['Claude seat']);
+    amAgentVerdict($review, $this->starter, 'Claude seat', ReviewVerdictKind::Approve);
+    amPublishVersion($this->team, 2);
+    seedAmArtifact($this->team, 'private', $this->reviewer);
+
+    expect(app(ReviewService::class)->staleNotices($this->team, 'conn:agent', $this->starter))->toBe([]);
+});
+
+test('a connection with no seats costs one query for its stale notices', function () {
+    $service = app(ReviewService::class);
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    expect($service->staleNotices($this->team, 'conn:nobody', $this->starter))->toBe([]);
+
+    expect(DB::getQueryLog())->toHaveCount(1);
+    DB::disableQueryLog();
+});
+
+test('a new version records one review.stale event per review, however often the version event arrives', function () {
+    $review = amStart($this->team, $this->starter, ['Claude seat']);
+    amAgentVerdict($review, $this->starter, 'Claude seat', ReviewVerdictKind::Approve);
+    amPublishVersion($this->team, 2);
+    $service = app(ReviewService::class);
+
+    $service->noteNewVersion($this->team, AM_ARTIFACT_ID);
+    $service->noteNewVersion($this->team, AM_ARTIFACT_ID);
+
+    $stale = ArtifactEvent::query()->where('event_type', 'review.stale')->get();
+    expect($stale)->toHaveCount(1)
+        ->and($stale->first()->payload['version'])->toBe(2)
+        ->and($stale->first()->payload['review_id'])->toBe($review->public_id)
+        ->and(collect($service->activity($review))->pluck('type')->all())->toContain('review.stale')
+        ->and(ArtifactEventFeed::FEED_EVENT_TYPES)->toContain('review.stale');
 });

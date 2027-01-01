@@ -47,7 +47,8 @@ final class ReviewNoticeCallTool extends CallTool
             return $response;
         }
 
-        $notices = app(ReviewService::class)->staleNotices($team, "conn:{$connection->id}");
+        $user = $connection->user;
+        $notices = $user === null ? [] : app(ReviewService::class)->staleNotices($team, "conn:{$connection->id}", $user);
         $result = $response->toArray()['result'] ?? null;
 
         if ($notices === [] || ! is_array($result) || ($result['isError'] ?? false) === true) {
