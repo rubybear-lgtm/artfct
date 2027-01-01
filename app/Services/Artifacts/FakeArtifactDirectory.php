@@ -315,8 +315,13 @@ class FakeArtifactDirectory implements ArtifactDirectory
         return $this->historyFor($artifactId);
     }
 
-    public function restoreVersion(string $orgSlug, string $artifactId, int $version): array
-    {
+    public function restoreVersion(
+        string $orgSlug,
+        string $artifactId,
+        int $version,
+        ?string $expectedSharing = null,
+        ?string $expectedTitle = null,
+    ): array {
         if (isset($this->restoreOutcomes[$artifactId])) {
             return ['status' => $this->restoreOutcomes[$artifactId], 'version' => null];
         }

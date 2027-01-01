@@ -463,33 +463,47 @@
         }
       }
     },
-    "/v1/artifacts/{id}/versions/{version}/restore": {
-      "parameters": [
-        { "$ref": "#/components/parameters/ArtifactId" },
-        { "name": "version", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
-      ],
-      "post": {
-        "tags": ["Artifacts"],
-        "summary": "Restore a past version",
-        "description": "Publishes a past version's content as a new version (history is append-only). Its blobs already exist, so the new version is current immediately. Restoring the current version is a no-op (created: false). Same permission rule as publishing a version.",
-        "operationId": "restoreArtifactVersion",
-        "security": [{ "orgToken": [] }],
-        "responses": {
-          "200": {
-            "description": "Already the current content; nothing created.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactVersionResponse" } } }
-          },
-          "201": {
-            "description": "Restored as a new current version.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactVersionResponse" } } }
-          },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "409": { "$ref": "#/components/responses/Conflict" }
-        }
-      }
-    },
+     "/v1/artifacts/{id}/versions/{version}/restore": {
+       "parameters": [
+         { "$ref": "#/components/parameters/ArtifactId" },
+         { "name": "version", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+       ],
+       "post": {
+         "tags": ["Artifacts"],
+         "summary": "Restore a past version",
+         "description": "Publishes a past version's content as a new version (history is append-only). Its blobs already exist, so the new version is current immediately. Restoring the current version is a no-op (created: false). Restoring a live public artifact requires expected_sharing: \"public\". Same permission rule as publishing a version.",
+         "operationId": "restoreArtifactVersion",
+         "security": [{ "orgToken": [] }],
+         "requestBody": {
+           "required": false,
+           "content": {
+             "application/json": {
+               "schema": {
+                 "type": "object",
+                 "properties": {
+                   "expected_sharing": { "type": "string", "enum": ["private", "team", "public"], "description": "Required to match \"public\" when restoring a live public artifact." },
+                   "expected_title": { "type": "string", "maxLength": 200, "description": "Optional optimistic title match checked with expected_sharing on a live public artifact." }
+                 }
+               }
+             }
+           }
+         },
+         "responses": {
+           "200": {
+             "description": "Already the current content; nothing created.",
+             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactVersionResponse" } } }
+           },
+           "201": {
+             "description": "Restored as a new current version.",
+             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArtifactVersionResponse" } } }
+           },
+           "401": { "$ref": "#/components/responses/Unauthorized" },
+           "403": { "$ref": "#/components/responses/Forbidden" },
+           "404": { "$ref": "#/components/responses/NotFound" },
+           "409": { "$ref": "#/components/responses/Conflict" }
+         }
+       }
+     },
     "/p/{id}/v:{version}/{path}": {
       "parameters": [
         { "$ref": "#/components/parameters/ArtifactId" },

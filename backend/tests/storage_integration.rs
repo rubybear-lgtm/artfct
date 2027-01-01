@@ -2827,6 +2827,7 @@ async fn post_restore(
             context.base
         ))
         .bearer_auth(&context.token)
+        .json(&json!({"expected_sharing": "public"}))
         .send()
         .await?;
     let status = response.status();
@@ -6232,6 +6233,25 @@ async fn public_overwrite_without_expected_sharing_fails_closed() -> Result<(), 
         .as_str()
         .unwrap_or("")
         .contains("public-guard-v2-edited"));
+
+    // Restore fails closed the same way on a live public artifact.
+    let (status, response) = send_json(
+        client
+            .post(format!(
+                "{}/v1/artifacts/{id}/versions/1/restore",
+                context.base
+            ))
+            .json(&json!({})),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{response}");
+    assert_eq!(response["error"]["code"], "version_conflict");
+    assert_eq!(
+        response["error"]["details"]["reason"],
+        "public_overwrite_requires_confirmation"
+    );
+    assert_eq!(response["error"]["details"]["live_sharing"], "public");
 
     // Team (stored tier "secure") and private artifacts need no confirmation.
     for tier in ["secure", "private"] {

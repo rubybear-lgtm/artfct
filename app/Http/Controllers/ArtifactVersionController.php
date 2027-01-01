@@ -86,7 +86,14 @@ final class ArtifactVersionController extends Controller
         abort_unless(ArtifactIdShape::isPermanent($artifactId), 404);
         abort_unless($version >= 1, 404);
 
-        $result = $artifacts->restoreVersion($team->slug, $artifactId, $version);
+        $artifact = $artifacts->getArtifact($team->slug, $artifactId);
+        $result = $artifacts->restoreVersion(
+            $team->slug,
+            $artifactId,
+            $version,
+            is_string($artifact['sharing'] ?? null) ? $artifact['sharing'] : null,
+            is_string($artifact['title'] ?? null) ? $artifact['title'] : null,
+        );
 
         return match ($result['status']) {
             'restored' => $this->restored($request, $team, $artifactId, $version),

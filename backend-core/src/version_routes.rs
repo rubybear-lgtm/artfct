@@ -1232,6 +1232,15 @@ async fn restore_version<E: EngineEnv>(
             403,
         );
     }
+    let body = req.json::<Value>().await.unwrap_or(Value::Null);
+    let expected_sharing = body
+        .get("expected_sharing")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let expected_title = body
+        .get("expected_title")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let artifact_only = match storage
         .acquire_content_locks(&[artifact_lock_key(&artifact.row_id)])
         .await
@@ -1312,22 +1321,32 @@ async fn restore_version<E: EngineEnv>(
                 );
             }
         }
-        if source.content_hash == artifact.content_hash {
-            return JsonResponseDefinition::json(
-                build_version_response(
-                    artifact_id,
-                    &base_url,
-                    artifact.current_version.max(1) as u32,
-                    false,
-                    Vec::new(),
-                    tier,
-                    sharing,
-                    artifact.title.as_deref(),
-                ),
-                200,
-            )
-            .into_response();
-        }
+         if source.content_hash == artifact.content_hash {
+             return JsonResponseDefinition::json(
+                 build_version_response(
+                     artifact_id,
+                     &base_url,
+                     artifact.current_version.max(1) as u32,
+                     false,
+                     Vec::new(),
+                     tier,
+                     sharing,
+                     artifact.title.as_deref(),
+                 ),
+                 200,
+             )
+             .into_response();
+         }
+         if let Err((message, details)) = check_public_overwrite_guard(
+             sharing,
+             artifact.title.as_deref(),
+             expected_sharing.as_deref(),
+             expected_title.as_deref(),
+         ) {
+             let mut definition = build_error_response(ErrorCode::VersionConflict, &message, 409);
+             definition.body["error"]["details"] = details;
+             return definition.into_response();
+         }
         let highest = storage
             .database
             .query_first::<HighestVersionRow>(
