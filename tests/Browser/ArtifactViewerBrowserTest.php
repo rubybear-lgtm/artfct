@@ -1571,9 +1571,16 @@ test('a_real_frame_navigation_to_the_same_artifact_fragment_then_back_to_the_das
     seedViewerBrowserArtifact($team, $owner, ['title' => 'Fragment artifact']);
     test()->actingAs($owner);
 
-    // Dashboard first so real Backs have somewhere to go.
-    $page = visit('/dashboard');
-    $page->script("window.location.assign('".viewerBrowserArtifactUrl()."')");
+    // Start at the actual team dashboard with a committed history entry.
+    // The dashboard opens artifacts in a new tab by default; select this tab
+    // for the same-tab history case, and use a genuine user click.
+    $dashboardPath = route('dashboard', ['current_team' => $team->slug], false);
+    $artifactLink = 'a[href$="'.viewerBrowserArtifactUrl().'"][target="_blank"]';
+    $page = visit($dashboardPath)
+        ->assertPathIs($dashboardPath)
+        ->assertVisible($artifactLink);
+    $page->script('document.querySelector('.json_encode($artifactLink).').target = "_self"');
+    $page->click('Fragment artifact');
 
     $page->wait(1)
         ->assertNoJavaScriptErrors()
@@ -1608,8 +1615,12 @@ test('a_real_frame_navigation_to_the_same_artifact_fragment_then_back_to_the_das
     // restored shim that re-posted would assign and reload instead, which
     // the time-origin check below and the hash check would catch. Each Back
     // gets its own wait: traversals commit asynchronously, so chained Backs
-    // would race each other.
-    $page->back()->wait(1);
+    // would race each other. Use the browser's real joint-session history
+    // traversal directly: Playwright goBack waits for a main-frame navigation,
+    // and Pest retries a timeout, so it can issue a second Back when the
+    // traversal only moves the subframe.
+    $page->page()->evaluate('() => { window.history.back(); }');
+    $page->wait(1);
 
     $page->assertNoJavaScriptErrors()
         ->assertPathIs('/a/'.VIEWER_BROWSER_ARTIFACT_ID)
@@ -1623,17 +1634,19 @@ test('a_real_frame_navigation_to_the_same_artifact_fragment_then_back_to_the_das
 
     // Second real Back: the frame navigation created a joint-history entry
     // of its own, so one more Back lands on the plain viewer again.
-    $page->back()->wait(1);
+    $page->page()->evaluate('() => { window.history.back(); }');
+    $page->wait(1);
 
     $page->assertNoJavaScriptErrors()
         ->assertPathIs('/a/'.VIEWER_BROWSER_ARTIFACT_ID);
 
     // Third real Back reaches the dashboard: Back is not trapped. (A new
     // document, so the time origin is not comparable here.)
-    $page->back()->wait(1);
+    $page->page()->evaluate('() => { window.history.back(); }');
+    $page->wait(1);
 
     $page->assertNoJavaScriptErrors()
-        ->assertPathIs('/');
+        ->assertPathIs($dashboardPath);
 });
 
 /**
