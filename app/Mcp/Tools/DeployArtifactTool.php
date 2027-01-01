@@ -51,7 +51,7 @@ final class DeployArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.23.0',
+            'guidanceVersion' => '1.24.0',
             'toolVersion' => '1.2.2',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],

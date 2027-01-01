@@ -1383,3 +1383,8 @@ test('guidance never treats browsing, drafting or a matching title as approval',
     ['handoff', 'A matching title alone does not authorize an update'],
     ['handoffs', 'asked you to work from this board or approved the change'],
 ]);
+
+test('the dashboard intent sends a locked snapshot to a page with no database', function () {
+    expect(ArtifactGuidance::intent('dashboard')['routing_rules'])
+        ->toContain('For a locked, read-only or fixed snapshot, do not pull the dashboard template or declare db: publish static HTML with the numbers inline.');
+});

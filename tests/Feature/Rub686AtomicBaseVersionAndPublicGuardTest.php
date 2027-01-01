@@ -231,5 +231,10 @@ test('final upload public confirmation refusal is preserved over a sibling missi
 
     expect($response->json('result.content.0._meta.artfct.errorCode'))->toBe('public_overwrite_requires_confirmation')
         ->and($response->json('result.content.0._meta.artfct.retryable'))->toBeFalse()
-        ->and($response->json('result.content.0._meta.artfct.nextAction'))->toBe('get_artifact');
+        ->and($response->json('result.content.0._meta.artfct.nextAction'))->toBe('get_artifact')
+        ->and($response->json('result.structuredContent.phase'))->toBe('upload')
+        ->and($response->json('result.structuredContent.worker_status'))->toBe(409)
+        ->and($response->json('result.structuredContent.worker_code'))->toBe('version_conflict')
+        ->and($response->json('result.structuredContent.reference_id'))->toBeString()->not->toBeEmpty()
+        ->and($response->json('result.structuredContent.version'))->toBe(2);
 });

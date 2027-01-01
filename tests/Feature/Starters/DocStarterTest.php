@@ -35,10 +35,11 @@ test('index.html carries the doc@1 meta and the slot and upgrade comment', funct
         ->and($html)->toContain('<link rel="stylesheet" href="doc.css">');
 });
 
-test('index.html has one script tag, export.js, loaded with defer', function () {
+test('index.html loads the viewer runtime and export.js, both with defer', function () {
     $html = docStarterFiles()['index.html'];
 
-    expect(preg_match_all('/<script\b[^>]*>/i', $html))->toBe(1)
+    expect(preg_match_all('/<script\b[^>]*>/i', $html))->toBe(2)
+        ->and($html)->toContain('<script src="/__artfct/runtime.js" defer></script>')
         ->and($html)->toContain('<script src="export.js" defer></script>');
 });
 

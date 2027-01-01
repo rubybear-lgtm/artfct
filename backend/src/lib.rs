@@ -425,6 +425,24 @@ mod worker_adapter {
         console_error_panic_hook::set_once();
 
         let engine_req = into_engine_request(req)?;
+        // The control plane sends a random reference for write attempts.
+        // Log only a validated UUID and status, never the request payload.
+        let reference_id = engine_req
+            .header("X-Artfct-Reference-Id")
+            .filter(|value| {
+                value.len() == 36
+                    && value.bytes().enumerate().all(|(index, byte)| {
+                        if matches!(index, 8 | 13 | 18 | 23) {
+                            byte == b'-'
+                        } else {
+                            byte.is_ascii_hexdigit()
+                        }
+                    })
+            })
+            .map(str::to_owned);
+        if let Some(reference_id) = reference_id.as_deref() {
+            worker::console_log!("artifact write started reference_id={}", reference_id);
+        }
         let worker_env = WorkerEnv {
             env: &env,
             db: D1SqlDb(env.d1("ARTIFACTS_DB")?),
@@ -433,6 +451,13 @@ mod worker_adapter {
             events: WorkerEventSink::new(&ctx),
         };
         let response = artfct_backend_core::handle_request(engine_req, &worker_env).await;
+        if let Some(reference_id) = reference_id {
+            worker::console_log!(
+                "artifact write completed reference_id={} status={}",
+                reference_id,
+                response.status
+            );
+        }
         if worker_env.events.outbox_dirty.load(Ordering::Relaxed) {
             if let (Ok(url), Ok(secret), Ok(d1)) = (
                 env.var(events::EVENT_URL_ENV).map(|v| v.to_string()),

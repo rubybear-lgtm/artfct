@@ -12,7 +12,7 @@ use App\Enums\ArtifactType;
 final class ArtifactGuidance
 {
     /** Bumped whenever a rule in the guidance or in a tool description changes. */
-    public const VERSION = '1.23.0';
+    public const VERSION = '1.24.0';
 
     /** @var list<string> */
     public const TOPICS = ['publish', 'search', 'collaborate', 'data', 'onboarding', 'templates', 'kanban', 'team-wiki', 'announcements', 'handoffs', 'context-post', 'team-doc', 'handoff', 'design', 'diagrams', 'dataviz', 'editorial'];
@@ -42,6 +42,7 @@ final class ArtifactGuidance
                 'Discover the team design_system before styling (search_artifacts with artifact_type: design_system).',
                 'Separate script-rebuilt metrics (data.json/data.csv) from shared team state (/__artfct/db/).',
                 'Pair every chart with keyboard tooltips and a <details> "Show as table" twin.',
+                'For a locked, read-only or fixed snapshot, do not pull the dashboard template or declare db: publish static HTML with the numbers inline.',
             ],
             'preferred_templates' => ['dashboard'],
         ],

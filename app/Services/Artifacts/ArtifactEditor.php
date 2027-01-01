@@ -9,6 +9,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -68,8 +69,9 @@ final class ArtifactEditor
             throw new PublishFailedException('The artifact service is not configured.', 'configuration_error');
         }
 
+        $referenceId = (string) Str::uuid();
         try {
-            $response = Http::withToken($credentialToken)->post(
+            $response = Http::withToken($credentialToken)->withHeaders(['X-Artfct-Reference-Id' => $referenceId])->post(
                 rtrim($workerBaseUrl, '/')."/v1/artifacts/{$artifactId}/edits",
                 array_filter([
                     'base_version' => $baseVersion,
@@ -86,11 +88,11 @@ final class ArtifactEditor
         } catch (\Throwable $exception) {
             report($exception);
 
-            throw $this->unavailable($artifactId);
+            throw $this->unavailable($artifactId, $referenceId);
         }
 
         if (! $response->successful()) {
-            throw $this->refusal($response, $artifactId, $baseVersion, $path);
+            throw $this->refusal($response, $artifactId, $baseVersion, $path, $referenceId);
         }
 
         $version = (int) $response->json('version');
@@ -144,13 +146,22 @@ final class ArtifactEditor
         ];
     }
 
-    private function unavailable(string $artifactId): PublishFailedException
+    private function unavailable(string $artifactId, ?string $referenceId = null, ?Response $response = null): PublishFailedException
     {
-        return new PublishFailedException('The artifact service is temporarily unavailable. Check the live version with get_artifact before you retry.', 'upstream_unavailable', true, 'get_artifact', [], $artifactId);
+        $details = WorkerWriteFailure::details($referenceId ?? (string) Str::uuid(), 'edit', $response);
+        WorkerWriteFailure::log($details);
+
+        return new PublishFailedException('The artifact service is temporarily unavailable. Check the live version with get_artifact before you retry.', 'upstream_unavailable', true, 'get_artifact', $details, $artifactId);
     }
 
-    private function refusal(Response $response, string $artifactId, int $baseVersion, ?string $path): PublishFailedException
+    private function refusal(Response $response, string $artifactId, int $baseVersion, ?string $path, string $referenceId): PublishFailedException
     {
+        if ($response->status() >= 500 || $response->status() === 408) {
+            return $this->unavailable($artifactId, $referenceId, $response);
+        }
+
+        $workerDetails = WorkerWriteFailure::details($referenceId, 'edit', $response);
+        WorkerWriteFailure::log($workerDetails);
         $code = $response->json('error.code');
         $details = (array) $response->json('error.details', []);
         $index = $details['edit_index'] ?? null;
@@ -158,7 +169,7 @@ final class ArtifactEditor
         $editDetails = ['artifact_id' => $artifactId, 'edit_index' => $index];
         $file = $path === null ? 'the entrypoint' : "[{$path}]";
 
-        return match (true) {
+        $failure = match (true) {
             $code === 'actor_id_required' => new PublishFailedException((string) ($response->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), 'actor_id_required', false, null, [], $artifactId),
             $code === 'idempotency_conflict' => new PublishFailedException((string) $response->json('error.message'), 'idempotency_conflict', false, null, $details, $artifactId),
             $code === 'claim_fenced' => new PublishFailedException((string) ($response->json('error.message') ?? 'Handoff claim is expired, taken over, or fenced.'), 'claim_fenced', false, null, $details, $artifactId),
@@ -175,9 +186,17 @@ final class ArtifactEditor
             $response->status() === 404 => new PublishFailedException('That artifact was not found in the authenticated workspace.', 'artifact_not_found', false, null, [], $artifactId),
             $response->status() === 413 => new PublishFailedException('The edited file or bundle would be too large.', 'payload_too_large', false, null, [], $artifactId),
             $response->status() === 429 => new PublishFailedException('The workspace is publishing too quickly. Retry shortly.', 'rate_limited', true, null, [], $artifactId),
-            $response->status() >= 500 => $this->unavailable($artifactId),
             default => new PublishFailedException('The artifact service could not accept this edit.', 'edit_rejected', false, null, [], $artifactId),
         };
+
+        return new PublishFailedException(
+            $failure->getMessage(),
+            $failure->errorCode,
+            $failure->retryable,
+            $failure->nextAction,
+            $workerDetails + $failure->details,
+            $failure->artifactId,
+        );
     }
 
     private function staleBase(string $artifactId, int $baseVersion, int $liveVersion): PublishFailedException

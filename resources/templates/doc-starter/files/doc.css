@@ -183,7 +183,36 @@ html.sheet-a4 .sheet--fixed {
   font-size: 9pt;
 }
 
+/* Narrower than a Letter sheet: reflow. Print geometry is unchanged. */
+@media screen and (max-width: 860px) {
+  .sheet,
+  html.sheet-a4 .sheet {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 24px 20px 48px;
+    box-shadow: none;
+    overflow-wrap: anywhere;
+  }
+
+  .sheet--fixed,
+  html.sheet-a4 .sheet--fixed {
+    height: auto;
+    overflow: visible;
+  }
+
+  .doc-body.is-columns {
+    column-count: 1;
+  }
+}
+
 @media print {
+  /* Paper is white, so print the light palette whatever the screen theme is. */
+  html,
+  html[data-theme] {
+    color-scheme: light;
+  }
+
   html,
   body {
     background: none;
