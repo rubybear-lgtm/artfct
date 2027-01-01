@@ -56,6 +56,30 @@
         return 'data-tip="' + esc(tip) + '" aria-label="' + esc(tip) + '"';
     }
 
+    // SVG text does not wrap. Measure the actual loaded glyphs rather than
+    // guessing a character count: wide glyphs and user-supplied labels vary.
+    // Full labels remain accessible via aria-label, marks, and the table twin.
+    function fitLabels(host) {
+        host.querySelectorAll('[data-label-width]').forEach(function (label) {
+            var full = label.getAttribute('aria-label');
+            var limit = Number(label.getAttribute('data-label-width'));
+            label.textContent = full;
+            if (label.getComputedTextLength() <= limit) return;
+
+            var characters = Array.from(full);
+            var low = 0;
+            var high = characters.length;
+            while (low < high) {
+                var mid = Math.ceil((low + high) / 2);
+                label.textContent = characters.slice(0, mid).join('') + '…';
+                if (label.getComputedTextLength() <= limit) low = mid;
+                else high = mid - 1;
+            }
+            label.textContent = characters.slice(0, low).join('') + '…';
+            if (label.getComputedTextLength() > limit) label.textContent = '';
+        });
+    }
+
     // Replace a chart without dropping keyboard focus from its current mark.
     function replaceChart(host, markup) {
         var marks = host.querySelectorAll('[data-tip]');
@@ -64,6 +88,12 @@
             document.activeElement,
         );
         host.innerHTML = markup;
+        fitLabels(host);
+        // Initial rendering can precede the themed font loading; remeasure.
+        if (document.fonts)
+            document.fonts.ready.then(function () {
+                fitLabels(host);
+            });
 
         if (focused >= 0) {
             var next = host.querySelectorAll('[data-tip]')[focused];
@@ -172,26 +202,52 @@
         // Skip x labels that would collide, and keep the end ones inside.
         var every = Math.max(1, Math.ceil((labels.length * 56) / innerW));
 
-        labels.forEach(function (lbl, i) {
-            var last = labels.length - 1;
+        var ticks = labels
+            .map(function (label, i) {
+                return {
+                    label: label,
+                    index: i,
+                    x:
+                        pad.left +
+                        (labels.length > 1
+                            ? (innerW * i) / (labels.length - 1)
+                            : 0),
+                };
+            })
+            .filter(function (tick) {
+                var last = labels.length - 1;
+                return (
+                    tick.index === last ||
+                    (tick.index % every === 0 && last - tick.index >= every)
+                );
+            });
 
-            if (i !== last && (i % every !== 0 || last - i < every)) {
-                return;
-            }
-
-            var anchor = i === 0 ? 'start' : i === last ? 'end' : 'middle';
-            var x =
-                pad.left +
-                (labels.length > 1 ? (innerW * i) / (labels.length - 1) : 0);
+        ticks.forEach(function (tick, i) {
+            var anchor =
+                i === 0 ? 'start' : i === ticks.length - 1 ? 'end' : 'middle';
+            var before = i > 0 ? tick.x - ticks[i - 1].x : innerW;
+            var after = i < ticks.length - 1 ? ticks[i + 1].x - tick.x : innerW;
+            var limit =
+                ticks.length === 1
+                    ? innerW
+                    : (anchor === 'middle'
+                          ? Math.min(before, after)
+                          : anchor === 'start'
+                            ? after / 2
+                            : before / 2) - 4;
             svgParts.push(
                 '<text x="' +
-                    x +
+                    tick.x +
                     '" y="' +
                     (height - 6) +
                     '" text-anchor="' +
                     anchor +
-                    '" fill="var(--chart-axis)" font-size="11">' +
-                    esc(lbl) +
+                    '" fill="var(--chart-axis)" font-size="11" data-label-width="' +
+                    Math.max(0, limit) +
+                    '" aria-label="' +
+                    esc(tick.label) +
+                    '">' +
+                    esc(tick.label) +
                     '</text>',
             );
         });
@@ -304,9 +360,6 @@
                 })
                 .concat([1]),
         );
-        // Labels sit above their bars so a long one has the whole width.
-        var maxChars = Math.floor(width / 7.5);
-
         var svgParts = [
             '<svg viewBox="0 0 ' +
                 width +
@@ -320,17 +373,17 @@
             var y = pad.top + idx * rowH;
             var barW = (Number(it.value) / maxVal) * innerW;
             var label = String(it.label);
-            var shown =
-                label.length > maxChars
-                    ? label.slice(0, maxChars - 1) + '…'
-                    : label;
             svgParts.push(
                 '<text x="' +
                     pad.left +
                     '" y="' +
                     (y + 14) +
-                    '" fill="var(--ink)" font-size="13">' +
-                    esc(shown) +
+                    '" fill="var(--ink)" font-size="13" data-label-width="' +
+                    (width - 2 * pad.left) +
+                    '" aria-label="' +
+                    esc(label) +
+                    '">' +
+                    esc(label) +
                     '</text>',
             );
             svgParts.push(

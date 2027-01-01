@@ -65,6 +65,7 @@ const TYPES = {
 
 const LONG =
     'Consolidate the regional checkout latency workstream ownership before the quarterly review';
+const LONG_RANKED_LABEL = 'W'.repeat(120) + ' — Longest workstream';
 
 function rows(key, collection) {
     const manifest = JSON.parse(
@@ -194,6 +195,24 @@ const artifact = createServer((req, res) => {
     }
 
     const file = match[2] || 'index.html';
+
+    if (
+        mode === 'long-labels' &&
+        match[1] === 'dashboard' &&
+        file === 'data.json'
+    ) {
+        const data = JSON.parse(
+            readFileSync(
+                'resources/templates/dashboard/files/data.json',
+                'utf8',
+            ),
+        );
+        data.trend.labels = data.trend.labels.map(
+            (_, index) => LONG + ' — Week ' + index,
+        );
+        data.ranked.items[0].label = LONG_RANKED_LABEL;
+        return json(200, data);
+    }
 
     try {
         send(
@@ -461,6 +480,41 @@ async function render(key, width, theme, state) {
         problems.push(...((await behaviour[key]?.(page, frame, width)) ?? []));
     }
 
+    if (state === 'long-labels') {
+        const labelProblems = await frame.evaluate(
+            ([trendLabel, rankedLabel]) => {
+                const issues = [];
+                for (const [kind, label] of [
+                    ['trend', trendLabel],
+                    ['ranked', rankedLabel],
+                ]) {
+                    const host = document.getElementById(kind + '-chart');
+                    const text = [...host.querySelectorAll('text')].find(
+                        (el) => el.getAttribute('aria-label') === label,
+                    );
+                    if (!text || !text.textContent.endsWith('…')) {
+                        issues.push(kind + ' long label was not fitted');
+                    }
+                    if (
+                        !document
+                            .getElementById(kind + '-table')
+                            .textContent.includes(label)
+                    ) {
+                        issues.push(kind + ' table lost the full label');
+                    }
+                    const mark = [...host.querySelectorAll('[data-tip]')].find(
+                        (el) => el.getAttribute('aria-label')?.includes(label),
+                    );
+                    if (!mark)
+                        issues.push(kind + ' chart lost the full mark label');
+                }
+                return issues;
+            },
+            [LONG + ' — Week 0', LONG_RANKED_LABEL],
+        );
+        problems.push(...labelProblems);
+    }
+
     if (shots) {
         await page.screenshot({
             path: `${shots}/${engine}-${key}-${width}-${theme}-${state}.png`,
@@ -506,6 +560,15 @@ for (const key of [
 ]) {
     for (const state of STATES) {
         await render(key, 360, 'light', state);
+        count++;
+    }
+}
+
+// Long user-supplied labels must fit even in a container below 300px,
+// and truncation must preserve full text through marks and table twins.
+for (const width of [260, 360]) {
+    for (const theme of THEMES) {
+        await render('dashboard', width, theme, 'long-labels');
         count++;
     }
 }
