@@ -7,6 +7,7 @@ use App\Enums\AuditEventType;
 use App\Jobs\IndexArtifactJob;
 use App\Models\Team;
 use App\Services\Governance\AuditLogger;
+use App\Services\Reviews\ReviewService;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -44,6 +45,8 @@ final class ArtifactVersionCreatedHandler
 
             return;
         }
+
+        app(ReviewService::class)->noteNewVersion($team, $artifactId);
 
         if (! config('indexing.enabled')) {
             $this->recordPublish($team, $artifactId, $data);

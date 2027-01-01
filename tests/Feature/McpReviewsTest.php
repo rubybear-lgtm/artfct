@@ -9,8 +9,11 @@ use App\Models\ReviewSignoff;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Auth\OrgJwtService;
+use App\Services\Events\ArtifactEventFeed;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 /*
  * RUB-713 / spec 45: reviews through the hosted MCP tools. Each "session" is a
@@ -538,4 +541,87 @@ test('a member checking status is recorded on the seats their connection holds',
 
     expect($seats[0]['last_checked_in_at'])->toBe($checkedAt)
         ->and($seats[1]['last_checked_in_at'])->toBeNull();
+});
+
+/** Publishes a page version the way the Worker's version event reaches Artfct: the page serves it and the feed records it. */
+function publishPageVersion(Team $team, int $version): void
+{
+    reviewedPage()->version = $version;
+
+    DB::transaction(fn () => app(ArtifactEventFeed::class)->appendInCurrentTransaction(
+        team: $team,
+        eventId: (string) Str::uuid(),
+        eventType: 'artifact.version_created',
+        artifactId: REVIEWED_ARTIFACT_ID,
+        actorId: null,
+        payload: ['artifact_id' => REVIEWED_ARTIFACT_ID, 'version' => $version],
+    ));
+}
+
+/** The text notices on a result, in order. */
+function notices(array $result): array
+{
+    return collect($result['content'] ?? [])->pluck('text')->filter(fn (string $text): bool => str_starts_with($text, 'Your verdict is stale'))->values()->all();
+}
+
+test('a connection with a stale verdict gets a notice on an unrelated call, and the structured result is unchanged', function () {
+    $main = reviewSession($this->team);
+    [$security] = startReview($main, ['Security']);
+    $codex = reviewSession($this->team);
+    joinSeat($codex, $security);
+    submitVerdict($codex, $security);
+    $before = reviewCall($codex, 'get_connection', []);
+    expect(notices($before))->toBe([]);
+
+    publishPageVersion($this->team, 2);
+    $after = reviewCall($codex, 'get_connection', []);
+
+    expect(notices($after))->toHaveCount(1)
+        ->and(notices($after)[0])->toContain('"Security"')
+        ->and(notices($after)[0])->toContain($security['review_id'])
+        ->and(notices($after)[0])->toContain('review_submit')
+        ->and($after['structuredContent'])->toBe($before['structuredContent'])
+        ->and(count($after['content']))->toBe(count($before['content']) + 1);
+});
+
+test('a connection with no seat gets no notice, and neither does a verdict on the current version', function () {
+    $main = reviewSession($this->team);
+    [$security] = startReview($main, ['Security']);
+    $codex = reviewSession($this->team);
+    joinSeat($codex, $security);
+    submitVerdict($codex, $security);
+    publishPageVersion($this->team, 2);
+
+    expect(notices(reviewCall($main, 'get_connection', [])))->toBe([]);
+
+    submitVerdict($codex, $security, 'approve', 2, 'fresh');
+    expect(notices(reviewCall($codex, 'get_connection', [])))->toBe([]);
+});
+
+test('an error response gets no notice', function () {
+    $main = reviewSession($this->team);
+    [$security] = startReview($main, ['Security']);
+    $codex = reviewSession($this->team);
+    joinSeat($codex, $security);
+    submitVerdict($codex, $security);
+    publishPageVersion($this->team, 2);
+
+    $result = reviewCall($codex, 'review_status', ['review_id' => 'rev_doesnotexist']);
+
+    expect($result['isError'])->toBeTrue()
+        ->and(notices($result))->toBe([]);
+});
+
+test('a closed review stops its notices', function () {
+    $main = reviewSession($this->team);
+    [$security] = startReview($main, ['Security']);
+    $codex = reviewSession($this->team);
+    joinSeat($codex, $security);
+    submitVerdict($codex, $security);
+    publishPageVersion($this->team, 2);
+    expect(notices(reviewCall($codex, 'get_connection', [])))->toHaveCount(1);
+
+    reviewOk($main, 'review_close', ['review_id' => $security['review_id'], 'outcome' => 'proceed']);
+
+    expect(notices(reviewCall($codex, 'get_connection', [])))->toBe([]);
 });

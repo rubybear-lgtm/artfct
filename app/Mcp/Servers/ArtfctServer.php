@@ -5,6 +5,7 @@ namespace App\Mcp\Servers;
 use App\Mcp\Methods\ChatGptCallTool;
 use App\Mcp\Methods\ChatGptListTools;
 use App\Mcp\Methods\ListToolsWithAnnotationTitles;
+use App\Mcp\Methods\ReviewNoticeCallTool;
 use App\Mcp\Resources\ArtifactCard;
 use App\Mcp\Resources\LibraryBrowser;
 use App\Mcp\Support\ArtifactGuidance;
@@ -134,6 +135,7 @@ final class ArtfctServer extends Server
     protected function boot(): void
     {
         $this->addMethod('tools/list', ListToolsWithAnnotationTitles::class);
+        $this->addMethod('tools/call', ReviewNoticeCallTool::class);
 
         if (request()->is('mcp/chatgpt')) {
             $this->addMethod('tools/list', ChatGptListTools::class);
