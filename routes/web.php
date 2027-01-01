@@ -155,6 +155,7 @@ Route::middleware('auth')->group(function () {
     Route::post('a/{artifactId}/review/seats/{seatId}/reset', [ArtifactReviewController::class, 'resetSeat'])->whereNumber('seatId')->name('artifacts.review.seats.reset');
     Route::post('a/{artifactId}/review/comments', [ArtifactReviewController::class, 'storeComment'])->middleware('throttle:artifact-comment-store')->name('artifacts.review.comments.store');
     Route::post('a/{artifactId}/review/close', [ArtifactReviewController::class, 'close'])->name('artifacts.review.close');
+    Route::post('a/{artifactId}/review/note', [ArtifactReviewController::class, 'editNote'])->name('artifacts.review.note');
     Route::post('a/{artifactId}/review/approve', [ArtifactReviewController::class, 'approve'])->name('artifacts.review.approve');
 });
 

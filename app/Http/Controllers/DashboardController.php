@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Contracts\ArtifactDirectory;
 use App\Enums\Plan;
+use App\Enums\ReviewLabel;
 use App\Models\Collection;
 use App\Models\CollectionArtifact;
 use App\Models\McpConnection;
@@ -18,6 +19,7 @@ use App\Services\Search\SearchService;
 use App\Support\ClientIp;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -111,6 +113,7 @@ class DashboardController extends Controller
             'q' => ['nullable', 'string', 'max:500'],
             'collection' => ['nullable', 'string', 'max:255'],
             'since' => ['nullable', 'date'],
+            'review' => ['nullable', Rule::in(ReviewLabel::values())],
             'scope' => ['nullable', 'in:team,mine'],
         ]);
 
@@ -137,6 +140,7 @@ class DashboardController extends Controller
                         'repo' => null,
                         'collection' => $filters['collection'] ?? null,
                         'since' => $filters['since'] ?? null,
+                        'review_status' => $filters['review'] ?? null,
                     ],
                     20,
                     actor: (string) $request->user()->id,
@@ -191,6 +195,7 @@ class DashboardController extends Controller
                 'q' => $query,
                 'collection' => $filters['collection'] ?? '',
                 'since' => $filters['since'] ?? '',
+                'review' => $filters['review'] ?? '',
                 'scope' => $scope,
             ],
             'searched' => $searched,
@@ -230,6 +235,9 @@ class DashboardController extends Controller
             'snippet' => $result->snippet,
             'agent' => $result->agent,
             'canonical' => in_array($result->id, $canonicalIds, true),
+            'review' => $result->review,
+            'textVersion' => $result->textVersion,
+            'version' => $result->version,
         ], $results);
     }
 

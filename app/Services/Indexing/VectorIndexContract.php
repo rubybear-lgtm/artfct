@@ -23,6 +23,14 @@ interface VectorIndexContract
     public function deleteArtifactVectors(string $orgId, string $artifactId): void;
 
     /**
+     * Replaces only the chunks of one source (a closing note, say) and keeps the
+     * artifact's other chunks as they are.
+     *
+     * @param  array<int, VectorChunk>  $chunks
+     */
+    public function replaceSourceChunks(string $orgId, string $artifactId, string $source, array $chunks): void;
+
+    /**
      * Top `$limit` chunks in `$orgId`'s index by cosine similarity to
      * `$queryVector`. Never returns chunks belonging to another org — spec
      * 13 DoD: "A search by org A's token returns nothing belonging to org

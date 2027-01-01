@@ -270,6 +270,16 @@
                         "description": "Optional ISO-8601 time: only artifacts updated at or after it, to find sources that changed since you last read them.",
                         "type": ["string", "null"]
                     },
+                    "review_status": {
+                        "description": "Optional review filter: open, approved (a person approved the current version), changes_requested or unreviewed.",
+                        "enum": [
+                            "open",
+                            "approved",
+                            "changes_requested",
+                            "unreviewed"
+                        ],
+                        "type": ["string", "null"]
+                    },
                     "limit": {
                         "description": "Maximum number of results, from 1 to 50.",
                         "minimum": 1,

@@ -15,7 +15,29 @@ export interface HomeFilters {
     q: string;
     collection: string;
     since: string;
+    review: '' | HomeReviewStatus;
     scope: 'team' | 'mine';
+}
+
+/** The review label of a page at its current version (RUB-717). */
+export type HomeReviewStatus =
+    | 'open'
+    | 'approved'
+    | 'changes_requested'
+    | 'unreviewed';
+
+export interface HomeReviewApproval {
+    name: string | null;
+    version: number;
+    approved_at: string;
+}
+
+/** A result's review data. Null when the viewer may not open the page. */
+export interface HomeSearchReview {
+    status: HomeReviewStatus;
+    note: string | null;
+    approved_version: number | null;
+    approvals: HomeReviewApproval[];
 }
 
 export interface HomeSearchResult {
@@ -26,6 +48,9 @@ export interface HomeSearchResult {
     snippet: string;
     agent: string | null;
     canonical: boolean;
+    version: number | null;
+    textVersion: number | null;
+    review: HomeSearchReview | null;
 }
 
 export interface HomeRecentArtifact {

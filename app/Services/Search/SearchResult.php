@@ -26,5 +26,17 @@ final readonly class SearchResult
         public ?string $updatedAt = null,
         public ?string $artifactType = null,
         public ?string $model = null,
+        /**
+         * Review standing at search time, or null when the viewer may not open the
+         * page or it has no review: status, note, approved_version and approvals
+         * (who approved which version, and when). Never comment text.
+         *
+         * @var array{status: string, note: ?string, approved_version: ?int, approvals: list<array{name: ?string, version: int, approved_at: string}>}|null
+         */
+        public ?array $review = null,
+        /** The version the matched text was written against: the indexed page, or the version a closing note closed on. */
+        public ?int $textVersion = null,
+        /** Which text matched: VectorChunk::SOURCE_PAGE or VectorChunk::SOURCE_CLOSING_NOTE. */
+        public ?string $textSource = null,
     ) {}
 }

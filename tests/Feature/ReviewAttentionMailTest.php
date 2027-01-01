@@ -173,7 +173,7 @@ test('a joined seat with no verdict yet is not made stale by a new version, and 
     Notification::assertNothingSent();
 
     amAgentVerdict($review, $this->starter, 'Claude seat', ReviewVerdictKind::Approve, 2);
-    app(ReviewService::class)->close($review, new ReviewActor($this->starter->id, "user:{$this->starter->id}"), ReviewOutcome::Proceed, 'Shipping.');
+    app(ReviewService::class)->close($review, new ReviewActor($this->starter->id, "user:{$this->starter->id}"), new ArtifactSnapshot($review->artifact_id, 1), ReviewOutcome::Proceed, 'Shipping.');
     Notification::fake();
     amPublishVersion($this->team, 3);
     (new SendReviewAttentionMail($review->id))->handle(app(ReviewService::class));

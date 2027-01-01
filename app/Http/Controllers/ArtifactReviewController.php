@@ -134,11 +134,30 @@ final class ArtifactReviewController extends Controller
             'closing_note' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        return $this->act($artifactId, function () use ($team, $user, $artifactId, $validated): void {
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $validated): void {
             $this->reviews->close(
                 $this->currentReview($team, $user, $artifactId),
                 $this->actor($user),
+                $this->snapshot($artifactId, $artifact),
                 ReviewOutcome::from($validated['outcome']),
+                $validated['closing_note'] ?? null,
+            );
+        });
+    }
+
+    /** Edits the closing note of a closed review; the outcome and the closed state stay (RUB-717). */
+    public function editNote(Request $request, string $artifactId): RedirectResponse
+    {
+        [$user, $team, $artifact] = $this->member($request, $artifactId);
+        $validated = $request->validate([
+            'closing_note' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $validated): void {
+            $this->reviews->editClosingNote(
+                $this->currentReview($team, $user, $artifactId),
+                $this->actor($user),
+                $this->snapshot($artifactId, $artifact),
                 $validated['closing_note'] ?? null,
             );
         });

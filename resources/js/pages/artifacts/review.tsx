@@ -93,6 +93,7 @@ interface Props {
     invites: Record<string, string>;
     frameUrl?: string;
     canClose: boolean;
+    canEditNote: boolean;
 }
 
 const LABELS: Record<ReviewState['label'], string> = {
@@ -182,6 +183,7 @@ export default function ArtifactReview({
     invites,
     frameUrl,
     canClose,
+    canEditNote,
 }: Props) {
     const [tab, setTab] = useState<Tab>('overview');
     const [busy, setBusy] = useState(false);
@@ -193,6 +195,7 @@ export default function ArtifactReview({
         'proceed' | 'revise' | 'dropped' | ''
     >('');
     const [closingNote, setClosingNote] = useState('');
+    const [noteDraft, setNoteDraft] = useState(current?.closingNote ?? '');
     const [seatLabel, setSeatLabel] = useState('');
     const [question, setQuestion] = useState('');
     const [seatLines, setSeatLines] = useState('');
@@ -280,6 +283,26 @@ export default function ArtifactReview({
                 {
                     preserveScroll: true,
                     onSuccess: () => toast.success('Review closed.'),
+                    onFinish: done,
+                },
+            ),
+        );
+    };
+
+    const saveNote = (event: FormEvent) => {
+        event.preventDefault();
+
+        if (busy) {
+            return;
+        }
+
+        run(() =>
+            router.post(
+                review.note.url(artifact.id),
+                { closing_note: noteDraft },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => toast.success('Closing note saved.'),
                     onFinish: done,
                 },
             ),
@@ -510,6 +533,44 @@ export default function ArtifactReview({
                                             <p className="mt-1 whitespace-pre-line text-muted-foreground">
                                                 {current.closingNote}
                                             </p>
+                                        )}
+                                        {canEditNote && (
+                                            <form
+                                                aria-label="Edit closing note"
+                                                className="mt-3 flex max-w-xl flex-col gap-3"
+                                                onSubmit={saveNote}
+                                            >
+                                                <label className="flex flex-col gap-1 text-sm">
+                                                    Closing note
+                                                    <textarea
+                                                        value={noteDraft}
+                                                        onChange={(event) =>
+                                                            setNoteDraft(
+                                                                event.target
+                                                                    .value,
+                                                            )
+                                                        }
+                                                        rows={3}
+                                                        maxLength={2000}
+                                                        disabled={busy}
+                                                        className="rounded-md border border-border bg-transparent p-2 text-base"
+                                                    />
+                                                </label>
+                                                <p className="text-sm text-muted-foreground">
+                                                    Search shows the saved note
+                                                    for this page. The outcome
+                                                    and the closed state do not
+                                                    change.
+                                                </p>
+                                                <Button
+                                                    type="submit"
+                                                    variant="outline"
+                                                    className="min-h-11 self-start"
+                                                    disabled={busy}
+                                                >
+                                                    Save closing note
+                                                </Button>
+                                            </form>
                                         )}
                                     </div>
                                 )}

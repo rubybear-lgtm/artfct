@@ -19,7 +19,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $commit_sha
  * @property Carbon $chunk_created_at
  */
-#[Fillable(['team_id', 'artifact_id', 'text', 'search_text', 'embedding', 'agent', 'repo_url', 'commit_sha', 'chunk_created_at'])]
+#[Fillable(['team_id', 'artifact_id', 'text', 'search_text', 'embedding', 'agent', 'repo_url', 'commit_sha', 'chunk_created_at', 'source', 'source_version'])]
 class ArtifactChunk extends Model
 {
     /** @use HasFactory<ArtifactChunkFactory> */
@@ -28,5 +28,6 @@ class ArtifactChunk extends Model
     protected $casts = [
         'embedding' => 'array',
         'chunk_created_at' => 'datetime',
+        'source_version' => 'integer',
     ];
 }

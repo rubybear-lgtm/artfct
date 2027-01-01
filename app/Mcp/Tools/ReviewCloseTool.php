@@ -61,7 +61,7 @@ final class ReviewCloseTool extends ReviewTool
                 return $artifact;
             }
 
-            $review = $reviews->close($review, $actor, ReviewOutcome::from($validated['outcome']), $validated['closing_note'] ?? null);
+            $review = $reviews->close($review, $actor, $artifact, ReviewOutcome::from($validated['outcome']), $validated['closing_note'] ?? null);
 
             return $reviews->status($review, $actor, $artifact);
         });

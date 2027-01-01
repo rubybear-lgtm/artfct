@@ -25,10 +25,11 @@ use Illuminate\Support\Str;
  * @property int|null $previous_review_id
  * @property ReviewOutcome|null $outcome
  * @property string|null $closing_note
+ * @property int|null $closing_version
  * @property Carbon|null $closed_at
  * @property string|null $idempotency_key
  */
-#[Fillable(['public_id', 'team_id', 'artifact_id', 'question', 'starter_user_id', 'starter_actor_id', 'started_version', 'open_artifact_id', 'previous_review_id', 'outcome', 'closing_note', 'closed_at', 'idempotency_key'])]
+#[Fillable(['public_id', 'team_id', 'artifact_id', 'question', 'starter_user_id', 'starter_actor_id', 'started_version', 'open_artifact_id', 'previous_review_id', 'outcome', 'closing_note', 'closing_version', 'closed_at', 'idempotency_key'])]
 class Review extends Model
 {
     /** @use HasFactory<ReviewFactory> */
@@ -67,6 +68,7 @@ class Review extends Model
         return [
             'outcome' => ReviewOutcome::class,
             'closed_at' => 'datetime',
+            'closing_version' => 'integer',
             'started_version' => 'integer',
         ];
     }

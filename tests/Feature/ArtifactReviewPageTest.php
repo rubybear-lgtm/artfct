@@ -360,7 +360,7 @@ test('the activity list shows only the events of the page current review', funct
     $actor = new ReviewActor($member->id, "user:{$member->id}");
     $first = rpStartReview($this->team, $member, ['Claude seat']);
     $this->actingAs($member)->post(route('artifacts.review.approve', ['artifactId' => RP_ARTIFACT_ID]));
-    $service->close($first, $actor, ReviewOutcome::Proceed, 'Ship it');
+    $service->close($first, $actor, new ArtifactSnapshot($first->artifact_id, 1), ReviewOutcome::Proceed, 'Ship it');
     $service->start($this->team, $actor, rpSnapshot(), 'Second round?', ['Gemini seat'], 'second-round');
 
     $this->actingAs($member)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page

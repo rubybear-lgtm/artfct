@@ -8,6 +8,7 @@ use App\Enums\ReviewMonitoring;
 use App\Enums\ReviewOutcome;
 use App\Enums\ReviewVerdictKind;
 use App\Enums\TeamRole;
+use App\Jobs\IndexReviewNotesJob;
 use App\Jobs\SendReviewAttentionMail;
 use App\Mcp\Support\McpTimestamp;
 use App\Models\ArtifactComment;
@@ -269,36 +270,68 @@ final class ReviewService
     /**
      * Stops verdicts and records how the review ended. Only the person who
      * started it, or a team admin, may close it.
+     *
+     * A closed review stays closed. The same outcome with a new closing note
+     * edits only the note, and the note is indexed again (RUB-717). Any other
+     * change to a closed review is refused.
      */
-    public function close(Review $review, ReviewActor $actor, ReviewOutcome $outcome, ?string $closingNote): Review
+    public function close(Review $review, ReviewActor $actor, ArtifactSnapshot $artifact, ReviewOutcome $outcome, ?string $closingNote): Review
     {
         $this->assertMember($review->team, $actor);
+        $this->assertSameArtifact($review, $artifact);
 
         if (! $this->canManage($review, $actor)) {
             throw new ReviewException('not_review_starter', 'Only the person who started this review, or a team admin, can close it.');
         }
 
-        return DB::transaction(function () use ($review, $actor, $outcome, $closingNote): Review {
+        $noteChanged = false;
+        $review = DB::transaction(function () use ($review, $actor, $artifact, $outcome, $closingNote, &$noteChanged): Review {
             $review = Review::query()->lockForUpdate()->findOrFail($review->id);
 
             if (! $review->isOpen()) {
-                if ($review->outcome === $outcome && $review->closing_note === $closingNote) {
-                    return $review;
+                if ($review->outcome !== $outcome) {
+                    $this->assertOpen($review);
                 }
 
-                $this->assertOpen($review);
+                if ($review->closing_note !== $closingNote) {
+                    $review->update(['closing_note' => $closingNote]);
+                    $noteChanged = true;
+                }
+
+                return $review;
             }
 
             $review->update([
                 'outcome' => $outcome,
                 'closing_note' => $closingNote,
+                'closing_version' => $artifact->version,
                 'closed_at' => now(),
                 'open_artifact_id' => null,
             ]);
             $this->record($review, $actor, 'review.closed', ['outcome' => $outcome->value]);
+            $noteChanged = $closingNote !== null;
 
             return $review;
         });
+
+        if ($noteChanged) {
+            IndexReviewNotesJob::dispatch($review->team_id, $review->artifact_id)->onQueue('indexing');
+        }
+
+        return $review;
+    }
+
+    /**
+     * Edits the closing note of a closed review (RUB-717). The outcome stays as
+     * it was; only the person who started the review or a team admin may edit.
+     */
+    public function editClosingNote(Review $review, ReviewActor $actor, ArtifactSnapshot $artifact, ?string $closingNote): Review
+    {
+        if ($review->isOpen()) {
+            throw new ReviewException('review_open', 'Close the review before editing its closing note.');
+        }
+
+        return $this->close($review, $actor, $artifact, $review->outcome, $closingNote);
     }
 
     /** The label and approval note for the review's page at its current version. */
@@ -318,6 +351,48 @@ final class ReviewService
             $review->signoffs()->pluck('version')->map(fn (mixed $version): int => (int) $version)->values()->all(),
             $currentVerdicts,
         );
+    }
+
+    /**
+     * The review standing and approvals of each artifact a search returned
+     * (RUB-717), keyed by artifact id. Each artifact's latest review is the one
+     * read, and it is read only when the viewer may open that page now, so
+     * nobody who cannot open a page sees its review data.
+     *
+     * @param  array<string, int>  $currentVersions  artifact id => current version from the directory
+     * @return array<string, array{standing: ReviewStanding, approvals: list<array{name: ?string, version: int, approved_at: string}>}>
+     */
+    public function searchStandings(Team $team, ?User $viewer, array $currentVersions): array
+    {
+        if ($viewer === null || $currentVersions === []) {
+            return [];
+        }
+
+        $latestReviews = Review::query()
+            ->where('team_id', $team->id)
+            ->whereIn('artifact_id', array_keys($currentVersions))
+            ->with(['signoffs.user'])
+            ->orderByDesc('id')
+            ->get()
+            ->unique('artifact_id');
+
+        $found = [];
+        foreach ($latestReviews as $review) {
+            if (! $this->mayOpenPage($review, $viewer)) {
+                continue;
+            }
+
+            $found[$review->artifact_id] = [
+                'standing' => $this->standing($review, new ArtifactSnapshot($review->artifact_id, $currentVersions[$review->artifact_id])),
+                'approvals' => $review->signoffs->map(fn (ReviewSignoff $signoff): array => [
+                    'name' => $signoff->user->name,
+                    'version' => (int) $signoff->version,
+                    'approved_at' => $signoff->created_at->toIso8601String(),
+                ])->values()->all(),
+            ];
+        }
+
+        return $found;
     }
 
     /**
