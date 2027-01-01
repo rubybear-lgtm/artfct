@@ -2,6 +2,7 @@
 
 namespace App\Services\Reviews;
 
+use App\Contracts\ArtifactDirectory;
 use App\Enums\ReviewApp;
 use App\Enums\ReviewMonitoring;
 use App\Enums\ReviewOutcome;
@@ -17,12 +18,12 @@ use App\Models\ReviewSignoff;
 use App\Models\ReviewVerdict;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\Artifacts\SignedInArtifactLookup;
 use App\Services\Events\ArtifactEventFeed;
 use App\Services\Sharing\ArtifactVisibility;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -52,7 +53,7 @@ final class ReviewService
 
     public function __construct(
         private ArtifactEventFeed $feed,
-        private SignedInArtifactLookup $lookup,
+        private ArtifactDirectory $artifacts,
     ) {}
 
     /**
@@ -475,7 +476,7 @@ final class ReviewService
             }
 
             // A notice names the page, so it goes only to a person who can still open it.
-            $mayOpen[$seat->review_id] ??= $this->mayOpenPage($seat->review, $user);
+            $mayOpen[$seat->review_id] ??= rescue(fn (): bool => $this->mayOpenPage($seat->review, $user), false);
 
             if (! $mayOpen[$seat->review_id]) {
                 continue;
@@ -517,21 +518,30 @@ final class ReviewService
     }
 
     /**
-     * Whether this person may still open the review's page: a current member of
-     * the review's team who can see the artifact now. A person removed from the
-     * team, or an artifact made private by someone else, fails this.
+     * Whether this person may still open the reviewed page: a current member of
+     * the review's team who can see the artifact now. Read with this person's
+     * own credential, including from a queue job, where nobody is signed in.
      */
     public function mayOpenPage(Review $review, User $user): bool
     {
-        $found = $this->lookup->find($user, $review->artifact_id);
+        $team = $review->team;
 
-        if ($found === null || $found[0]->id !== $review->team_id) {
+        if ($user->deactivated_at !== null || $user->teamRole($team) === null) {
             return false;
         }
 
-        [$team, $artifact] = $found;
+        $previous = Auth::user();
+        Auth::setUser($user);
 
-        return ArtifactVisibility::canView($artifact['sharing'] ?? null, $artifact['owner_user_id'] ?? null, $user, $team);
+        try {
+            $artifact = $this->artifacts->getArtifact($team->slug, $review->artifact_id);
+        } finally {
+            $previous === null ? Auth::forgetUser() : Auth::setUser($previous);
+        }
+
+        return $artifact !== null
+            && ($artifact['revoked_at'] ?? null) === null
+            && ArtifactVisibility::canView($artifact['sharing'] ?? null, $artifact['owner_user_id'] ?? null, $user, $team);
     }
 
     /**

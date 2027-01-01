@@ -13,12 +13,14 @@ use App\Models\ReviewSeat;
 use App\Models\Team;
 use App\Models\User;
 use App\Notifications\Reviews\ReviewAttention;
+use App\Services\Artifacts\HttpArtifactDirectory;
 use App\Services\Events\ArtifactEventFeed;
 use App\Services\Reviews\ArtifactSnapshot;
 use App\Services\Reviews\ReviewActor;
 use App\Services\Reviews\ReviewService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -270,4 +272,28 @@ test('a new version records one review.stale event per review, however often the
         ->and($stale->first()->payload['review_id'])->toBe($review->public_id)
         ->and(collect($service->activity($review))->pluck('type')->all())->toContain('review.stale')
         ->and(ArtifactEventFeed::FEED_EVENT_TYPES)->toContain('review.stale');
+});
+
+test('the queued job reads the page with the starter\'s own credential', function () {
+    // The real directory: the fake needs no credential, so it cannot show that a job, with nobody signed in, has one.
+    configureSigning(testSigningKey());
+    config(['services.worker.base_url' => 'https://worker.test']);
+    app()->instance(ArtifactDirectory::class, HttpArtifactDirectory::default());
+    Http::fake(['worker.test/*' => Http::response(['id' => AM_ARTIFACT_ID, 'sharing' => 'team', 'version' => 1])]);
+    Notification::fake();
+    Queue::fake();
+
+    $review = amStart($this->team, $this->starter, ['Security']);
+    $reviews = app(ReviewService::class);
+    $actor = new ReviewActor($this->reviewer->id, "user:{$this->reviewer->id}");
+    $code = $reviews->seatCode($review, $review->seats()->firstOrFail());
+    $reviews->join($review, $actor, amSnapshot(), $code, ReviewApp::Other, 'a model');
+    $reviews->submit($review, $actor, amSnapshot(), $code, 1, ReviewVerdictKind::Approve, 'Fine.', ReviewMonitoring::NoneReported, 'k1');
+
+    expect(auth()->check())->toBeFalse();
+    app()->call([new SendReviewAttentionMail($review->id), 'handle']);
+
+    Notification::assertSentTo($this->starter, ReviewAttention::class);
+    Http::assertSent(fn ($request): bool => $request->hasHeader('Authorization'));
+    expect(auth()->check())->toBeFalse();
 });
