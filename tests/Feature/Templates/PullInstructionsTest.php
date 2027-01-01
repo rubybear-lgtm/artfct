@@ -50,11 +50,11 @@ test('pull_template returns the instructions on a new pull and on a retry', func
         ->and($retried['created'])->toBeFalse()
         ->and($retried['instructions'])->toBe($pulled['instructions'])
         ->and($pulled['instructions'])->toBe(
-            "You have pulled this template: it is published as artifact {$pulled['id']}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact.\n\n"
+            "You have pulled this template: it is published as artifact {$pulled['id']}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact. Steps below that search for an existing page or pull the template are already done: skip them.\n\n"
             .trim((string) preg_replace('/^---\n.*?\n---\n/s', '', $skill))
         )
         ->not->toContain("\n---\nname:");
-})->with(['announcements', 'dashboard', 'deck-starter', 'doc-starter', 'kanban', 'post-starter', 'team-wiki']);
+})->with(['announcements', 'dashboard', 'deck-starter', 'doc-starter', 'handoffs', 'kanban', 'post-starter', 'team-wiki']);
 
 test('no template tells the agent to copy files from a plugin folder', function () {
     foreach (app(TemplateCatalog::class)->all() as $template) {
@@ -68,3 +68,15 @@ test('the starter instructions say a pull already published the page', function 
     expect($skill)->toMatch('/This publishes the (new )?(doc|deck|post), so keep its `id`/')
         ->toMatch('/if you already have an `id` from a pull/i');
 })->with(['doc-starter', 'deck-starter', 'post-starter']);
+
+test('no template tells the agent to pull again once it has the page', function () {
+    foreach (app(TemplateCatalog::class)->all() as $template) {
+        foreach (explode("\n", $template->skill) as $line) {
+            if (preg_match('/call `pull_template`/i', $line) === 1) {
+                expect($line)->toMatch('/already have an `id` from a pull/', "{$template->key}: {$line}");
+            }
+
+            expect($line)->not->toMatch('/(?<!do not )(pull (it|the template|the starter) again|new `request_id`)/i', "{$template->key}: {$line}");
+        }
+    }
+});

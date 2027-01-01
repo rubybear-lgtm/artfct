@@ -22,7 +22,7 @@ Collection `handoffs`, indexed on `routing_key` (`{assignee}:{state}`, for examp
 
 ## Named handoff lifecycle
 
-Always pass a unique `idempotency_key` on every mutation so retries are safe:
+Pass an `idempotency_key` on every mutation. Use a new key for each operation. When you retry a call that may have gone through, send the same key and the same arguments, so it cannot happen twice:
 
 1. `handoff_open(board_id, doc_id, kind, target_artifact_id, target_version, assignee, summary, idempotency_key)` — opens a new handoff in `open` state.
 2. `handoff_claim(board_id, doc_id, if_version, lease_seconds, idempotency_key)` — claims an `open` row; server stamps your signed `actor_id`, a fresh UUID `claim_id`, and `lease_until`.

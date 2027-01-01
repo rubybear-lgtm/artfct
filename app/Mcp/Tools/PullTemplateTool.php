@@ -160,7 +160,7 @@ final class PullTemplateTool extends FeatureFlaggedTool
         $skill = (string) app(TemplateCatalog::class)->find($templateKey)?->skill;
         $body = trim((string) preg_replace('/\A---\n.*?\n---\n/s', '', $skill));
 
-        return "You have pulled this template: it is published as artifact {$artifactId}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact.\n\n{$body}";
+        return "You have pulled this template: it is published as artifact {$artifactId}. Fill in that artifact as described below. Do not pull it again or deploy it as a new artifact. Steps below that search for an existing page or pull the template are already done: skip them.\n\n{$body}";
     }
 
     /**
