@@ -573,6 +573,12 @@ final class ArtifactViewerController extends Controller
             });
         }
 
+        // The review page sends `from=review` so the reader stays on it. Any
+        // other value, or none, returns to the artifact page as before.
+        if ($request->input('from') === 'review') {
+            return redirect()->route('artifacts.review', ['artifactId' => $artifactId]);
+        }
+
         return redirect()->route('artifacts.show', ['artifactId' => $artifactId]);
     }
 

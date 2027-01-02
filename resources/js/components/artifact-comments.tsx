@@ -35,6 +35,8 @@ interface Props {
     className?: string;
     /** False hides the general composer, for pages with their own. */
     showComposer?: boolean;
+    /** Where resolve returns the reader: 'review' keeps them on the review page. */
+    resolveFrom?: 'review';
 }
 
 type PendingAction =
@@ -54,6 +56,7 @@ export default function ArtifactComments({
     comments: items,
     className,
     showComposer = true,
+    resolveFrom,
 }: Props) {
     const [body, setBody] = useState('');
     const [replyTo, setReplyTo] = useState<number | null>(null);
@@ -102,7 +105,7 @@ export default function ArtifactComments({
         setPending({ kind: 'resolve', commentId: comment.id });
         router.patch(
             comments.resolve.url({ artifactId, commentId: comment.id }),
-            { resolved: !comment.resolved },
+            { resolved: !comment.resolved, from: resolveFrom },
             {
                 only: ['comments'],
                 preserveScroll: true,

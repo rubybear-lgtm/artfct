@@ -457,3 +457,53 @@ test('closing needs a known outcome', function () {
         ->post(route('artifacts.review.close', ['artifactId' => RP_ARTIFACT_ID]), ['outcome' => 'approved'])
         ->assertSessionHasErrors('outcome');
 });
+
+test('resolving a comment from the review page returns to the review page', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $reviewer = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter, ['Claude seat']);
+    $this->actingAs($reviewer)
+        ->post(route('artifacts.review.comments.store', ['artifactId' => RP_ARTIFACT_ID]), ['body' => 'Check the churn numbers.'])
+        ->assertRedirect(rpPageUrl());
+    $comment = ArtifactComment::query()->sole();
+    $resolveUrl = route('artifacts.comments.resolve', ['artifactId' => RP_ARTIFACT_ID, 'commentId' => $comment->id]);
+
+    $this->actingAs($reviewer)
+        ->patch($resolveUrl, ['resolved' => true, 'from' => 'review'])
+        ->assertRedirect(rpPageUrl());
+    expect($comment->fresh()->resolved_at)->not->toBeNull();
+
+    $this->actingAs($reviewer)
+        ->patch($resolveUrl, ['resolved' => false, 'from' => 'review'])
+        ->assertRedirect(rpPageUrl());
+    expect($comment->fresh()->resolved_at)->toBeNull();
+});
+
+test('resolving a comment from the artifact page still returns to the artifact page', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $reviewer = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter, ['Claude seat']);
+    $this->actingAs($reviewer)
+        ->post(route('artifacts.review.comments.store', ['artifactId' => RP_ARTIFACT_ID]), ['body' => 'Check the churn numbers.']);
+    $comment = ArtifactComment::query()->sole();
+
+    $this->actingAs($reviewer)
+        ->patch(route('artifacts.comments.resolve', ['artifactId' => RP_ARTIFACT_ID, 'commentId' => $comment->id]), ['resolved' => true])
+        ->assertRedirect(route('artifacts.show', ['artifactId' => RP_ARTIFACT_ID]));
+    expect($comment->fresh()->resolved_at)->not->toBeNull();
+});
+
+test('resolving a review comment is refused to a signed-in user outside the artifact team', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $reviewer = memberOfTeam($this->team, TeamRole::Member);
+    $outsider = User::factory()->create();
+    rpStartReview($this->team, $starter, ['Claude seat']);
+    $this->actingAs($reviewer)
+        ->post(route('artifacts.review.comments.store', ['artifactId' => RP_ARTIFACT_ID]), ['body' => 'Check the churn numbers.']);
+    $comment = ArtifactComment::query()->sole();
+
+    $this->actingAs($outsider)
+        ->patch(route('artifacts.comments.resolve', ['artifactId' => RP_ARTIFACT_ID, 'commentId' => $comment->id]), ['resolved' => true, 'from' => 'review'])
+        ->assertNotFound();
+    expect($comment->fresh()->resolved_at)->toBeNull();
+});
