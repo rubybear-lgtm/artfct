@@ -1,7 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { SubmitEvent } from 'react';
 import { toast } from 'sonner';
 
 import { AiToolIcon } from '@/components/ai-tool-icon';
@@ -269,7 +269,7 @@ export default function ArtifactReview({
             ),
         );
 
-    const closeReview = (event: FormEvent) => {
+    const closeReview = (event: SubmitEvent) => {
         event.preventDefault();
 
         if (outcome === '' || busy) {
@@ -289,7 +289,7 @@ export default function ArtifactReview({
         );
     };
 
-    const saveNote = (event: FormEvent) => {
+    const saveNote = (event: SubmitEvent) => {
         event.preventDefault();
 
         if (busy) {
@@ -309,7 +309,7 @@ export default function ArtifactReview({
         );
     };
 
-    const startReview = (event: FormEvent) => {
+    const startReview = (event: SubmitEvent) => {
         event.preventDefault();
         const seatNames = seatLines
             .split('\n')
@@ -328,7 +328,7 @@ export default function ArtifactReview({
         );
     };
 
-    const addSeat = (event: FormEvent) => {
+    const addSeat = (event: SubmitEvent) => {
         event.preventDefault();
 
         if (seatLabel.trim() === '') {
@@ -716,6 +716,7 @@ export default function ArtifactReview({
                                         artifactId={artifact.id}
                                         comments={comment}
                                         showComposer={false}
+                                        resolveFrom="review"
                                         className="mt-0 max-w-none border-t-0 pt-0"
                                     />
                                 </div>
@@ -733,6 +734,7 @@ export default function ArtifactReview({
                                         artifactId={artifact.id}
                                         comments={comment}
                                         showComposer={false}
+                                        resolveFrom="review"
                                         className="mt-0 max-w-none border-t-0 pt-0"
                                     />
                                 </div>
