@@ -148,6 +148,9 @@ final class ArtifactPublisher
             // A new version keeps the artifact's existing sharing, so those
             // fields are deliberately absent from a version request.
             if ($versionPublish) {
+                // A stale Worker still honors this legacy flag. New Workers
+                // ignore it and enforce public confirmation unconditionally.
+                $payload['require_public_confirmation'] = true;
                 if ($command->baseVersion !== null) {
                     $payload['base_version'] = $command->baseVersion;
                 }
@@ -157,7 +160,6 @@ final class ArtifactPublisher
                 if ($command->expectedTitle !== null) {
                     $payload['expected_title'] = $command->expectedTitle;
                 }
-                $payload['require_public_confirmation'] = $command->requirePublicConfirmation;
                 if ($command->mode === 'patch') {
                     $payload['mode'] = 'patch';
                     if ($command->remove !== []) {
@@ -192,13 +194,30 @@ final class ArtifactPublisher
                 $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, ['reference_id' => $referenceId], $createdArtifactId);
             }
 
-            $created = Http::withToken($token)
-                ->timeout($remaining)
-                ->connectTimeout(min(5.0, $remaining))
-                ->post(
-                    $versionPublish ? $baseUrl.'/v1/artifacts/'.$artifactIdInput.'/versions' : $baseUrl.'/v1/artifacts',
-                    $payload,
-                );
+            $createUrl = $versionPublish ? $baseUrl.'/v1/artifacts/'.$artifactIdInput.'/versions' : $baseUrl.'/v1/artifacts';
+            // Only retry an explicit Worker contention refusal (no reservation
+            // was accepted). A timeout or generic 5xx may have committed.
+            for ($attempt = 1; ; $attempt++) {
+                $created = Http::withToken($token)
+                    ->withHeaders(['X-Artfct-Reference-Id' => $referenceId])
+                    ->timeout($remaining)
+                    ->connectTimeout(min(5.0, $remaining))
+                    ->post($createUrl, $payload);
+
+                if ($attempt >= 3 || ! WorkerWriteFailure::isContention($created)) {
+                    break;
+                }
+
+                $remaining = $this->remainingSeconds($deadline);
+                if ($remaining <= 0.25) {
+                    break;
+                }
+                usleep(100_000 * $attempt);
+                $remaining = $this->remainingSeconds($deadline);
+                if ($remaining <= 0.05) {
+                    break;
+                }
+            }
 
             $uploadedHandoffVersion = null;
             if ($created->successful()) {
@@ -242,7 +261,9 @@ final class ArtifactPublisher
             throw $exception;
         } catch (\Throwable $exception) {
             report($exception);
-            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, ['reference_id' => $referenceId], $createdArtifactId);
+            $details = WorkerWriteFailure::details($referenceId, 'publish');
+            WorkerWriteFailure::log($details);
+            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable. Check whether the publish completed before retrying.', true, $versionPublish ? 'get_artifact' : 'list_artifacts', $details, $createdArtifactId);
         }
 
         /** @var Response $created */
@@ -251,37 +272,44 @@ final class ArtifactPublisher
         $partialId = $created->json('id');
         $partialId = is_string($partialId) && $partialId !== '' ? $partialId : null;
 
+        $workerDetails = $created->successful()
+            ? []
+            : WorkerWriteFailure::details($referenceId, $versionPublish ? 'reserve_version' : 'create', $created);
+        if ($workerDetails !== []) {
+            WorkerWriteFailure::log($workerDetails);
+        }
+
         if ($created->status() === 429) {
-            $this->fail($command, 'rate_limited', 'The workspace is publishing too quickly. Retry shortly.', true, null, [], $partialId);
+            $this->fail($command, 'rate_limited', 'The workspace is publishing too quickly. Retry shortly.', true, null, $workerDetails, $partialId);
         }
 
         if ($created->status() === 403 && $created->json('error.code') === 'quota_exceeded') {
-            $this->fail($command, 'quota_exceeded', 'This workspace has reached a limit. Use get_usage to see which.', false, 'get_usage', [], $partialId);
+            $this->fail($command, 'quota_exceeded', 'This workspace has reached a limit. Use get_usage to see which.', false, 'get_usage', $workerDetails, $partialId);
         }
 
         if ($created->status() === 403 && $created->json('error.code') === 'public_sharing_disabled') {
-            $this->fail($command, 'public_sharing_disabled', 'Your team has turned off public links. Publish it with sharing set to team or private instead.', false, null, [], $partialId);
+            $this->fail($command, 'public_sharing_disabled', 'Your team has turned off public links. Publish it with sharing set to team or private instead.', false, null, $workerDetails, $partialId);
         }
 
         if ($versionPublish && $created->status() === 403 && $created->json('error.code') === 'forbidden') {
-            $this->fail($command, 'edit_forbidden', 'You can only publish new versions of artifacts you own or that are shared with you for editing. Publish it as a new artifact instead by calling deploy_artifact without artifact_id.', false, null, [], $artifactIdInput);
+            $this->fail($command, 'edit_forbidden', 'You can only publish new versions of artifacts you own or that are shared with you for editing. Publish it as a new artifact instead by calling deploy_artifact without artifact_id.', false, null, $workerDetails, $artifactIdInput);
         }
 
         if ($versionPublish && $created->status() === 404) {
-            $this->fail($command, 'artifact_not_found', 'That artifact was not found in the authenticated workspace.', false, null, [], $artifactIdInput);
+            $this->fail($command, 'artifact_not_found', 'That artifact was not found in the authenticated workspace.', false, null, $workerDetails, $artifactIdInput);
         }
 
         if ($versionPublish && $created->status() === 401 && $created->json('error.code') === 'actor_id_required') {
-            $this->fail($command, 'actor_id_required', (string) ($created->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), false, null, [], $artifactIdInput);
+            $this->fail($command, 'actor_id_required', (string) ($created->json('error.message') ?? 'A credential with a signed actor_id claim is required.'), false, null, $workerDetails, $artifactIdInput);
         }
 
         if ($versionPublish && $created->status() === 422 && $created->json('error.code') === 'immutable_collection_protection') {
-            $this->fail($command, 'immutable_collection_protection', (string) ($created->json('error.message') ?? 'A protected_handoffs collection cannot be removed or downgraded.'), false, null, [], $artifactIdInput);
+            $this->fail($command, 'immutable_collection_protection', (string) ($created->json('error.message') ?? 'A protected_handoffs collection cannot be removed or downgraded.'), false, null, $workerDetails, $artifactIdInput);
         }
 
         if ($versionPublish && $created->status() === 409) {
             $errorCode = $created->json('error.code');
-            $details = is_array($created->json('error.details')) ? $created->json('error.details') : [];
+            $details = $workerDetails + (is_array($created->json('error.details')) ? $created->json('error.details') : []);
             if ($errorCode === 'idempotency_conflict') {
                 $this->fail($command, 'idempotency_conflict', (string) $created->json('error.message'), false, null, $details, $artifactIdInput);
             }
@@ -292,9 +320,9 @@ final class ArtifactPublisher
                 $liveVersion = (int) ($details['live_version'] ?? 0);
                 $baseVersion = (int) ($command->baseVersion ?? 0);
                 if ($liveVersion > 0 && $baseVersion > $liveVersion) {
-                    $this->fail($command, 'invalid_request', "base_version {$baseVersion} is ahead of the live version {$liveVersion}. Read the live version with read_artifact or get_artifact, then publish with that version as base_version.", false, 'get_artifact', ['artifact_id' => $artifactIdInput, 'base_version' => $baseVersion, 'live_version' => $liveVersion], $artifactIdInput);
+                    $this->fail($command, 'invalid_request', "base_version {$baseVersion} is ahead of the live version {$liveVersion}. Read the live version with read_artifact or get_artifact, then publish with that version as base_version.", false, 'get_artifact', $workerDetails + ['artifact_id' => $artifactIdInput, 'base_version' => $baseVersion, 'live_version' => $liveVersion], $artifactIdInput);
                 }
-                $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', $workerDetails + [
                     'artifact_id' => $artifactIdInput,
                     'base_version' => $baseVersion,
                     'live_version' => $liveVersion,
@@ -302,13 +330,20 @@ final class ArtifactPublisher
                 ], $artifactIdInput);
             }
             if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
-                $this->fail($command, 'public_overwrite_requires_confirmation', (string) ($created->json('error.message') ?? 'Updating a live public artifact requires expected_sharing: "public".'), false, 'get_artifact', $details, $artifactIdInput);
+                $this->fail($command, 'public_overwrite_requires_confirmation', PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, false, 'get_artifact', $details, $artifactIdInput);
             }
-            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $artifactIdInput);
+            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, $workerDetails, $artifactIdInput);
         }
 
         if (! $created->successful()) {
-            $this->fail($command, 'deployment_rejected', 'The artifact service could not accept this deployment.', false, null, [], $partialId);
+            if (WorkerWriteFailure::isContention($created)) {
+                $this->fail($command, 'upstream_unavailable', 'The artifact service is busy. Retry shortly.', true, null, $workerDetails, $artifactIdInput);
+            }
+            if ($created->status() >= 500 || $created->status() === 408) {
+                $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable. Check whether the publish completed before retrying.', true, $versionPublish ? 'get_artifact' : 'list_artifacts', $workerDetails, $partialId ?? $artifactIdInput);
+            }
+
+            $this->fail($command, 'deployment_rejected', 'The artifact service could not accept this deployment.', false, null, $workerDetails, $partialId);
         }
 
         $artifactId = (string) $created->json('id');
@@ -434,10 +469,11 @@ final class ArtifactPublisher
                 }
 
                 try {
-                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token, $remaining): void {
+                    $responses = Http::pool(function (Pool $pool) use ($chunk, $token, $remaining, $referenceId): void {
                         foreach ($chunk as $index => $upload) {
                             $pool->as((string) $index)
                                 ->withToken($token)
+                                ->withHeaders(['X-Artfct-Reference-Id' => $referenceId])
                                 ->timeout($remaining)
                                 ->connectTimeout(min(5.0, $remaining))
                                 ->withBody($upload['file']['bytes'], $upload['file']['content_type'])
@@ -488,7 +524,7 @@ final class ArtifactPublisher
                         continue;
                     }
 
-                    if ($this->isStaleBaseResponse($response)) {
+                    if ($this->isDefinitiveWriteRefusal($response)) {
                         $this->failUploadTerminalResponse($response, $command, $createdId, $createdVersion, $referenceId);
                     }
 
@@ -512,10 +548,9 @@ final class ArtifactPublisher
         }
 
         if ($connectionFailed) {
-            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable.', true, null, [
-                'version' => $createdVersion,
-                'reference_id' => $referenceId,
-            ], $createdId);
+            $details = WorkerWriteFailure::details($referenceId, 'upload') + ['version' => $createdVersion, 'artifact_id' => $createdId];
+            WorkerWriteFailure::log($details);
+            $this->fail($command, 'upstream_unavailable', 'The artifact service is temporarily unavailable. Check the live artifact before retrying.', true, 'get_artifact', $details, $createdId);
         }
 
         return $handoffVersion;
@@ -542,10 +577,12 @@ final class ArtifactPublisher
         return ($deadline - hrtime(true)) / 1_000_000_000;
     }
 
-    /** Whether a failed upload carries the stale-base verdict for this publish. */
-    private function isStaleBaseResponse(Response $response): bool
+    /** Prioritize the actual refusal over sibling PUTs observing the discarded version. */
+    private function isDefinitiveWriteRefusal(Response $response): bool
     {
-        return $response->status() === 409 && $response->json('error.code') === 'stale_base';
+        return $response->status() === 409
+            && ($response->json('error.code') === 'stale_base'
+                || $response->json('error.details.reason') === 'public_overwrite_requires_confirmation');
     }
 
     /**
@@ -553,17 +590,26 @@ final class ArtifactPublisher
      */
     private function failUploadTerminalResponse(Response $response, ArtifactPublish $command, string $createdId, int $createdVersion, string $referenceId): never
     {
+        // Every terminal refusal keeps the bounded diagnostics, including
+        // specialized public/stale/fencing errors. The version is reserved,
+        // not necessarily live; never log the underlying response details.
+        $diagnostics = WorkerWriteFailure::details($referenceId, 'upload', $response) + ['artifact_id' => $createdId, 'version' => $createdVersion];
+        WorkerWriteFailure::log($diagnostics);
+
         $code = $response->json('error.code');
         if ($command->artifactId !== null && in_array($code, ['actor_id_required', 'idempotency_conflict', 'claim_fenced'], true)) {
-            $this->fail($command, $code, (string) ($response->json('error.message') ?? 'Handoff write rejected.'), false, null, (array) $response->json('error.details', []), $command->artifactId);
+            $this->fail($command, $code, (string) ($response->json('error.message') ?? 'Handoff write rejected.'), false, null, $diagnostics + (array) $response->json('error.details', []), $command->artifactId);
         }
         if ($command->artifactId !== null && $response->status() === 409) {
             $errorCode = $response->json('error.code');
             $details = is_array($response->json('error.details')) ? $response->json('error.details') : [];
+            if (($details['reason'] ?? null) === 'public_overwrite_requires_confirmation') {
+                $this->fail($command, 'public_overwrite_requires_confirmation', PublishFailedException::PUBLIC_CONFIRMATION_MESSAGE, false, 'get_artifact', $diagnostics + $details, $command->artifactId);
+            }
             if ($errorCode === 'stale_base') {
                 $liveVersion = (int) ($details['live_version'] ?? 0);
                 if ($command->baseVersion !== null) {
-                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', [
+                    $this->fail($command, 'stale_base', "This artifact is now at version {$liveVersion}, but your change was built on version {$command->baseVersion}. Read the live source with read_artifact and format source, or make your change with edit_artifact, using base_version {$liveVersion}. Never publish the plain text read_artifact returns by default: it has lost its formatting.", false, 'read_artifact', $diagnostics + [
                         'artifact_id' => $command->artifactId,
                         'base_version' => $command->baseVersion,
                         'live_version' => $liveVersion,
@@ -571,17 +617,17 @@ final class ArtifactPublisher
                     ], $command->artifactId);
                 }
 
-                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, [], $command->artifactId);
+                $this->fail($command, 'version_conflict', 'Another version was published while preparing this patch. Retry from the latest version.', true, null, $diagnostics, $command->artifactId);
             }
 
-            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, [], $command->artifactId);
+            $this->fail($command, 'version_conflict', 'Another version was being published at the same time. Retry the deployment.', true, null, $diagnostics, $command->artifactId);
         }
 
-        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content.', true, null, [
-            'artifact_id' => $createdId,
-            'version' => $createdVersion,
-            'reference_id' => $referenceId,
-        ], $createdId);
+        // Preserve the existing upload refusal code for clients that consume
+        // it, but no longer recommend retrying deterministic 4xx refusals.
+        // A lost response or 5xx may already have committed the file/version.
+        $retryable = $response->status() >= 500 || in_array($response->status(), [408, 429], true);
+        $this->fail($command, 'deployment_rejected', 'The artifact service could not store the artifact content. Check the live artifact before retrying.', $retryable, 'get_artifact', $diagnostics, $createdId);
     }
 
     /** Whether a failed upload is Worker-side lock contention worth a retry. */

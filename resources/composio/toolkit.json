@@ -79,7 +79,7 @@
                         "type": ["integer", "null"]
                     },
                     "expected_sharing": {
-                        "description": "With `artifact_id`: pass `\"public\"` to confirm overwriting a live `public` artifact (required when strict write guards are enabled).",
+                        "description": "With `artifact_id`: pass `\"public\"` to confirm overwriting a live `public` artifact (required for live public artifacts).",
                         "enum": ["private", "team", "public"],
                         "type": ["string", "null"]
                     },

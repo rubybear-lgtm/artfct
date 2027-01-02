@@ -315,8 +315,13 @@ class FakeArtifactDirectory implements ArtifactDirectory
         return $this->historyFor($artifactId);
     }
 
-    public function restoreVersion(string $orgSlug, string $artifactId, int $version): array
-    {
+    public function restoreVersion(
+        string $orgSlug,
+        string $artifactId,
+        int $version,
+        ?string $expectedSharing = null,
+        ?string $expectedTitle = null,
+    ): array {
         if (isset($this->restoreOutcomes[$artifactId])) {
             return ['status' => $this->restoreOutcomes[$artifactId], 'version' => null];
         }
@@ -340,6 +345,13 @@ class FakeArtifactDirectory implements ArtifactDirectory
 
         if ($version === (int) $history['current_version']) {
             return ['status' => 'unchanged', 'version' => $version];
+        }
+
+        $artifact = $this->getArtifact($orgSlug, $artifactId);
+        if (($artifact['sharing'] ?? null) === 'public'
+            && ($expectedSharing !== 'public'
+                || ($expectedTitle !== null && $expectedTitle !== ($artifact['title'] ?? '')))) {
+            return ['status' => 'public_confirmation_required', 'version' => null];
         }
 
         // Restoring republishes the past version's content as a new version,

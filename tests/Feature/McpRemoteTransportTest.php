@@ -1713,6 +1713,9 @@ test('deploy_artifact maps Worker refusals to stable errors', function (int $sta
     'rate limited' => [429, [], 'rate_limited', true],
     'worker quota' => [403, ['error' => ['code' => 'quota_exceeded']], 'quota_exceeded', false],
     'invalid manifest' => [422, ['error' => ['code' => 'validation_failed']], 'deployment_rejected', false],
+    'Worker outage' => [500, ['error' => ['code' => 'internal_error']], 'upstream_unavailable', true],
+    'gateway timeout' => [504, [], 'upstream_unavailable', true],
+    'explicit lock contention' => [503, ['error' => ['code' => 'internal_error', 'details' => ['retryable' => true]]], 'upstream_unavailable', true],
 ]);
 
 test('deploy_artifact reports an unavailable artifact service instead of an internal error', function () {

@@ -35,6 +35,8 @@ Check the team's `design_system` for `--chart-*` tokens first (`get_guidance` to
 | 7    | `--chart-series-7` | `#0e7490` | `#56cfe1` |
 | 8    | `--chart-series-8` | `#b42334` | `#ff7a8a` |
 
+**What is guaranteed.** The order passes the adjacent-pair and contrast checks, which suits lines and bars drawn in slot order. Slots 1 to 4 also pass all pairs. Five or more slots in order do not, so where any two colours can touch (scatter plots, maps), use at most four and check the chosen colours with `validate-palette.mjs --all-pairs` in light and dark.
+
 Status tokens: `--chart-status-good`, `--chart-status-warning`, `--chart-status-serious`, `--chart-status-critical`.
 
 ## 4. Accessibility and responsive behavior

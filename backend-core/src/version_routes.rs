@@ -187,6 +187,113 @@ pub(crate) fn build_version_list(
     }
 }
 
+/// Acquire the artifact row's database write lock in the same transaction
+/// as promotion, before checking the approval. Sharing mutations do not use
+/// the blob locks and do not increment current_version. A check outside this
+/// transaction can therefore be stale even under the artifact content lock.
+/// D1 batches are atomic; the no-op UPDATE also prevents a concurrent
+/// PostgreSQL sharing update between the predicate and the promotion.
+pub(crate) fn public_overwrite_transaction_guard(
+    row_id: &str,
+    now: &str,
+    expected_sharing: Option<&str>,
+    expected_title: Option<&str>,
+    regulated: bool,
+) -> Vec<SqlStatement> {
+    let lock = SqlStatement::new(
+        "UPDATE artifacts SET current_version = current_version WHERE row_id = ?",
+    )
+    .bind_str(row_id);
+    let mut predicate = "revoked_at IS NULL".to_string();
+    let title_check = !regulated && expected_sharing == Some("public") && expected_title.is_some();
+    if !regulated && expected_sharing != Some("public") {
+        predicate.push_str(" AND tier <> 'public'");
+    } else if title_check {
+        predicate.push_str(" AND (tier <> 'public' OR COALESCE(title, '') = ?)");
+    }
+    // A failed guard rolls the entire batch back, including files, version
+    // rows, reference counts, handoff state and the outbox. Use a distinct
+    // NOT NULL constraint, as the base and cross-org guards already do.
+    let guard = SqlStatement::new(format!(
+        "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, manifest) SELECT 'public-overwrite-guard', ?, -1, ?, NULL WHERE NOT EXISTS (SELECT 1 FROM artifacts WHERE row_id = ? AND {predicate})"
+    ))
+    .bind_str(row_id)
+    .bind_str(now)
+    .bind_str(row_id);
+    let guard = if title_check {
+        guard.bind_str(expected_title.expect("title check requires a title"))
+    } else {
+        guard
+    };
+    vec![lock, guard]
+}
+
+pub(crate) fn is_public_overwrite_guard_violation(message: &str) -> bool {
+    (message.contains("NOT NULL constraint failed")
+        && message.contains("artifact_versions.manifest"))
+        || (message.contains("null value in column \"manifest\"")
+            && message.contains("artifact_versions"))
+}
+
+pub(crate) fn public_overwrite_refusal(
+    message: &str,
+    details: Value,
+) -> EngineResult<EngineResponse> {
+    let mut definition = build_error_response(ErrorCode::VersionConflict, message, 409);
+    definition.body["error"]["details"] = details;
+    definition.into_response()
+}
+
+/// Even if sharing changed again after a transaction refused, return a
+/// non-retryable approval conflict, not an automatic retry of the same write.
+pub(crate) async fn public_overwrite_commit_refusal<E: EngineEnv>(
+    env: &E,
+    caller_org: &str,
+    artifact_id: &str,
+    expected_row_id: &str,
+    viewer: &Viewer<'_>,
+    expected_sharing: Option<&str>,
+    expected_title: Option<&str>,
+) -> EngineResult<EngineResponse> {
+    // Metadata may have changed again after the failed batch. Never read
+    // through the owner's org directly: a former public editor may now
+    // have lost visibility or write access altogether.
+    let Some((live, same_org)) = version_target(env, caller_org, artifact_id, viewer).await? else {
+        return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+    };
+    if live.row_id != expected_row_id {
+        return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+    }
+    let sharing = Sharing::from_tier(&live.tier);
+    if !decide_version_publish(
+        sharing,
+        EditAccess::from_stored(&live.edit_access),
+        live.user_id.as_deref(),
+        viewer,
+        same_org,
+    ) {
+        return json_error(
+            ErrorCode::Forbidden,
+            "You may not publish a new version of this artifact.",
+            403,
+        );
+    }
+    if let Err((message, details)) = check_public_overwrite_guard(
+        sharing,
+        live.title.as_deref(),
+        expected_sharing,
+        expected_title,
+    ) {
+        return public_overwrite_refusal(&message, details);
+    }
+    public_overwrite_refusal(
+        "The artifact's sharing changed during this write. Read get_artifact again and confirm the current audience with the person before retrying.",
+        serde_json::json!({
+            "reason": "public_overwrite_requires_confirmation",
+        }),
+    )
+}
+
 pub(crate) fn promotion_statements(
     row_id: &str,
     version_id: &str,
@@ -483,29 +590,18 @@ async fn get_one_version<D: SqlDb, B: BlobStore>(
 
 /// Enforces explicit confirmation before overwriting a live `public` artifact.
 /// `team` and `private` artifacts require no extra confirmation.
-///
-/// When `require_confirmation` is `false` (hosted compatibility window while
-/// MCP clients still hold cached schemas), omitting `expected_sharing` is
-/// allowed, but an explicit wrong `expected_sharing` or mismatched
-/// `expected_title` still fails closed.
 pub(crate) fn check_public_overwrite_guard(
     live_sharing: Sharing,
     live_title: Option<&str>,
     expected_sharing: Option<&str>,
     expected_title: Option<&str>,
-    require_confirmation: bool,
 ) -> std::result::Result<(), (String, Value)> {
     if live_sharing != Sharing::Public {
         return Ok(());
     }
-    let sharing_mismatch = if require_confirmation {
-        expected_sharing != Some("public")
-    } else {
-        matches!(expected_sharing, Some(value) if value != "public")
-    };
-    if sharing_mismatch {
+    if expected_sharing != Some("public") {
         return Err((
-            "This artifact is shared publicly. Pass expected_sharing: \"public\" to confirm overwriting a live public page.".to_string(),
+            "This artifact is shared publicly. Read get_artifact again and obtain the person's approval for the public audience if not already approved. Then pass expected_sharing: \"public\" to confirm the overwrite.".to_string(),
             serde_json::json!({
                 "reason": "public_overwrite_requires_confirmation",
                 "live_sharing": "public",
@@ -516,7 +612,7 @@ pub(crate) fn check_public_overwrite_guard(
     if let Some(expected) = expected_title {
         if live_title.unwrap_or("") != expected {
             return Err((
-                "expected_title does not match the live public artifact title.".to_string(),
+                "expected_title does not match the live public artifact title. Read get_artifact and confirm the intended public page with the person before retrying.".to_string(),
                 serde_json::json!({
                     "reason": "public_overwrite_requires_confirmation",
                     "live_sharing": "public",
@@ -862,10 +958,6 @@ async fn create_version<E: EngineEnv>(
         .get("expected_title")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let require_public_confirmation = raw
-        .get("require_public_confirmation")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let content_hash = bundle_hash.as_str();
     let declared = quota::declared_bytes(manifest.files.iter().map(|file| file.size_bytes));
     let mut lock_keys: Vec<String> = manifest
@@ -980,7 +1072,6 @@ async fn create_version<E: EngineEnv>(
             locked_artifact.title.as_deref(),
             expected_sharing.as_deref(),
             expected_title.as_deref(),
-            require_public_confirmation,
         ) {
             let mut definition = build_error_response(ErrorCode::VersionConflict, &message, 409);
             definition.body["error"]["details"] = details;
@@ -1040,7 +1131,7 @@ async fn create_version<E: EngineEnv>(
                 .bind_str(&credential.user_id)
                 .bind_str(&now),
             SqlStatement::new(
-                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from, expected_base_version, handoff_fence_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+                "INSERT INTO artifact_versions (id, artifact_row_id, version, created_at, content_hash, entrypoint, manifest, title, description, created_by, agent, repo_url, commit_sha, provenance, expires_at, restored_from, expected_base_version, handoff_fence_json, expected_sharing, expected_title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
             )
             .bind_str(&version_id)
             .bind_str(&artifact.row_id)
@@ -1058,7 +1149,9 @@ async fn create_version<E: EngineEnv>(
             .bind_str(&provenance_json)
             .bind_opt_str(expires_opt)
             .bind_opt_i64(expected_base_version.map(|value| value as i64))
-            .bind_opt_str(handoff_fence_json.as_deref()),
+            .bind_opt_str(handoff_fence_json.as_deref())
+            .bind_opt_str(expected_sharing.as_deref())
+            .bind_opt_str(expected_title.as_deref()),
         ];
         if let Some(condition) = cross_org_write_guard(same_org) {
             statements.insert(0, cross_org_guard_statement(&artifact.row_id, &now, condition));
@@ -1128,6 +1221,16 @@ async fn create_version<E: EngineEnv>(
             }
         }
         if missing_files.is_empty() {
+            drop(statements.splice(
+                0..0,
+                public_overwrite_transaction_guard(
+                    &artifact.row_id,
+                    &now,
+                    expected_sharing.as_deref(),
+                    expected_title.as_deref(),
+                    regulated_mode_enabled(env),
+                ),
+            ));
             statements.extend(promotion_statements(
                 &artifact.row_id,
                 &version_id,
@@ -1151,6 +1254,18 @@ async fn create_version<E: EngineEnv>(
         }
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
+            if is_public_overwrite_guard_violation(&message) {
+                return public_overwrite_commit_refusal(
+                    env,
+                    &org,
+                    artifact_id,
+                    &artifact.row_id,
+                    &viewer,
+                    expected_sharing.as_deref(),
+                    expected_title.as_deref(),
+                )
+                .await;
+            }
             if is_cross_org_guard_violation(&message) {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
             }
@@ -1233,7 +1348,6 @@ async fn restore_version<E: EngineEnv>(
     };
     let artifact_org = artifact.org_id.clone();
     let sharing = Sharing::from_tier(&artifact.tier);
-    let tier = tier_from_database(&artifact.tier);
     let edit_access = EditAccess::from_stored(&artifact.edit_access);
     if !decide_version_publish(
         sharing,
@@ -1248,6 +1362,15 @@ async fn restore_version<E: EngineEnv>(
             403,
         );
     }
+    let body = req.json::<Value>().await.unwrap_or(Value::Null);
+    let expected_sharing = body
+        .get("expected_sharing")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let expected_title = body
+        .get("expected_title")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let artifact_only = match storage
         .acquire_content_locks(&[artifact_lock_key(&artifact.row_id)])
         .await
@@ -1293,6 +1416,25 @@ async fn restore_version<E: EngineEnv>(
         "INSERT INTO users (id, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
     );
     let operation: EngineResult<EngineResponse> = async {
+        let Some((artifact, same_org)) = version_target(env, &org, artifact_id, &viewer).await?
+        else {
+            return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
+        };
+        let sharing = Sharing::from_tier(&artifact.tier);
+        let tier = tier_from_database(&artifact.tier);
+        if !decide_version_publish(
+            sharing,
+            EditAccess::from_stored(&artifact.edit_access),
+            artifact.user_id.as_deref(),
+            &viewer,
+            same_org,
+        ) {
+            return json_error(
+                ErrorCode::Forbidden,
+                "You may not restore a version of this artifact.",
+                403,
+            );
+        }
         let base_url = env_string(env, "ARTFCT_PUBLIC_BASE_URL", DEFAULT_BASE_URL);
         let Some(source) =
             load_version(storage.database, &artifact.row_id, source_version).await?
@@ -1343,6 +1485,16 @@ async fn restore_version<E: EngineEnv>(
                 200,
             )
             .into_response();
+        }
+        if let Err((message, details)) = check_public_overwrite_guard(
+            sharing,
+            artifact.title.as_deref(),
+            expected_sharing.as_deref(),
+            expected_title.as_deref(),
+        ) {
+            let mut definition = build_error_response(ErrorCode::VersionConflict, &message, 409);
+            definition.body["error"]["details"] = details;
+            return definition.into_response();
         }
         let highest = storage
             .database
@@ -1396,6 +1548,16 @@ async fn restore_version<E: EngineEnv>(
                 .bind_str(&file.sha256),
             );
         }
+        drop(statements.splice(
+            0..0,
+            public_overwrite_transaction_guard(
+                &artifact.row_id,
+                &now,
+                expected_sharing.as_deref(),
+                expected_title.as_deref(),
+                regulated_mode_enabled(env),
+            ),
+        ));
         statements.extend(promotion_statements(
             &artifact.row_id,
             &version_id,
@@ -1418,6 +1580,18 @@ async fn restore_version<E: EngineEnv>(
         ));
         if let Err(error) = storage.execute_batch(statements).await {
             let message = error.to_string();
+            if is_public_overwrite_guard_violation(&message) {
+                return public_overwrite_commit_refusal(
+                    env,
+                    &org,
+                    artifact_id,
+                    &artifact.row_id,
+                    &viewer,
+                    expected_sharing.as_deref(),
+                    expected_title.as_deref(),
+                )
+                .await;
+            }
             if is_cross_org_guard_violation(&message) {
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404);
             }
@@ -1851,81 +2025,84 @@ mod tests {
     }
 
     #[test]
-    fn public_overwrite_guard_requires_confirmation_only_for_public_artifacts() {
-        assert!(
-            check_public_overwrite_guard(Sharing::Team, Some("Memo"), None, None, true).is_ok()
-        );
-        assert!(
-            check_public_overwrite_guard(Sharing::Private, Some("Draft"), None, None, true).is_ok()
-        );
+    fn public_overwrite_transaction_guard_locks_before_checking_confirmation() {
+        for (expected_sharing, expected_title, predicate, parameters) in [
+            (None, None, "AND tier <> 'public'", 3),
+            (Some("team"), None, "AND tier <> 'public'", 3),
+            (Some("public"), Some("Launch"), "COALESCE(title, '') = ?", 4),
+            (Some("public"), None, "revoked_at IS NULL", 3),
+        ] {
+            let statements = public_overwrite_transaction_guard(
+                "row",
+                "2027-01-01T00:00:00Z",
+                expected_sharing,
+                expected_title,
+                false,
+            );
+            assert_eq!(statements.len(), 2);
+            assert!(statements[0]
+                .sql
+                .starts_with("UPDATE artifacts SET current_version"));
+            assert!(statements[1].sql.contains(predicate));
+            assert!(statements[1].sql.contains("public-overwrite-guard"));
+            assert_eq!(statements[1].params.len(), parameters);
+        }
+        let regulated =
+            public_overwrite_transaction_guard("row", "2027-01-01T00:00:00Z", None, None, true);
+        assert!(!regulated[1].sql.contains("tier <> 'public'"));
+        assert!(is_public_overwrite_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.manifest"
+        ));
+        assert!(is_public_overwrite_guard_violation(
+            "null value in column \"manifest\" of relation \"artifact_versions\" violates not-null constraint"
+        ));
+        assert!(!is_public_overwrite_guard_violation(
+            "NOT NULL constraint failed: artifact_versions.created_at"
+        ));
+    }
 
-        let err = check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None, true)
-            .expect_err("public overwrite without confirmation must fail when required");
+    #[test]
+    fn public_overwrite_guard_requires_confirmation_only_for_public_artifacts() {
+        assert!(check_public_overwrite_guard(Sharing::Team, Some("Memo"), None, None).is_ok());
+        assert!(check_public_overwrite_guard(Sharing::Private, Some("Draft"), None, None).is_ok());
+
+        // Omitted expected_sharing fails closed on a live public artifact, with
+        // no flag a caller could omit or turn off to bypass the guard.
+        let err = check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None)
+            .expect_err("public overwrite without expected_sharing must fail closed");
+        assert_eq!(err.1["reason"], "public_overwrite_requires_confirmation");
         assert_eq!(err.1["live_sharing"], "public");
         assert_eq!(err.1["live_title"], "Launch");
 
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("team"),
-            None,
-            true
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("public"),
-            None,
-            true
-        )
-        .is_ok());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("public"),
-            Some("Other"),
-            true
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            Some("public"),
-            Some("Launch"),
-            true
-        )
-        .is_ok());
-
-        // Compatibility window (require_confirmation = false): omitted expected_sharing is
-        // allowed, while explicit wrong expected_sharing or mismatched expected_title still fail.
         assert!(
-            check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, None, false)
-                .is_ok()
+            check_public_overwrite_guard(Sharing::Public, Some("Launch"), Some("team"), None)
+                .is_err()
         );
         assert!(check_public_overwrite_guard(
             Sharing::Public,
             Some("Launch"),
-            Some("team"),
-            None,
-            false
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            None,
-            Some("Wrong"),
-            false
-        )
-        .is_err());
-        assert!(check_public_overwrite_guard(
-            Sharing::Public,
-            Some("Launch"),
-            None,
-            Some("Launch"),
-            false
+            Some("public"),
+            None
         )
         .is_ok());
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            Some("Other")
+        )
+        .is_err());
+        assert!(check_public_overwrite_guard(
+            Sharing::Public,
+            Some("Launch"),
+            Some("public"),
+            Some("Launch")
+        )
+        .is_ok());
+        // A mismatched expected_title fails closed even when expected_sharing is omitted.
+        assert!(
+            check_public_overwrite_guard(Sharing::Public, Some("Launch"), None, Some("Wrong"))
+                .is_err()
+        );
     }
 }

@@ -244,8 +244,13 @@ test('a_failing_directory_still_renders_the_dashboard_with_a_recent_error', func
             throw new RuntimeException('not implemented');
         }
 
-        public function restoreVersion(string $orgSlug, string $artifactId, int $version): array
-        {
+        public function restoreVersion(
+            string $orgSlug,
+            string $artifactId,
+            int $version,
+            ?string $expectedSharing = null,
+            ?string $expectedTitle = null,
+        ): array {
             throw new RuntimeException('not implemented');
         }
     });

@@ -2827,6 +2827,7 @@ async fn post_restore(
             context.base
         ))
         .bearer_auth(&context.token)
+        .json(&json!({"expected_sharing": "public"}))
         .send()
         .await?;
     let status = response.status();
@@ -6084,8 +6085,8 @@ async fn a_refused_edit_publishes_nothing() -> Result<(), Box<dyn Error>> {
             "edit_no_match",
         ),
         (
-            // Unconfirmed mutating edit to a live public artifact fails closed when strict confirmation is requested.
-            json!({"base_version": 2, "require_public_confirmation": true, "edits": [{"old_text": "one", "new_text": "1"}]}),
+            // A mutating edit to a live public artifact without expected_sharing fails closed.
+            json!({"base_version": 2, "edits": [{"old_text": "one", "new_text": "1"}]}),
             409,
             "version_conflict",
         ),
@@ -6102,6 +6103,293 @@ async fn a_refused_edit_publishes_nothing() -> Result<(), Box<dyn Error>> {
     assert_eq!(versions["versions"].as_array().map(Vec::len), Some(2));
     let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
     assert_eq!(live["content"], second);
+    Ok(())
+}
+
+/// RUB-706: overwriting or editing a live public artifact fails closed unless
+/// the caller passes `expected_sharing: "public"` — even when the caller omits
+/// `require_public_confirmation` or sends it as `false`, so a direct Worker API
+/// caller cannot bypass the guard. Team and private artifacts stay frictionless.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn public_overwrite_without_expected_sharing_fails_closed() -> Result<(), Box<dyn Error>> {
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let first = format!("<p>public-guard-v1</p>{}", uuid::Uuid::new_v4());
+    let (id, _) = create_and_upload(&context, &client, first.as_bytes(), json!({})).await?;
+
+    let second = format!("<p>public-guard-v2</p>{}", uuid::Uuid::new_v4());
+    let mut omitted = version_payload(second.as_bytes(), json!({}));
+    omitted.as_object_mut().unwrap().remove("expected_sharing");
+    let mut flag_false = omitted.clone();
+    flag_false["require_public_confirmation"] = json!(false);
+    let mut wrong_sharing = version_payload(second.as_bytes(), json!({}));
+    wrong_sharing["expected_sharing"] = json!("team");
+    for payload in [omitted, flag_false, wrong_sharing] {
+        let (status, body) = send_json(
+            client
+                .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+                .json(&payload),
+            &context.token,
+        )
+        .await?;
+        assert_eq!(status, reqwest::StatusCode::CONFLICT, "{payload}: {body}");
+        assert_eq!(body["error"]["code"], "version_conflict", "{body}");
+        assert_eq!(
+            body["error"]["details"]["reason"], "public_overwrite_requires_confirmation",
+            "{body}"
+        );
+        assert_eq!(body["error"]["details"]["live_sharing"], "public", "{body}");
+        assert_eq!(
+            body["error"]["details"]["live_title"], "Storage integration",
+            "{body}"
+        );
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("expected_sharing"),
+            "{body}"
+        );
+    }
+
+    // An explicit expected_title mismatch still fails closed, with the title
+    // refusal shape.
+    let mut wrong_title = version_payload(second.as_bytes(), json!({}));
+    wrong_title["expected_title"] = json!("Not the live title");
+    let (status, body) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&wrong_title),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "version_conflict", "{body}");
+    assert_eq!(
+        body["error"]["details"]["reason"], "public_overwrite_requires_confirmation",
+        "{body}"
+    );
+    assert_eq!(body["error"]["details"]["live_sharing"], "public", "{body}");
+    assert_eq!(
+        body["error"]["details"]["expected_title"], "Not the live title",
+        "{body}"
+    );
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("expected_title"),
+        "{body}"
+    );
+
+    // The edit path fails closed the same way, with the flag omitted or false.
+    for body in [
+        json!({"base_version": 1, "edits": [{"old_text": "public-guard-v1", "new_text": "edited"}]}),
+        json!({"base_version": 1, "require_public_confirmation": false, "edits": [{"old_text": "public-guard-v1", "new_text": "edited"}]}),
+    ] {
+        let (status, response) =
+            post_edit_as(&context, &client, &context.token, &id, body.clone()).await?;
+        assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body}: {response}");
+        assert_eq!(response["error"]["code"], "version_conflict", "{body}");
+        assert_eq!(
+            response["error"]["details"]["reason"], "public_overwrite_requires_confirmation",
+            "{body}"
+        );
+        assert_eq!(
+            response["error"]["details"]["live_sharing"], "public",
+            "{body}"
+        );
+        assert_eq!(
+            response["error"]["details"]["live_title"], "Storage integration",
+            "{body}"
+        );
+    }
+
+    // No refusal published anything.
+    let versions = version_list(&context, &client, &id).await?;
+    assert_eq!(versions["versions"].as_array().map(Vec::len), Some(1));
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["content"], first);
+
+    // The confirmed pair succeeds: a version publish and an edit, both with
+    // expected_sharing: "public".
+    let (status, created) =
+        post_version(&context, &client, &id, second.as_bytes(), json!({})).await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{created}");
+    upload_version_file(&context, &client, &id, second.as_bytes()).await?;
+    let (status, edited) = post_edit_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        one_edit(2, "public-guard-v2", "public-guard-v2-edited"),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{edited}");
+    assert_eq!(edited["version"], 3);
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert!(live["content"]
+        .as_str()
+        .unwrap_or("")
+        .contains("public-guard-v2-edited"));
+
+    // Restore fails closed the same way on a live public artifact.
+    let (status, response) = send_json(
+        client
+            .post(format!(
+                "{}/v1/artifacts/{id}/versions/1/restore",
+                context.base
+            ))
+            .json(&json!({})),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{response}");
+    assert_eq!(response["error"]["code"], "version_conflict");
+    assert_eq!(
+        response["error"]["details"]["reason"],
+        "public_overwrite_requires_confirmation"
+    );
+    assert_eq!(response["error"]["details"]["live_sharing"], "public");
+
+    // Team (stored tier "secure") and private artifacts need no confirmation.
+    for tier in ["secure", "private"] {
+        let bytes = format!("<p>{tier}-guard-v1</p>{}", uuid::Uuid::new_v4());
+        let (tier_id, _) = create_and_upload_payload(
+            &context,
+            &client,
+            bytes.as_bytes(),
+            permanent_payload_with_tier(bytes.as_bytes(), json!({}), tier),
+        )
+        .await?;
+        let next = format!("<p>{tier}-guard-v2</p>{}", uuid::Uuid::new_v4());
+        let mut payload = version_payload(next.as_bytes(), json!({}));
+        payload.as_object_mut().unwrap().remove("expected_sharing");
+        let (status, body) = send_json(
+            client
+                .post(format!("{}/v1/artifacts/{tier_id}/versions", context.base))
+                .json(&payload),
+            &context.token,
+        )
+        .await?;
+        assert_eq!(status, reqwest::StatusCode::CREATED, "{tier}: {body}");
+    }
+    Ok(())
+}
+
+/// A sharing change does not increment base_version. The final PUT must
+/// refuse to promote a version reserved without public confirmation.
+#[tokio::test]
+#[ignore = "requires an isolated local Wrangler Worker"]
+async fn pending_version_cannot_promote_after_sharing_becomes_public() -> Result<(), Box<dyn Error>>
+{
+    let context = require_context()?;
+    let client = RetryingClient::new();
+    let first = format!("<p>team-v1</p>{}", uuid::Uuid::new_v4());
+    let (id, _) = create_and_upload_payload(
+        &context,
+        &client,
+        first.as_bytes(),
+        permanent_payload_with_tier(first.as_bytes(), json!({}), "secure"),
+    )
+    .await?;
+    let second = format!("<p>unconfirmed-v2</p>{}", uuid::Uuid::new_v4());
+    let mut payload = version_payload(second.as_bytes(), json!({}));
+    payload.as_object_mut().unwrap().remove("expected_sharing");
+    payload["base_version"] = json!(1);
+    let (status, reserved) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{reserved}");
+    assert_eq!(reserved["version"], 2);
+    assert_eq!(reserved["missing_files"].as_array().map(Vec::len), Some(1));
+
+    let (status, sharing) = patch_sharing_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        json!({"sharing":"public"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sharing}");
+    let versions = version_list(&context, &client, &id).await?;
+    assert_eq!(versions["current_version"], 1);
+
+    let hash = sha256(second.as_bytes());
+    let put = || {
+        client
+            .put(format!(
+                "{}/v1/artifacts/{id}/files/{hash}?version=2",
+                context.base
+            ))
+            .bearer_auth(&context.token)
+            .header(reqwest::header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(second.clone().into_bytes())
+    };
+    let refusal = put().send().await?;
+    assert_eq!(refusal.status(), reqwest::StatusCode::CONFLICT);
+    let refusal: Value = refusal.json().await?;
+    assert_eq!(
+        refusal["error"]["details"]["reason"], "public_overwrite_requires_confirmation",
+        "{refusal}"
+    );
+    let versions = version_list(&context, &client, &id).await?;
+    assert_eq!(versions["current_version"], 1);
+    assert_eq!(versions["versions"].as_array().map(Vec::len), Some(1));
+    let versions_in_storage = d1_row(
+        &context,
+        &format!("SELECT COUNT(*) AS total FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE a.id = '{id}'"),
+    )?;
+    assert_eq!(
+        versions_in_storage["total"], 1,
+        "refused reservation was not cleaned up"
+    );
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["content"], first);
+
+    // Even moving the audience back to team cannot revive the refused PUT.
+    let (status, sharing) = patch_sharing_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        json!({"sharing":"team"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sharing}");
+    let stale_retry = put().send().await?;
+    assert_eq!(stale_retry.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // A fresh, explicitly approved public write still succeeds.
+    let (status, sharing) = patch_sharing_as(
+        &context,
+        &client,
+        &context.token,
+        &id,
+        json!({"sharing":"public"}),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sharing}");
+    let approved = format!("<p>approved-public</p>{}", uuid::Uuid::new_v4());
+    let mut approved_payload = version_payload(approved.as_bytes(), json!({}));
+    approved_payload["base_version"] = json!(1);
+    let (status, reserved) = send_json(
+        client
+            .post(format!("{}/v1/artifacts/{id}/versions", context.base))
+            .json(&approved_payload),
+        &context.token,
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::CREATED, "{reserved}");
+    upload_version_file(&context, &client, &id, approved.as_bytes()).await?;
+    let (_, live) = get_source_as(&context, &client, &context.token, &id, "").await?;
+    assert_eq!(live["content"], approved);
     Ok(())
 }
 
@@ -6334,18 +6622,19 @@ async fn sharing_raced_with_public_sharing_off_never_stays_public() -> Result<()
 /// Concurrent uploads built on the same `base_version` cannot overwrite each
 /// other: whichever pending version finishes uploading first promotes, and the
 /// other gets 409 `stale_base` (in both v2-first and v3-first completion orders).
-/// Omitting `require_public_confirmation` also stays compatible with legacy
-/// callers on public artifacts.
 #[tokio::test]
 #[ignore = "requires an isolated local Wrangler Worker"]
 async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result<(), Box<dyn Error>>
 {
     let context = require_context()?;
     let client = RetryingClient::new();
+    // Per-run nonce: org-scoped blob reuse would otherwise promote these
+    // deterministic bytes instantly on a re-run against the same storage.
+    let nonce = uuid::Uuid::new_v4();
 
     for upload_first_is_v2 in [true, false] {
-        let initial =
-            format!("<!doctype html><title>Race {upload_first_is_v2}</title>v1").into_bytes();
+        let initial = format!("<!doctype html><title>Race {upload_first_is_v2}</title>v1-{nonce}")
+            .into_bytes();
         let id = create_and_upload_bundle(
             &context,
             &client,
@@ -6354,18 +6643,18 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
         )
         .await?;
 
-        let v2_bytes = format!("<!doctype html><title>Race {upload_first_is_v2}</title>v2-winner")
-            .into_bytes();
+        let v2_bytes =
+            format!("<!doctype html><title>Race {upload_first_is_v2}</title>v2-winner-{nonce}")
+                .into_bytes();
         let v3_bytes =
-            format!("<!doctype html><title>Race {upload_first_is_v2}</title>v3-other").into_bytes();
+            format!("<!doctype html><title>Race {upload_first_is_v2}</title>v3-other-{nonce}")
+                .into_bytes();
 
-        // POST both versions on base_version: 1 WITHOUT require_public_confirmation
-        // to prove legacy public callers remain accepted while uploads are held back.
+        // POST both versions on base_version: 1 with expected_sharing confirmed,
+        // so the race is decided by base_version alone while uploads are held back.
         let mut p2 = version_payload(&v2_bytes, json!({"agent": "test"}));
-        p2.as_object_mut().unwrap().remove("expected_sharing");
         p2["base_version"] = json!(1);
         let mut p3 = version_payload(&v3_bytes, json!({"agent": "test"}));
-        p3.as_object_mut().unwrap().remove("expected_sharing");
         p3["base_version"] = json!(1);
 
         let (s2, r2) = send_json(
@@ -6465,7 +6754,7 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
     }
 
     // A failed/abandoned pending upload must NOT block a subsequent patch.
-    let seed = b"<!doctype html><title>No Lockout</title>v1".to_vec();
+    let seed = format!("<!doctype html><title>No Lockout</title>v1-{nonce}").into_bytes();
     let id = create_and_upload_bundle(
         &context,
         &client,
@@ -6473,7 +6762,8 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
         "index.html",
     )
     .await?;
-    let abandoned = b"<!doctype html><title>No Lockout</title>abandoned".to_vec();
+    let abandoned =
+        format!("<!doctype html><title>No Lockout</title>abandoned-{nonce}").into_bytes();
     let mut abandoned_payload = version_payload(&abandoned, json!({"agent": "test"}));
     abandoned_payload["base_version"] = json!(1);
     abandoned_payload["mode"] = json!("patch");
@@ -6486,7 +6776,8 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
     .await?;
     assert_eq!(sa, reqwest::StatusCode::CREATED, "{ra}");
 
-    let next = b"<!doctype html><title>No Lockout</title>v2-after-abort".to_vec();
+    let next =
+        format!("<!doctype html><title>No Lockout</title>v2-after-abort-{nonce}").into_bytes();
     let mut next_payload = version_payload(&next, json!({"agent": "test"}));
     next_payload["base_version"] = json!(1);
     next_payload["mode"] = json!("patch");
@@ -6511,14 +6802,13 @@ async fn concurrent_base_version_uploads_reject_loser_in_both_orders() -> Result
         .await?;
     assert_eq!(next_put.status(), reqwest::StatusCode::NO_CONTENT);
 
-    // Explicit require_public_confirmation: true still enforces expected_sharing: "public".
+    // Omitted expected_sharing fails closed on a live public artifact (RUB-706).
     let guarded_bytes = b"<!doctype html><title>Guarded</title>v3".to_vec();
     let mut guarded_payload = version_payload(&guarded_bytes, json!({"agent": "test"}));
     guarded_payload
         .as_object_mut()
         .unwrap()
         .remove("expected_sharing");
-    guarded_payload["require_public_confirmation"] = json!(true);
     let (sg, rg) = send_json(
         client
             .post(format!("{}/v1/artifacts/{id}/versions", context.base))

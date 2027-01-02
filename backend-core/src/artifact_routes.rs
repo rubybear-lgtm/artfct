@@ -272,6 +272,8 @@ struct VersionCompletionRow {
     expires_at: Option<String>,
     handoff_fence_json: Option<String>,
     title: Option<String>,
+    expected_sharing: Option<String>,
+    expected_title: Option<String>,
 }
 
 async fn cleanup_pending_version<D: SqlDb, B: BlobStore>(
@@ -960,8 +962,8 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         );
         let completion_sql = pick_sql(
             dialect,
-            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
-            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM json_each(v.manifest, '$.files')) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title, v.expected_sharing AS expected_sharing, v.expected_title AS expected_title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
+            "SELECT (SELECT COUNT(*) FROM jsonb_array_elements(v.manifest::jsonb -> 'files') AS mf(value)) AS expected, (SELECT COUNT(*) FROM version_files vf WHERE vf.version_id = v.id) AS present, a.current_version AS current_version, a.tier AS tier, a.id AS artifact_id, v.expected_base_version AS expected_base_version, v.expires_at AS expires_at, v.handoff_fence_json AS handoff_fence_json, v.title AS title, v.expected_sharing AS expected_sharing, v.expected_title AS expected_title FROM artifact_versions v JOIN artifacts a ON a.row_id = v.artifact_row_id WHERE v.id = ?",
         );
         let target_count = targets.len();
         let mut promoted_handoff_version: Option<u64> = None;
@@ -1004,6 +1006,23 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     any_progressed = true;
                     continue;
                 }
+                // The target snapshot was loaded before taking the artifact
+                // lock. A sibling may have expired it (including a public
+                // confirmation refusal) while this upload waited. Even if
+                // all files now exist, never promote an expired reservation.
+                if upload_expired(completion.expires_at.as_deref(), Utc::now()) {
+                    stale_cleanups.push(PendingCleanup {
+                        version_id: version_id.to_string(),
+                        manifest: target.manifest.clone(),
+                        guard: PendingCleanupGuard::Expired,
+                    });
+                    stale_conflict = Some(json_error(
+                        ErrorCode::ArtifactNotFound,
+                        "Artifact upload expired.",
+                        404,
+                    )?);
+                    continue;
+                }
                 let expected_base = completion
                     .expected_base_version
                     .and_then(|value| u32::try_from(value).ok());
@@ -1021,7 +1040,21 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 }
                 if completion.expected > 0 && completion.present >= completion.expected {
                     let version = target.version.unwrap_or(1).max(1) as u32;
-                    let mut statements = version_routes::promotion_statements(
+                    let mut statements = version_routes::public_overwrite_transaction_guard(
+                        &target.row_id,
+                        &now,
+                        completion.expected_sharing.as_deref(),
+                        completion.expected_title.as_deref(),
+                        events::regulated_mode_enabled(env),
+                    );
+                    if let Some(condition) = version_routes::cross_org_write_guard(same_org) {
+                        statements.push(version_routes::cross_org_guard_statement(
+                            &target.row_id,
+                            &now,
+                            condition,
+                        ));
+                    }
+                    statements.extend(version_routes::promotion_statements(
                         &target.row_id,
                         version_id,
                         version,
@@ -1029,7 +1062,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                         &now,
                         !same_org,
                         expected_base,
-                    );
+                    ));
                     if let Some(raw_fence) = completion.handoff_fence_json.as_deref() {
                         if let Ok(fence) =
                             serde_json::from_str::<crate::handoff_routes::HandoffFence>(raw_fence)
@@ -1108,6 +1141,44 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                     ));
                     if let Err(error) = storage.execute_batch(statements).await {
                         let message = error.to_string();
+                        if version_routes::is_public_overwrite_guard_violation(&message)
+                            || version_routes::is_cross_org_guard_violation(&message)
+                        {
+                            // Permanently expire the refused pending version before
+                            // releasing the artifact lock. A sibling PUT must not
+                            // promote it later if the public audience changes again.
+                            database
+                                .execute(
+                                    SqlStatement::new(
+                                        "UPDATE artifact_versions SET expires_at = ? WHERE id = ? AND expires_at IS NOT NULL",
+                                    )
+                                    .bind_str(&now)
+                                    .bind_str(version_id),
+                                )
+                                .await?;
+                            stale_cleanups.push(PendingCleanup {
+                                version_id: version_id.to_string(),
+                                manifest: target.manifest.clone(),
+                                guard: PendingCleanupGuard::Expired,
+                            });
+                            stale_conflict = Some(
+                                if version_routes::is_public_overwrite_guard_violation(&message) {
+                                    version_routes::public_overwrite_commit_refusal(
+                                        env,
+                                        &credential.org_id,
+                                        artifact_id,
+                                        &target.row_id,
+                                        &viewer,
+                                        completion.expected_sharing.as_deref(),
+                                        completion.expected_title.as_deref(),
+                                    )
+                                    .await?
+                                } else {
+                                    json_error(ErrorCode::ArtifactNotFound, "Artifact not found.", 404)?
+                                },
+                            );
+                            continue;
+                        }
                         if crate::handoff_routes::is_handoff_fence_guard_violation(&message) {
                             stale_cleanups.push(PendingCleanup {
                                 version_id: version_id.to_string(),
@@ -1169,6 +1240,20 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             match run_pending_cleanups(&storage, &stale_cleanups, &row.row_id).await? {
                 PendingCleanupOutcome::Contention => {
                     release_result.map_err(|error| EngineError::new(error.to_string()))?;
+                    // The refused upload is already permanently expired.
+                    // Do not hide its approval conflict behind cleanup
+                    // contention and instruct callers to retry the write.
+                    if let Some(response) = conflict {
+                        let public_refusal = serde_json::from_slice::<Value>(&response.body)
+                            .ok()
+                            .is_some_and(|body| {
+                                body["error"]["details"]["reason"]
+                                    == "public_overwrite_requires_confirmation"
+                            });
+                        if public_refusal {
+                            return Ok(response);
+                        }
+                    }
                     return retryable_contention_response();
                 }
                 PendingCleanupOutcome::Cleaned => {}
@@ -2512,165 +2597,21 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
     if !crate::org_admin::org_exists(storage.database, &org).await? {
         return json_error(ErrorCode::ArtifactNotFound, "Organization not found.", 404);
     }
-    let org_key = org_quota_lock_key(&org);
-    let org_lock_owner = match storage.acquire_content_lock(&org_key).await {
-        Ok(owner) => owner,
-        Err(store::StoreError::Contention) => return retryable_contention_response(),
-        Err(error) => return Err(EngineError::new(error.to_string())),
-    };
-    let public_allowed = if events::regulated_mode_enabled(env) {
-        false
-    } else {
-        match public_sharing_allowed(storage.database, &org).await {
-            Ok(allowed) => allowed,
-            Err(error) => {
-                let _ = storage
-                    .release_content_lock(&org_key, &org_lock_owner)
-                    .await;
-                return Err(error);
-            }
-        }
-    };
-    if !sharing_allowed(
-        sharing,
-        !events::regulated_mode_enabled(env) && public_allowed,
-    ) {
-        let _ = storage
-            .release_content_lock(&org_key, &org_lock_owner)
-            .await;
-        return json_error(
-            ErrorCode::PublicSharingDisabled,
-            "This team has turned off public sharing.",
-            403,
-        );
-    }
-    if !manifest.external_origins.is_empty() {
-        let allowed = match external_origins_allowed(storage.database, env, &org).await {
-            Ok(allowed) => allowed,
-            Err(error) => {
-                let _ = storage
-                    .release_content_lock(&org_key, &org_lock_owner)
-                    .await;
-                return Err(error);
-            }
-        };
-        if !allowed {
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return json_error(
-                ErrorCode::ExternalOriginsDisabled,
-                "External origins are disabled for this workspace.",
-                403,
-            );
-        }
-    }
-    let declared = quota::declared_bytes(manifest.files.iter().map(|file| file.size_bytes));
-    let refusal = match quota_refusal(
-        storage.database,
-        env,
-        &org,
-        declared,
-        quota::AddKind::Create,
-    )
-    .await
-    {
-        Ok(refusal) => refusal,
-        Err(error) => {
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return Err(error);
-        }
-    };
-    if let Some(refusal) = refusal {
-        let _ = storage
-            .release_content_lock(&org_key, &org_lock_owner)
-            .await;
-        return Ok(refusal);
-    }
-    let file_hashes = manifest
+    // Acquire the same globally sorted lock set as version publishes,
+    // edits and uploads. Holding org quota first and then waiting for a
+    // hash inverted their ordering: an upload could hold that hash while
+    // waiting for quota, leaving both requests stalled.
+    let mut lock_keys = manifest
         .files
         .iter()
         .map(|file| file.sha256.clone())
         .collect::<Vec<_>>();
-    let bundle_key = bundle_lock_key(&org, content_hash);
-    let bundle_lock = match storage.acquire_content_lock(&bundle_key).await {
-        Ok(owner) => (bundle_key, owner),
-        Err(store::StoreError::Contention) => {
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return retryable_contention_response();
-        }
-        Err(error) => {
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return Err(EngineError::new(error.to_string()));
-        }
-    };
-    let is_template_pull = provenance.get("tool").and_then(Value::as_str) == Some("pull_template");
-    let existing_lookup = if manifest.db.is_some() {
-        Ok(None)
-    } else {
-        live_match_response(
-            &storage,
-            env,
-            &org,
-            content_hash,
-            &Viewer::from_credential(&credential),
-            is_template_pull.then_some(PullMatch {
-                title: artifact_title.as_deref(),
-                tier: sharing.tier(),
-            }),
-        )
-        .await
-    };
-    match existing_lookup {
-        Ok(Some(response)) => {
-            let release = storage
-                .release_content_lock(&bundle_lock.0, &bundle_lock.1)
-                .await;
-            let org_release = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            release.map_err(|error| EngineError::new(error.to_string()))?;
-            org_release.map_err(|error| EngineError::new(error.to_string()))?;
-            return Ok(response);
-        }
-        Ok(None) => {}
-        Err(error) => {
-            let _ = storage
-                .release_content_lock(&bundle_lock.0, &bundle_lock.1)
-                .await;
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return Err(error);
-        }
-    }
-
-    let locks = match storage.acquire_content_locks(&file_hashes).await {
+    lock_keys.push(bundle_lock_key(&org, content_hash));
+    lock_keys.push(org_quota_lock_key(&org));
+    let locks = match storage.acquire_content_locks(&lock_keys).await {
         Ok(locks) => locks,
-        Err(store::StoreError::Contention) => {
-            let _ = storage
-                .release_content_lock(&bundle_lock.0, &bundle_lock.1)
-                .await;
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return retryable_contention_response();
-        }
-        Err(error) => {
-            let _ = storage
-                .release_content_lock(&bundle_lock.0, &bundle_lock.1)
-                .await;
-            let _ = storage
-                .release_content_lock(&org_key, &org_lock_owner)
-                .await;
-            return Err(EngineError::new(error.to_string()));
-        }
+        Err(store::StoreError::Contention) => return retryable_contention_response(),
+        Err(error) => return Err(EngineError::new(error.to_string())),
     };
     let database = storage.database;
     let dialect = storage.dialect();
@@ -2694,6 +2635,56 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
         "INSERT INTO version_files (version_id, path, content_hash, content_type, size_bytes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id, path) DO UPDATE SET content_hash = EXCLUDED.content_hash, content_type = EXCLUDED.content_type, size_bytes = EXCLUDED.size_bytes",
     );
     let operation: EngineResult<EngineResponse> = async {
+        let public_allowed = if events::regulated_mode_enabled(env) {
+            false
+        } else {
+            public_sharing_allowed(database, &org).await?
+        };
+        if !sharing_allowed(
+            sharing,
+            !events::regulated_mode_enabled(env) && public_allowed,
+        ) {
+            return json_error(
+                ErrorCode::PublicSharingDisabled,
+                "This team has turned off public sharing.",
+                403,
+            );
+        }
+        if !manifest.external_origins.is_empty()
+            && !external_origins_allowed(database, env, &org).await?
+        {
+            return json_error(
+                ErrorCode::ExternalOriginsDisabled,
+                "External origins are disabled for this workspace.",
+                403,
+            );
+        }
+        let declared = quota::declared_bytes(manifest.files.iter().map(|file| file.size_bytes));
+        if let Some(refusal) =
+            quota_refusal(database, env, &org, declared, quota::AddKind::Create).await?
+        {
+            return Ok(refusal);
+        }
+        let is_template_pull =
+            provenance.get("tool").and_then(Value::as_str) == Some("pull_template");
+        if manifest.db.is_none() {
+            if let Some(response) = live_match_response(
+                &storage,
+                env,
+                &org,
+                content_hash,
+                &Viewer::from_credential(&credential),
+                is_template_pull.then_some(PullMatch {
+                    title: artifact_title.as_deref(),
+                    tier: sharing.tier(),
+                }),
+            )
+            .await?
+            {
+                created = false;
+                return Ok(response);
+            }
+        }
         let existing = storage
             .blobs_reusable_in_org(
                 &org,
@@ -2879,16 +2870,8 @@ pub(crate) async fn create_permanent_artifact<E: EngineEnv>(
     }
     .await;
     let release_result = storage.release_content_locks(&locks).await;
-    let bundle_release = storage
-        .release_content_lock(&bundle_lock.0, &bundle_lock.1)
-        .await;
-    let org_release = storage
-        .release_content_lock(&org_key, &org_lock_owner)
-        .await;
     let response = operation?;
     release_result.map_err(|error| EngineError::new(error.to_string()))?;
-    bundle_release.map_err(|error| EngineError::new(error.to_string()))?;
-    org_release.map_err(|error| EngineError::new(error.to_string()))?;
     if created && response.status == 201 {
         env.events().wake_outbox();
     }
@@ -3107,18 +3090,22 @@ mod tests {
         }
 
         async fn query_json(&self, stmt: SqlStatement) -> Result<Vec<Value>, DbError> {
-            if stmt.sql.contains("FROM blob_locks WHERE content_hash IN") {
-                let locks = self.locks.lock().unwrap();
-                return Ok(stmt
-                    .params
-                    .iter()
-                    .filter_map(|param| match param {
-                        SqlParam::Text(hash) => locks
-                            .get(hash)
-                            .map(|(owner, _)| serde_json::json!({ "content_hash": hash, "owner": owner })),
-                        other => panic!("unexpected lock query param {other:?}"),
-                    })
-                    .collect());
+            if stmt.sql.contains("INSERT INTO blob_locks") && stmt.sql.contains("RETURNING") {
+                let mut locks = self.locks.lock().unwrap();
+                let now = cleanup_text_param(&stmt, stmt.params.len() - 1);
+                let mut rows = Vec::new();
+                for row in (0..stmt.params.len() - 1).step_by(3) {
+                    let hash = cleanup_text_param(&stmt, row);
+                    let owner = cleanup_text_param(&stmt, row + 1);
+                    let expires_at = cleanup_text_param(&stmt, row + 2);
+                    if locks.get(&hash).is_none_or(|(held_owner, held_expires)| {
+                        *held_owner == owner || *held_expires <= now
+                    }) {
+                        locks.insert(hash.clone(), (owner.clone(), expires_at));
+                        rows.push(serde_json::json!({ "content_hash": hash, "owner": owner }));
+                    }
+                }
+                return Ok(rows);
             }
             if stmt.sql.contains(
                 "SELECT b.content_hash AS content_hash, b.size_bytes AS size_bytes FROM blobs b",
@@ -3237,41 +3224,8 @@ mod tests {
             panic!("unexpected execute: {}", stmt.sql);
         }
 
-        async fn batch(&self, stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
-            for stmt in &stmts {
-                if stmt.sql.contains("INSERT INTO blob_locks")
-                    || stmt.sql.contains("INSERT OR IGNORE INTO blob_locks")
-                {
-                    let mut locks = self.locks.lock().unwrap();
-                    for row in (0..stmt.params.len()).step_by(3) {
-                        let hash = cleanup_text_param(stmt, row);
-                        let owner = cleanup_text_param(stmt, row + 1);
-                        let expires_at = cleanup_text_param(stmt, row + 2);
-                        locks.entry(hash).or_insert((owner, expires_at));
-                    }
-                } else if stmt.sql.contains("UPDATE blob_locks") {
-                    // (owner, expires_at, hashes..., now, owner)
-                    let owner = cleanup_text_param(stmt, 0);
-                    let expires_at = cleanup_text_param(stmt, 1);
-                    let now = cleanup_text_param(stmt, stmt.params.len() - 2);
-                    let mut locks = self.locks.lock().unwrap();
-                    for index in 2..stmt.params.len() - 2 {
-                        let hash = cleanup_text_param(stmt, index);
-                        let steal = match locks.get(&hash) {
-                            None => false,
-                            Some((held_owner, held_expires)) => {
-                                *held_owner == owner || *held_expires <= now
-                            }
-                        };
-                        if steal {
-                            locks.insert(hash, (owner.clone(), expires_at.clone()));
-                        }
-                    }
-                } else {
-                    panic!("unexpected batch statement: {}", stmt.sql);
-                }
-            }
-            Ok(stmts.iter().map(|_| ExecuteResult::default()).collect())
+        async fn batch(&self, _stmts: Vec<SqlStatement>) -> Result<Vec<ExecuteResult>, DbError> {
+            panic!("cleanup locks must not use a separate batch");
         }
 
         async fn sleep_ms(&self, _ms: u64) {}

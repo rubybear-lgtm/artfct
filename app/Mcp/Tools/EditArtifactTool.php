@@ -12,7 +12,6 @@ use App\Mcp\Support\PublishProvenance;
 use App\Services\Artifacts\ArtifactEditor;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\PublishFailedException;
-use App\Services\FeatureFlags;
 use App\Support\ClientIp;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
@@ -45,7 +44,7 @@ final class EditArtifactTool extends Tool
     protected ?array $meta = [
         'artfct' => [
             'contractVersion' => '1.0.0',
-            'guidanceVersion' => '1.22.0',
+            'guidanceVersion' => '1.24.0',
             'toolVersion' => '1.0.0',
             'owner' => 'artfct-mcp',
             'requiredScopes' => ['artifacts:deploy'],
@@ -100,7 +99,6 @@ final class EditArtifactTool extends Tool
         }
 
         $team = McpContext::team();
-        $strictWriteGuards = app(FeatureFlags::class)->enabled('strict-write-guards', $team);
         $httpRequest = McpContext::httpRequest();
         $clientName = $httpRequest->header('MCP-Client-Name');
 
@@ -122,7 +120,6 @@ final class EditArtifactTool extends Tool
                 clientName: is_string($clientName) && trim($clientName) !== '' ? trim($clientName) : null,
                 expectedSharing: $validated['expected_sharing'] ?? null,
                 expectedTitle: $validated['expected_title'] ?? null,
-                requirePublicConfirmation: $strictWriteGuards,
                 handoffFence: isset($validated['handoff_fence']) ? [
                     'board_id' => (string) $validated['handoff_fence']['board_id'],
                     'doc_id' => (string) $validated['handoff_fence']['doc_id'],
@@ -195,7 +192,7 @@ final class EditArtifactTool extends Tool
                 'new_text' => $schema->string()->description('The text to put in its place. Empty deletes old_text.')->required(),
             ]))->min(1)->max(self::MAX_EDITS)->description('Replacements, applied in order: each one sees the text the previous one left. All apply or none do.')->required(),
             'model' => $schema->string()->max(100)->description('Optional model name for provenance.')->nullable(),
-            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Pass `"public"` to confirm editing a live `public` artifact (required when strict write guards are enabled).')->nullable(),
+            'expected_sharing' => $schema->string()->enum(['private', 'team', 'public'])->description('Pass `"public"` to confirm editing a live `public` artifact (required for live public artifacts).')->nullable(),
             'expected_title' => $schema->string()->max(200)->description('Optional with `expected_sharing: "public"`: confirms the live public artifact title matches before editing.')->nullable(),
             'handoff_fence' => $schema->object([
                 'board_id' => $schema->string()->required(),

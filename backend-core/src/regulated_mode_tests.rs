@@ -596,6 +596,80 @@ async fn regulated_mode_refuses_another_teams_edits_to_a_public_artifact() {
 }
 
 #[tokio::test]
+async fn refused_public_write_cannot_disclose_metadata_after_a_visibility_change() {
+    use crate::version_routes::public_overwrite_commit_refusal;
+
+    let (mut env, _) = public_artifact_env(false);
+    let former_editor = Viewer {
+        user_id: "99",
+        role: "member",
+        scope: None,
+    };
+    let owner = Viewer {
+        user_id: "42",
+        role: "member",
+        scope: None,
+    };
+    let row = env.db.artifact_row.as_mut().unwrap();
+    // The formerly public editable page has already been made private when
+    // the transaction-conflict response reads it again.
+    row["tier"] = json!("private");
+    row["stored_tier"] = json!("private");
+    row["title"] = json!("Private after refusal");
+    *env.db.hidden_from_org_lookup.lock().unwrap() = true;
+    let outsider = public_overwrite_commit_refusal(
+        &env,
+        "other-org",
+        TEST_ARTIFACT_ID,
+        "row-1",
+        &former_editor,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outsider.status, 404);
+    assert!(!String::from_utf8_lossy(&outsider.body).contains("Private after refusal"));
+
+    *env.db.hidden_from_org_lookup.lock().unwrap() = false;
+    let teammate = public_overwrite_commit_refusal(
+        &env,
+        "acme",
+        TEST_ARTIFACT_ID,
+        "row-1",
+        &former_editor,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(teammate.status, 404);
+    assert!(!String::from_utf8_lossy(&teammate.body).contains("Private after refusal"));
+
+    // Even the owner gets the generic non-retryable confirmation conflict
+    // when the failed guard's public state no longer matches the live row.
+    let visible = public_overwrite_commit_refusal(
+        &env,
+        "acme",
+        TEST_ARTIFACT_ID,
+        "row-1",
+        &owner,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(visible.status, 409);
+    let body: Value = serde_json::from_slice(&visible.body).unwrap();
+    assert_eq!(
+        body["error"]["details"]["reason"],
+        "public_overwrite_requires_confirmation"
+    );
+    assert!(body["error"]["details"].get("live_title").is_none());
+    assert!(body["error"]["details"].get("live_sharing").is_none());
+}
+
+#[tokio::test]
 async fn a_regulated_artifact_keeps_its_stored_tier_for_write_guards() {
     let (regulated, _) = public_artifact_env(true);
     let row = live_artifact(&regulated, "acme", TEST_ARTIFACT_ID)
