@@ -11,6 +11,7 @@
 #   scripts/mcp-e2e-stack.sh up      # start everything, print exported env
 #   scripts/mcp-e2e-stack.sh down    # stop everything, including Postgres
 #   scripts/mcp-e2e-stack.sh run     # up, run mcp-live-smoke.mjs against it, down
+#                                      (tenant isolation runs on Octane in CI, not here)
 #   scripts/mcp-e2e-stack.sh isolation  # tenant isolation checks against a running stack (RUB-435)
 #
 # MCP_E2E_OCTANE=true serves Laravel with Octane (FrankenPHP, 4 resident
@@ -474,7 +475,6 @@ run() {
         MCP_LIVE_BUNDLE_REGRESSION=1 node scripts/mcp-live-smoke.mjs
     rust
     node scripts/worker-abort-upload.mjs
-    isolation
     link
 }
 

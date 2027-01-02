@@ -13,8 +13,12 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const scope = fileURLToPath(new URL('./mcp-e2e-scope.sh', import.meta.url));
+// Git exports GIT_DIR and friends to hooks. Inherited here, every fixture
+// command would act on the real repository instead of the temp one.
 const gitEnv = {
-    ...process.env,
+    ...Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+    ),
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
 };

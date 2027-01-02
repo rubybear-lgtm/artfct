@@ -916,9 +916,9 @@ jobs:
 
       # The isolation suite's repeat passes are the state-leak test for a
       # resident worker, so they must run on one: Octane on FrankenPHP with four
-      # workers, like production. `mcp_e2e` above serves Laravel with PHP's
-      # built-in server, where those passes can only catch non-determinism. The
-      # binary is a ~200 MB download, so it is cached with the Composer lock.
+      # workers, like production. This is the only job that runs the suite: on
+      # PHP's single-process server `mcp_e2e` took over ten minutes to repeat it.
+      # The binary is a ~200 MB download, so it is cached with the Composer lock.
       - name: Cache the FrankenPHP binary
         id: frankenphp-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4
