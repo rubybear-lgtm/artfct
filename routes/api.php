@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\CollectionController;
 use App\Http\Controllers\Api\McpConnectionController;
+use App\Http\Controllers\Api\ReviewWatchController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Slack\SlashCommandController;
 use App\Http\Middleware\AuthenticateOrgToken;
@@ -25,6 +26,12 @@ Route::middleware([
     Route::post('mcp/connections', [McpConnectionController::class, 'register'])->name('api.mcp.connections.register');
     Route::post('mcp/connections/heartbeat', [McpConnectionController::class, 'heartbeat'])->name('api.mcp.connections.heartbeat');
 });
+
+/**
+ * RUB-720: the review watch link. No sign-in by design: the signed token in
+ * the path is the only credential, and it reveals one change number.
+ */
+Route::get('reviews/watch/{token}', ReviewWatchController::class)->name('api.reviews.watch');
 
 Route::middleware(VerifySlackSignature::class)->group(function () {
     Route::post('slack/commands', [SlashCommandController::class, 'handle'])->name('api.slack.commands');

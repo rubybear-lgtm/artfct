@@ -247,6 +247,10 @@ final class ReviewService
 
             $seat->update(['last_checked_in_at' => now()]);
 
+            if ($blocking) {
+                $review->increment('watch_number');
+            }
+
             return [
                 'review_seat_id' => $seat->id,
                 'version' => $version,
@@ -582,6 +586,7 @@ final class ReviewService
             ->whereNotNull('open_artifact_id')
             ->get()
             ->each(function (Review $review): void {
+                $review->increment('watch_number');
                 $version = $this->knownVersion($review);
 
                 if ($this->staleSeats($review, $version)->isEmpty()) {
@@ -708,17 +713,69 @@ final class ReviewService
     public function invite(Review $review, ReviewSeat $seat): string
     {
         $code = $this->seatCode($review, $seat);
+        $watch = $this->watchCommand(route('api.reviews.watch', ['token' => $this->watchToken($review)]));
 
         return <<<TEXT
         Join Artfct review {$review->public_id}, seat {$code}. Call review_join, say which app and
         model you are, and follow its steps. If you don't have that tool, reconnect Artfct.
 
         After you submit, keep an eye on the review until it closes:
-        - If you can schedule checks, call review_status every few minutes.
+        - If you can run background commands, watch `{$watch}` and call review_status
+          when it returns.
+        - Otherwise, if you can schedule checks, call review_status every few minutes.
         - Otherwise, tell me you can't monitor, and I'll ask you to look again.
 
         If the page gets a new version, review it and submit again.
         TEXT;
+    }
+
+    /**
+     * The signed watch token for one review. It names the review and carries
+     * a signature over that name, so it opens no other review.
+     */
+    public function watchToken(Review $review): string
+    {
+        return $review->public_id.'.'.$this->watchSignature($review->public_id);
+    }
+
+    /**
+     * The review a watch token names, when its signature is genuine, else null.
+     * Checked before any lookup, so a forged token costs no query.
+     */
+    public function watchPublicId(string $token): ?string
+    {
+        $separator = strrpos($token, '.');
+
+        if ($separator === false) {
+            return null;
+        }
+
+        $publicId = substr($token, 0, $separator);
+
+        return hash_equals($this->watchSignature($publicId), substr($token, $separator + 1)) ? $publicId : null;
+    }
+
+    /** The change number of an open review, else null: unknown and closed look the same. */
+    public function watchNumber(string $publicId): ?int
+    {
+        $review = Review::query()->where('public_id', $publicId)->whereNull('closed_at')->first();
+
+        return $review === null ? null : $review->watch_number;
+    }
+
+    private function watchSignature(string $publicId): string
+    {
+        return hash_hmac('sha256', "artfct-review-watch:{$publicId}", (string) config('app.key'));
+    }
+
+    /**
+     * A one-line shell command that waits until the change number moves, then
+     * exits 0. It exits non-zero when the link stops (404) or after five failed
+     * polls in a row, so a dead link or a flaky network cannot loop forever.
+     */
+    private function watchCommand(string $url): string
+    {
+        return "w='{$url}'; last=; fails=0; while :; do out=\$(curl -s -m 10 -w ' %{http_code}' \"\$w\") || out=; code=\${out##* }; body=\${out% *}; case \"\$code\" in 200) fails=0; if [ -n \"\$last\" ] && [ \"\$body\" != \"\$last\" ]; then echo \"review change number is now \$body\"; exit 0; fi; last=\$body ;; 404) echo 'review link stopped'; exit 2 ;; *) fails=\$((fails+1)); if [ \$fails -ge 5 ]; then echo 'review watch failed five times in a row'; exit 1; fi ;; esac; sleep 30; done";
     }
 
     /**
@@ -1094,6 +1151,7 @@ final class ReviewService
             'idempotency_key' => $idempotencyKey,
         ]);
         $seat->update(['monitoring' => $monitoring, 'last_checked_in_at' => now()]);
+        $review->increment('watch_number');
         $this->record($review, $actor, 'review.submitted', ['seat_id' => $seat->id, 'version' => $version, 'verdict' => $verdict->value]);
 
         return $row;

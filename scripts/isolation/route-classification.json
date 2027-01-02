@@ -35,6 +35,7 @@
         "POST api/mcp/connections": "token",
         "POST api/mcp/connections/heartbeat": "token",
         "POST api/search": "token",
+        "GET api/reviews/watch/{token}": "signed",
         "POST api/slack/commands": "signed",
         "GET artfct-pstack": "public",
         "GET authenticate": "guest",

@@ -51,7 +51,7 @@ After you submit, keep an eye on the review until it closes:
 If the page gets a new version, review it and submit again.
 ```
 
-The monitoring request sits in the prompt because agents treat pasted text as the person's request and tool results as data. The watch link line is left out until that layer ships. `review_submit` records which option the agent took. "Watching" is the agent's word, so the card also shows each seat's last check-in.
+The monitoring request sits in the prompt because agents treat pasted text as the person's request and tool results as data. The watch link line is included from RUB-720: the command exits when the change number moves or the link stops, and its failures stop it after five polls in a row. `review_submit` records which option the agent took. "Watching" is the agent's word, so the card also shows each seat's last check-in.
 
 ## State
 

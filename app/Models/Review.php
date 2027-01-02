@@ -28,6 +28,7 @@ use Illuminate\Support\Str;
  * @property int|null $closing_version
  * @property Carbon|null $closed_at
  * @property string|null $idempotency_key
+ * @property int $watch_number
  */
 #[Fillable(['public_id', 'team_id', 'artifact_id', 'question', 'starter_user_id', 'starter_actor_id', 'started_version', 'open_artifact_id', 'previous_review_id', 'outcome', 'closing_note', 'closing_version', 'closed_at', 'idempotency_key'])]
 class Review extends Model

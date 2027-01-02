@@ -165,14 +165,14 @@ test('a review collects verdicts from two other sessions using only the pasted t
         ->and($status['next'])->toContain('review_close');
 });
 
-test('the invite asks the agent to join and to monitor, without a watch link', function () {
+test('the invite asks the agent to join and to monitor, with a watch command', function () {
     $main = reviewSession($this->team);
     $invite = reviewOk($main, 'review_start', [
         'artifact_id' => REVIEWED_ARTIFACT_ID, 'question' => 'OK?', 'seats' => ['One'], 'idempotency_key' => 'k',
     ])['seats'][0]['invite'];
 
-    expect($invite)->toContain('Call review_join', 'which app and', 'review_status every few minutes', 'you can\'t monitor')
-        ->and($invite)->not->toContain('watch <', 'background commands', 'http');
+    expect($invite)->toContain('Call review_join', 'which app and', 'run background commands', 'review_status every few minutes', 'you can\'t monitor')
+        ->and($invite)->not->toContain('watch <');
 });
 
 test('only the person who started the review is shown invites, and only for empty seats', function () {
