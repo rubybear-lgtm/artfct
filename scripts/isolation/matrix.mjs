@@ -320,11 +320,14 @@ export async function matrix(world) {
                             : 'application/json',
                 },
             });
-            const outsiderBody = (await outsider.text()).slice(0, 4000);
+            // The refusal page may repeat the requested URL, id included, so
+            // the leak to look for is the victim's title and content.
+            const outsiderBody = await outsider.text();
             check(
                 `class ${cls}: another team's user is refused ${route.method} ${route.uri}`,
                 [403, 404].includes(outsider.status) &&
-                    !outsiderBody.includes(idV),
+                    !outsiderBody.includes('isolation probe') &&
+                    !outsiderBody.includes(slugV + '-secret'),
                 `got ${outsider.status}`,
             );
 
