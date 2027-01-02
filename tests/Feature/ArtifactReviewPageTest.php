@@ -642,3 +642,25 @@ test('resolving a review comment is refused to a signed-in user outside the arti
         ->assertNotFound();
     expect($comment->fresh()->resolved_at)->toBeNull();
 });
+
+test('a reply posted from the review page keeps the reader there and shows under its comment', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $reviewer = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter, ['Claude seat']);
+    $this->actingAs($reviewer)->post(rpCommentUrl(), ['body' => 'Check the churn numbers.']);
+    $root = ArtifactComment::query()->sole();
+
+    $this->actingAs($starter)
+        ->post(route('artifacts.comments.store', ['artifactId' => RP_ARTIFACT_ID]), ['body' => 'Checked them.', 'parent_id' => $root->id, 'from' => 'review'])
+        ->assertRedirect(rpPageUrl());
+
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->has('comments', 2)
+        ->where('comments.1.body', 'Checked them.')
+        ->where('comments.1.parent_id', $root->id)
+        ->where('comments.1.from_seat', false));
+
+    ArtifactComment::query()->whereKeyNot($root->id)->update(['author_agent' => 'Claude Code']);
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('comments.1.agent', 'Claude Code'));
+});

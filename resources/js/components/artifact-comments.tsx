@@ -35,7 +35,7 @@ interface Props {
     className?: string;
     /** False hides the general composer, for pages with their own. */
     showComposer?: boolean;
-    /** Where resolve returns the reader: 'review' keeps them on the review page. */
+    /** Where replying and resolving return the reader: 'review' keeps them on the review page. */
     resolveFrom?: 'review';
 }
 
@@ -82,7 +82,7 @@ export default function ArtifactComments({
         setPending(action);
         router.post(
             comments.store.url(artifactId),
-            { body: text, parent_id: parentId },
+            { body: text, parent_id: parentId, from: resolveFrom },
             {
                 only: ['comments'],
                 preserveScroll: true,
