@@ -967,22 +967,34 @@ final class ReviewService
     }
 
     /**
-     * Seat comments on the page. Each says whether its quote still appears in
-     * the page text of the current version. `anchor` is what the page frame may
-     * be given to highlight, and holds only text that is already on the page.
+     * Seat comments on the page and the replies to them, whoever wrote the
+     * reply. Each says whether its quote still appears in the page text of the
+     * current version. `anchor` is what the page frame may be given to
+     * highlight, and holds only text that is already on the page.
      *
      * @return list<array<string, mixed>>
      */
     public function pageComments(Review $review, ?string $pageText): array
     {
-        return ArtifactComment::query()
+        $roots = ArtifactComment::query()
             ->whereHas('reviewSeat', fn ($seats) => $seats->where('review_id', $review->id))
             ->whereNull('parent_id')
             ->with('reviewSeat')
-            ->oldest('id')
-            ->get()
+            ->get();
+
+        $replies = ArtifactComment::query()
+            ->where('team_id', $review->team_id)
+            ->where('artifact_id', $review->artifact_id)
+            ->whereIn('parent_id', $roots->modelKeys())
+            ->with('reviewSeat')
+            ->get();
+
+        return $roots->concat($replies)
+            ->sortBy('id')
             ->map(fn (ArtifactComment $comment): array => [
                 'id' => $comment->id,
+                'parent_id' => $comment->parent_id,
+                'from_seat' => $comment->review_seat_id !== null,
                 'body' => $comment->body,
                 'author' => $comment->author_name,
                 'seat' => $comment->reviewSeat?->label,

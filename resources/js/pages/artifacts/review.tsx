@@ -50,6 +50,8 @@ interface Seat {
 
 interface PageComment {
     id: number;
+    parent_id: number | null;
+    from_seat: boolean;
     body: string;
     author: string | null;
     seat: string | null;
@@ -236,20 +238,22 @@ export default function ArtifactReview({
     const artifactName = artifact.title ?? 'Untitled artifact';
     const comment: ArtifactComment[] = comments.map((item) => ({
         id: item.id,
-        parent_id: null,
+        parent_id: item.parent_id,
         author: item.author,
         agent: null,
         body: item.body,
         created_at: item.created_at ?? '',
         resolved: item.resolved,
-        review: {
-            seat: item.seat,
-            app: item.app,
-            version: item.version,
-            blocking: item.blocking,
-            quote: item.quote,
-            outdated: item.outdated,
-        },
+        review: item.from_seat
+            ? {
+                  seat: item.seat,
+                  app: item.app,
+                  version: item.version,
+                  blocking: item.blocking,
+                  quote: item.quote,
+                  outdated: item.outdated,
+              }
+            : null,
     }));
 
     const run = (action: () => void) => {
