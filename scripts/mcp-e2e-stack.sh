@@ -473,6 +473,7 @@ run() {
         MCP_LIVE_INDEXING_ENABLED="${INDEXING_ENABLED}" \
         MCP_LIVE_BUNDLE_REGRESSION=1 node scripts/mcp-live-smoke.mjs
     rust
+    node scripts/worker-abort-upload.mjs
     isolation
     link
 }
