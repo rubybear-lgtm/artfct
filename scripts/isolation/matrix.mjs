@@ -299,6 +299,52 @@ export async function matrix(world) {
                 response.status >= 400 && response.status < 500,
                 `got ${response.status}`,
             );
+        } else if (cls === 'member' || cls === 'browser') {
+            // Scoped to one artifact: signed out is refused, and so is a
+            // signed-in user of another team, with the victim artifact's id.
+            const signedOut = await anonymous(route);
+            check(
+                `class ${cls}: anonymous is refused ${route.method} ${route.uri}`,
+                [302, 401, 403, 419].includes(signedOut.status),
+                `got ${signedOut.status}`,
+            );
+            await signedOut.arrayBuffer();
+
+            const outsider = await bob.request(fill(route.uri, values), {
+                method: route.method,
+                json: ['GET', 'DELETE'].includes(route.method) ? undefined : {},
+                headers: {
+                    Accept:
+                        route.method === 'GET'
+                            ? 'text/html'
+                            : 'application/json',
+                },
+            });
+            const outsiderBody = (await outsider.text()).slice(0, 4000);
+            check(
+                `class ${cls}: another team's user is refused ${route.method} ${route.uri}`,
+                [403, 404].includes(outsider.status) &&
+                    !outsiderBody.includes(idV),
+                `got ${outsider.status}`,
+            );
+
+            if (cls === 'browser') {
+                // Alice's own valid token for team A, on an artifact of A she
+                // may open: the refusal is the browser-only rule, not membership.
+                const bearer = await plain(
+                    route.method,
+                    `${laravel}${fill(route.uri, { ...values, artifactId: idA })}`,
+                    { token: a.token, body: '{}' },
+                );
+                const location = bearer.headers.get('location') ?? '';
+                check(
+                    `class browser: a member's API token is refused ${route.method} ${route.uri}`,
+                    [302, 401, 403, 419].includes(bearer.status) &&
+                        !location.includes('/review'),
+                    `got ${bearer.status}${location ? ` to ${location}` : ''}`,
+                );
+                await bearer.arrayBuffer();
+            }
         } else if (cls === 'public' && route.method === 'GET') {
             const response = await anonymous(route);
             check(
