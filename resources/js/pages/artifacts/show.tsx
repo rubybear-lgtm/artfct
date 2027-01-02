@@ -786,6 +786,17 @@ export default function ArtifactShow({
                             </a>
                         </Button>
 
+                        {!publicView && (
+                            <Button asChild variant="outline" size="sm">
+                                <a
+                                    href={artifacts.review.url(artifact.id)}
+                                    data-testid="open-review"
+                                >
+                                    Review
+                                </a>
+                            </Button>
+                        )}
+
                         {downloadUrl && (
                             <Button asChild variant="outline" size="sm">
                                 <a

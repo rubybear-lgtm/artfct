@@ -47,6 +47,7 @@ function coveredElsewhere(): array
         'console.versions' => 'ArtifactVersionsBrowserTest (needs a seeded permanent artifact id)',
         'artifacts.show' => 'ArtifactViewerBrowserTest (needs a seeded artifact id)',
         'artifacts.version' => 'ArtifactViewerBrowserTest / ShortLinksTest (needs a seeded artifact id)',
+        'artifacts.review' => 'ArtifactReviewBrowserTest (needs a seeded artifact and review)',
         'teams.search' => 'redirect to the dashboard (SearchBrowserTest: legacy search URL)',
     ];
 }
@@ -70,6 +71,7 @@ function notPages(): array
         'openai.apps-challenge' => 'plain text domain challenge (OAuthUserInfoTest)',
         'indexnow.key' => 'plain text IndexNow ownership key (IndexNowTest)',
         'api.collections.index' => 'organization-scoped collection directory JSON',
+        'api.reviews.watch' => 'review watch link: one change number as plain text (ReviewWatchLinkTest)',
         'oauth.authorize' => 'OAuth authorization handshake and consent flow',
         'sso.authenticate' => 'SSO callback (redirect)', 'sso.login' => 'SSO start (redirect)',
         'teams.audit.export' => 'file download', 'console.export' => 'zip download',

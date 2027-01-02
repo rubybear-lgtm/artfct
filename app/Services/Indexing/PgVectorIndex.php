@@ -24,6 +24,19 @@ final class PgVectorIndex implements VectorIndexContract
 {
     public function upsertChunks(string $orgId, string $artifactId, array $chunks): void
     {
+        $this->replaceChunks($orgId, $artifactId, null, $chunks);
+    }
+
+    public function replaceSourceChunks(string $orgId, string $artifactId, string $source, array $chunks): void
+    {
+        $this->replaceChunks($orgId, $artifactId, $source, $chunks);
+    }
+
+    /**
+     * @param  array<int, VectorChunk>  $chunks
+     */
+    private function replaceChunks(string $orgId, string $artifactId, ?string $onlySource, array $chunks): void
+    {
         $team = Team::query()->where('slug', $orgId)->firstOrFail();
         foreach ($chunks as $chunk) {
             if ($chunk->orgId !== $orgId || $chunk->artifactId !== $artifactId || ($chunk->vector !== [] && count($chunk->vector) !== RealEmbeddings::DIMENSIONS)) {
@@ -31,9 +44,13 @@ final class PgVectorIndex implements VectorIndexContract
             }
         }
 
-        DB::transaction(function () use ($team, $artifactId, $chunks): void {
+        DB::transaction(function () use ($team, $artifactId, $onlySource, $chunks): void {
             Team::query()->whereKey($team->id)->lockForUpdate()->firstOrFail();
-            ArtifactChunk::query()->where('team_id', $team->id)->where('artifact_id', $artifactId)->delete();
+            $existing = ArtifactChunk::query()->where('team_id', $team->id)->where('artifact_id', $artifactId);
+            if ($onlySource !== null) {
+                $existing->where('source', $onlySource);
+            }
+            $existing->delete();
             foreach ($chunks as $chunk) {
                 ArtifactChunk::query()->create([
                     'team_id' => $team->id,
@@ -45,6 +62,8 @@ final class PgVectorIndex implements VectorIndexContract
                     'repo_url' => $chunk->repoUrl,
                     'commit_sha' => $chunk->commitSha,
                     'chunk_created_at' => $chunk->createdAt,
+                    'source' => $chunk->source,
+                    'source_version' => $chunk->sourceVersion,
                 ]);
             }
         });
@@ -209,6 +228,8 @@ final class PgVectorIndex implements VectorIndexContract
             agent: $row->agent,
             repoUrl: $row->repo_url,
             commitSha: $row->commit_sha,
+            source: $row->source,
+            sourceVersion: $row->source_version,
         );
     }
 }

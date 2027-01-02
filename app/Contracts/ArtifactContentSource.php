@@ -27,4 +27,11 @@ interface ArtifactContentSource
      * }|null  `files` is null when the Worker did not list the bundle's files
      */
     public function fetch(string $orgSlug, string $artifactId, ?int $timeoutSeconds = null): ?array;
+
+    /**
+     * The entrypoint's text as published in one past version (RUB-719, the
+     * review page's diff). Null when the artifact or that version does not
+     * exist in the org. Throws when the Worker cannot be reached or refuses.
+     */
+    public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string;
 }

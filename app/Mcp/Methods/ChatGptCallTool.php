@@ -60,7 +60,7 @@ final class ChatGptCallTool extends CallTool
 
         try {
             /** @throws McpScopeRequired The tool handler is invoked through the container. */
-            return $invoker->invoke($tool, $request);
+            return ReviewNoticeCallTool::withNotices($invoker->invoke($tool, $request), $request);
         } catch (McpScopeRequired $exception) {
             $granted = preg_split('/\s+/', trim(McpContext::claims()['scope'] ?? ''), flags: PREG_SPLIT_NO_EMPTY) ?: [];
             $scopes = implode(' ', [...$granted, $exception->scope]);

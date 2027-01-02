@@ -21,6 +21,8 @@ use App\Services\Indexing\EmbeddingsContract;
 use App\Services\Indexing\RerankerContract;
 use App\Services\Indexing\VectorIndexContract;
 use App\Services\Indexing\VectorMatch;
+use App\Services\Reviews\ReviewService;
+use App\Services\Reviews\ReviewStanding;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 
@@ -49,10 +51,11 @@ final class SearchService
         private readonly ArtifactDirectory $artifacts,
         private readonly AuditLogger $auditLogger,
         private readonly RerankerContract $reranker,
+        private readonly ReviewService $reviews,
     ) {}
 
     /**
-     * @param  array{repo?: ?string, agent?: ?string, since?: ?string, collection?: ?string, changed_since?: ?string, artifact_type?: ?string}  $filters
+     * @param  array{repo?: ?string, agent?: ?string, since?: ?string, collection?: ?string, changed_since?: ?string, artifact_type?: ?string, review_status?: ?string}  $filters
      * @return array<int, SearchResult>
      */
     public function search(
@@ -130,7 +133,16 @@ final class SearchService
         }
         $titles = array_map(fn (array $artifact): ?string => $artifact['title'] ?? null, $directory);
 
-        $isAllowed = fn (string $id): bool => $this->passesDirectoryFilters($directory[$id] ?? null, $filters);
+        // Review data is read at search time from the directory's current version,
+        // never from the index, so a new version is never labelled approved (RUB-717).
+        $reviewStandings = $this->reviews->searchStandings(
+            $team,
+            $this->viewerOf($actor),
+            $this->currentVersions($directory, $this->candidateArtifactIds($candidates)),
+        );
+
+        $isAllowed = fn (string $id): bool => $this->passesDirectoryFilters($directory[$id] ?? null, $filters)
+            && $this->passesReviewFilter($reviewStandings[$id] ?? null, $filters);
 
         $filtered = array_values(array_filter(
             $candidates,
@@ -151,7 +163,7 @@ final class SearchService
 
         $types = app(ArtifactTypeResolver::class)->typesFor($team, array_map(fn (VectorMatch $match): string => $match->chunk->artifactId, $top));
         $results = array_map(
-            fn (VectorMatch $match): SearchResult => $this->toResult($team, $match, $directory[$match->chunk->artifactId], $query, $types[$match->chunk->artifactId] ?? null),
+            fn (VectorMatch $match): SearchResult => $this->toResult($team, $match, $directory[$match->chunk->artifactId], $query, $types[$match->chunk->artifactId] ?? null, $reviewStandings[$match->chunk->artifactId] ?? null),
             $top,
         );
 
@@ -184,6 +196,9 @@ final class SearchService
                     version: $result->version,
                     updatedAt: $result->updatedAt,
                     artifactType: $result->artifactType,
+                    review: $result->review,
+                    textVersion: $result->textVersion,
+                    textSource: $result->textSource,
                 );
             },
             $results,
@@ -530,7 +545,11 @@ final class SearchService
     /**
      * @param  array<string, mixed>  $artifact
      */
-    private function toResult(Team $team, VectorMatch $match, array $artifact, string $query, ?string $artifactType = null): SearchResult
+    /**
+     * @param  array<string, mixed>  $artifact
+     * @param  array{standing: ReviewStanding, approvals: list<array{name: ?string, version: int, approved_at: string}>}|null  $standing
+     */
+    private function toResult(Team $team, VectorMatch $match, array $artifact, string $query, ?string $artifactType = null, ?array $standing = null): SearchResult
     {
         return new SearchResult(
             id: $match->chunk->artifactId,
@@ -541,14 +560,61 @@ final class SearchService
             url: ArtifactViewLink::forArtifact($team->slug, $match->chunk->artifactId, $artifact['tier'] ?? null),
             snippet: SearchSnippet::make($match->chunk->text, $query, $artifact['title'] ?? null),
             agent: $match->chunk->agent ?? ($artifact['provenance']['agent'] ?? null),
-            repoUrl: $match->chunk->repoUrl,
-            commitSha: $match->chunk->commitSha,
+            repoUrl: $match->chunk->repoUrl ?? ($artifact['provenance']['repo_url'] ?? null),
+            commitSha: $match->chunk->commitSha ?? ($artifact['provenance']['commit_sha'] ?? null),
             model: is_string($artifact['provenance']['model'] ?? null) ? $artifact['provenance']['model'] : null,
             score: SearchRanking::displayScore($match->similarity, $query, $artifact['title'] ?? null),
             excerpt: SearchSnippet::make($match->chunk->text, $query, $artifact['title'] ?? null, SearchSnippet::EXCERPT_LENGTH),
             version: isset($artifact['version']) ? (int) $artifact['version'] : null,
             updatedAt: $artifact['updated_at'] ?? $artifact['created_at'] ?? null,
             artifactType: $artifactType,
+            review: $standing === null ? null : [
+                'status' => $standing['standing']->label->value,
+                'note' => $standing['standing']->note,
+                'approved_version' => $standing['standing']->approvedVersion,
+                'approvals' => $standing['approvals'],
+            ],
+            textVersion: $match->chunk->sourceVersion,
+            textSource: $match->chunk->source,
         );
+    }
+
+    /**
+     * The viewer is the signed-in user behind the actor. Without one, no review
+     * data is shown.
+     */
+    private function viewerOf(string $actor): ?User
+    {
+        return ctype_digit($actor) ? User::query()->find((int) $actor) : null;
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $directory
+     * @param  list<string>  $artifactIds
+     * @return array<string, int> artifact id => current version from the directory
+     */
+    private function currentVersions(array $directory, array $artifactIds): array
+    {
+        $versions = [];
+        foreach ($artifactIds as $artifactId) {
+            if (isset($directory[$artifactId]['version'])) {
+                $versions[$artifactId] = (int) $directory[$artifactId]['version'];
+            }
+        }
+
+        return $versions;
+    }
+
+    /**
+     * @param  array{standing: ReviewStanding, approvals: list<array{name: ?string, version: int, approved_at: string}>}|null  $standing
+     * @param  array<string, mixed>  $filters
+     */
+    private function passesReviewFilter(?array $standing, array $filters): bool
+    {
+        if (empty($filters['review_status'])) {
+            return true;
+        }
+
+        return $standing !== null && $standing['standing']->label->value === $filters['review_status'];
     }
 }

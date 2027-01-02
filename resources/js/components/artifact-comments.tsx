@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { AiToolIcon } from '@/components/ai-tool-icon';
 import LocalDate from '@/components/local-date';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -15,12 +16,27 @@ export interface ArtifactComment {
     body: string;
     created_at: string;
     resolved: boolean;
+    /** Set on a comment a review seat filed: the seat, its app, the quote it anchors to. */
+    review?: ArtifactCommentReview | null;
+}
+
+export interface ArtifactCommentReview {
+    seat: string | null;
+    app: string | null;
+    version: number | null;
+    blocking: boolean;
+    quote: string | null;
+    outdated: boolean;
 }
 
 interface Props {
     artifactId: string;
     comments: ArtifactComment[];
     className?: string;
+    /** False hides the general composer, for pages with their own. */
+    showComposer?: boolean;
+    /** Where resolve returns the reader: 'review' keeps them on the review page. */
+    resolveFrom?: 'review';
 }
 
 type PendingAction =
@@ -39,6 +55,8 @@ export default function ArtifactComments({
     artifactId,
     comments: items,
     className,
+    showComposer = true,
+    resolveFrom,
 }: Props) {
     const [body, setBody] = useState('');
     const [replyTo, setReplyTo] = useState<number | null>(null);
@@ -87,7 +105,7 @@ export default function ArtifactComments({
         setPending({ kind: 'resolve', commentId: comment.id });
         router.patch(
             comments.resolve.url({ artifactId, commentId: comment.id }),
-            { resolved: !comment.resolved },
+            { resolved: !comment.resolved, from: resolveFrom },
             {
                 only: ['comments'],
                 preserveScroll: true,
@@ -129,6 +147,9 @@ export default function ArtifactComments({
                                         prefix=" · "
                                     />
                                 </p>
+                                {comment.review && (
+                                    <ReviewNote review={comment.review} />
+                                )}
                                 <p className="mt-0.5 text-sm whitespace-pre-wrap">
                                     {comment.body}
                                 </p>
@@ -209,34 +230,62 @@ export default function ArtifactComments({
                 ))}
             </ul>
 
-            <form
-                className="mt-4 flex flex-col gap-2"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    post(body, null, { kind: 'comment' }, () => setBody(''));
-                }}
-            >
-                <textarea
-                    value={body}
-                    onChange={(event) => setBody(event.target.value)}
-                    maxLength={4000}
-                    rows={3}
-                    aria-label="Add a comment"
-                    placeholder="Add a comment"
-                    disabled={busy}
-                    className="w-full rounded-md border border-border bg-transparent p-2 text-base"
-                />
-                <div>
-                    <Button
-                        type="submit"
-                        size="sm"
-                        className="min-h-11"
+            {showComposer && (
+                <form
+                    className="mt-4 flex flex-col gap-2"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        post(body, null, { kind: 'comment' }, () =>
+                            setBody(''),
+                        );
+                    }}
+                >
+                    <textarea
+                        value={body}
+                        onChange={(event) => setBody(event.target.value)}
+                        maxLength={4000}
+                        rows={3}
+                        aria-label="Add a comment"
+                        placeholder="Add a comment"
                         disabled={busy}
-                    >
-                        Comment
-                    </Button>
-                </div>
-            </form>
+                        className="w-full rounded-md border border-border bg-transparent p-2 text-base"
+                    />
+                    <div>
+                        <Button
+                            type="submit"
+                            size="sm"
+                            className="min-h-11"
+                            disabled={busy}
+                        >
+                            Comment
+                        </Button>
+                    </div>
+                </form>
+            )}
         </section>
+    );
+}
+
+/** The seat, its app, and the quote a review comment is anchored to. */
+function ReviewNote({ review }: { review: ArtifactCommentReview }) {
+    return (
+        <div className="mb-1 text-xs text-muted-foreground">
+            <p className="flex items-center gap-1.5">
+                <AiToolIcon tool={review.app} size={14} />
+                <span>{review.seat ?? 'Reviewer'}</span>
+                {review.version !== null && <span>· v{review.version}</span>}
+                {review.blocking && <span>· Blocking</span>}
+                {review.outdated && (
+                    <span className="rounded border border-border px-1.5 py-0.5 text-[11px] tracking-wide uppercase">
+                        Outdated
+                    </span>
+                )}
+            </p>
+            {review.quote && (
+                <blockquote className="mt-1 border-l-2 border-border pl-2 text-sm text-foreground/80 italic">
+                    {review.quote}
+                </blockquote>
+            )}
+        </div>
     );
 }

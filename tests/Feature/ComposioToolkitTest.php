@@ -258,6 +258,13 @@ test('the Composio toolkit mirrors the hosted MCP tool contract', function () {
                 ->and($declared['properties']['artifact_id']['description'])->not->toContain('collection')
                 ->and($declared['properties']['artifact_id']['description'])->not->toContain('db');
         } else {
+            if ($mcpName === 'add_artifact_comment') {
+                // The review fields are useless without the review tools, which Composio v1 does not carry.
+                unset($schema['properties']['review_id'], $schema['properties']['seat'], $schema['properties']['version'], $schema['properties']['blocking'], $schema['properties']['quote'], $schema['properties']['quote_prefix'], $schema['properties']['quote_suffix']);
+
+                expect($declared['properties'])->not->toHaveKey('review_id');
+            }
+
             expect($oneOf)->toBeNull();
         }
 

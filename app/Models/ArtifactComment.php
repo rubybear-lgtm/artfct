@@ -21,9 +21,16 @@ use Illuminate\Support\Carbon;
  * @property string $body
  * @property Carbon|null $resolved_at
  * @property string|null $resolved_by
+ * @property int|null $review_seat_id
+ * @property int|null $version
+ * @property bool $blocking
+ * @property string|null $quote
+ * @property string|null $quote_prefix
+ * @property string|null $quote_suffix
  * @property Carbon $created_at
+ * @property-read ReviewSeat|null $reviewSeat
  */
-#[Fillable(['team_id', 'artifact_id', 'parent_id', 'author_user_id', 'author_name', 'author_agent', 'body', 'resolved_at', 'resolved_by'])]
+#[Fillable(['team_id', 'artifact_id', 'parent_id', 'author_user_id', 'author_name', 'author_agent', 'body', 'resolved_at', 'resolved_by', 'review_seat_id', 'version', 'blocking', 'quote', 'quote_prefix', 'quote_suffix'])]
 class ArtifactComment extends Model
 {
     /** @use HasFactory<ArtifactCommentFactory> */
@@ -33,6 +40,8 @@ class ArtifactComment extends Model
 
     protected $casts = [
         'resolved_at' => 'datetime',
+        'version' => 'integer',
+        'blocking' => 'boolean',
     ];
 
     /**
@@ -41,6 +50,12 @@ class ArtifactComment extends Model
     public function team(): BelongsTo
     {
         return $this->belongsTo(Team::class);
+    }
+
+    /** @return BelongsTo<ReviewSeat, $this> */
+    public function reviewSeat(): BelongsTo
+    {
+        return $this->belongsTo(ReviewSeat::class);
     }
 
     /**
@@ -56,7 +71,7 @@ class ArtifactComment extends Model
     {
         $resolutionSource = $threadRoot ?? $this;
 
-        return [
+        $item = [
             'id' => $this->id,
             'parent_id' => $this->parent_id,
             'author' => $this->author_name,
@@ -66,5 +81,18 @@ class ArtifactComment extends Model
             'resolved' => $resolutionSource->resolved_at !== null,
             'resolved_at' => McpTimestamp::format($resolutionSource->resolved_at),
         ];
+
+        if ($this->review_seat_id === null) {
+            return $item;
+        }
+
+        return $item + ['review' => [
+            'seat' => $this->reviewSeat?->label,
+            'version' => $this->version,
+            'blocking' => $this->blocking,
+            'quote' => $this->quote,
+            'quote_prefix' => $this->quote_prefix,
+            'quote_suffix' => $this->quote_suffix,
+        ]];
     }
 }

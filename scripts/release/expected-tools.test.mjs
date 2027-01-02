@@ -18,7 +18,9 @@ test('expected MCP tools are read from ArtfctServer.php (not hard-coded)', () =>
     assert.ok(names.includes('search_artifact_mentions'));
     assert.ok(names.includes('edit_artifact'));
     assert.ok(names.includes('list_events'));
-    assert.equal(names.length, 26);
+    assert.ok(names.includes('review_start'));
+    assert.ok(names.includes('review_close'));
+    assert.equal(names.length, 31);
     // Flag-gated tools (the artifact database) are not part of the base catalog.
     assert.ok(!names.some((name) => name.startsWith('db_')));
     assert.ok(!names.some((name) => name.startsWith('handoff_')));

@@ -6,21 +6,21 @@ use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
 use App\Contracts\PublicArtifactSource;
 use App\Enums\ArtifactType;
-use App\Enums\AuditEventType;
 use App\Models\ArtifactComment;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Analytics\ProductAnalytics;
 use App\Services\Artifacts\ArtifactAccessLink;
+use App\Services\Artifacts\ArtifactFrameUrl;
 use App\Services\Artifacts\ArtifactIdShape;
 use App\Services\Artifacts\ArtifactTypeResolver;
 use App\Services\Artifacts\ArtifactViewLink;
 use App\Services\Artifacts\HandoffPackBuilder;
 use App\Services\Artifacts\HandoffPackException;
+use App\Services\Artifacts\SignedInArtifactLookup;
 use App\Services\Artifacts\StandaloneBundlePacker;
 use App\Services\Artifacts\StandalonePackException;
 use App\Services\Events\ArtifactEventFeed;
-use App\Services\Governance\AuditLogger;
 use App\Services\Sharing\ArtifactVisibility;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -60,7 +60,9 @@ final class ArtifactViewerController extends Controller
 {
     use AuthorizesRequests;
 
-    public function __construct(private readonly AuditLogger $auditLogger) {}
+    public function __construct(
+        private readonly ArtifactFrameUrl $frameUrl,
+    ) {}
 
     /**
      * Show one artifact's viewer. A signed-in member's artifact renders exactly
@@ -259,21 +261,17 @@ final class ArtifactViewerController extends Controller
 
         $request->attributes->set('feature_team', $team);
 
+        // Minting is deferred to a prop closure so partial reloads (such as
+        // posting/resolving a comment or updating edit access) skip minting,
+        // avoid duplicate audit rows, and never reload the artifact iframe.
         $sharing = $artifact['sharing'] ?? null;
-        if ($sharing === 'public') {
-            $publicFrameUrl = ArtifactAccessLink::default()->publicArtifactUrl($team->slug, $artifactId, $selectedVersion);
-            $frameUrl = fn (): string => $publicFrameUrl;
-            $openUrl = $publicFrameUrl;
-        } else {
-            // Minting is deferred to a prop closure so partial reloads (such as
-            // posting/resolving a comment or updating edit access) skip minting,
-            // avoid duplicate audit rows, and never reload the artifact iframe.
-            $frameUrl = fn (): string => $this->mintSignedArtifactUrl($request, $user, $team, $artifactId, $selectedVersion);
-            $openUrl = route('artifacts.open', array_filter([
+        $frameUrl = fn (): string => $this->frameUrl->forMember($request, $user, $team, $artifactId, $selectedVersion, $sharing);
+        $openUrl = $sharing === 'public'
+            ? $frameUrl()
+            : route('artifacts.open', array_filter([
                 'artifactId' => $artifactId,
                 'version' => $selectedVersion,
             ], fn (mixed $value): bool => $value !== null));
-        }
 
         $versionCount = (int) ($artifact['version_count'] ?? 1);
         $isSlideDeck = (app(ArtifactTypeResolver::class)->typesFor($team, [$artifactId])[$artifactId] ?? null) === ArtifactType::SlideDeck->value;
@@ -306,6 +304,7 @@ final class ArtifactViewerController extends Controller
             'downloadUrl' => route('artifacts.download', ['artifactId' => $artifactId]),
             'isSlideDeck' => $isSlideDeck,
             'comments' => fn (): array => ArtifactComment::query()
+                ->with('reviewSeat')
                 ->where('team_id', $team->id)
                 ->where('artifact_id', $artifactId)
                 ->orderByDesc('created_at')
@@ -574,6 +573,12 @@ final class ArtifactViewerController extends Controller
             });
         }
 
+        // The review page sends `from=review` so the reader stays on it. Any
+        // other value, or none, returns to the artifact page as before.
+        if ($request->input('from') === 'review') {
+            return redirect()->route('artifacts.review', ['artifactId' => $artifactId]);
+        }
+
         return redirect()->route('artifacts.show', ['artifactId' => $artifactId]);
     }
 
@@ -592,47 +597,13 @@ final class ArtifactViewerController extends Controller
 
         Gate::authorize('view', $team);
 
-        $url = ($artifact['sharing'] ?? null) === 'public'
-            ? ArtifactAccessLink::default()->publicArtifactUrl($team->slug, $artifactId, $selectedVersion)
-            : $this->mintSignedArtifactUrl($request, $user, $team, $artifactId, $selectedVersion);
+        $url = $this->frameUrl->forMember($request, $user, $team, $artifactId, $selectedVersion, $artifact['sharing'] ?? null);
 
         return redirect()
             ->away($url)
             ->header('Cache-Control', 'no-store')
             ->header('Pragma', 'no-cache')
             ->header('Referrer-Policy', 'no-referrer');
-    }
-
-    /**
-     * Mint a short-lived signed isolated-origin URL for one member's click or
-     * viewer load, auditing the mint without recording the bearer token.
-     */
-    private function mintSignedArtifactUrl(
-        Request $request,
-        User $user,
-        Team $team,
-        string $artifactId,
-        ?int $selectedVersion,
-    ): string {
-        $links = ArtifactAccessLink::default();
-        $expiresAt = now()->addMinutes($links->ttlMinutes());
-        $url = $links->forArtifact($team->slug, $artifactId, $expiresAt, $selectedVersion, (string) $user->id, $user->isAdminOf($team));
-
-        abort_if($url === null, 503, 'Signed artifact links are not configured on this environment.');
-
-        // `target` carries the artifact and the expiry and nothing else:
-        // the token is a bearer credential, so it belongs in the isolated-origin
-        // URL and nowhere near an append-only row that is read back on the
-        // audit page and exported to SIEM.
-        $this->auditLogger->recordForRequest(
-            $request,
-            AuditEventType::ArtifactLinkMinted,
-            $team,
-            (string) $user->id,
-            "artifact:{$artifactId} expires:".$expiresAt->toIso8601String(),
-        );
-
-        return $url;
     }
 
     /**
@@ -794,26 +765,7 @@ final class ArtifactViewerController extends Controller
      */
     private function findArtifact(User $user, string $artifactId, ArtifactDirectory $artifacts): ?array
     {
-        $teams = $user->teams()->orderBy('teams.id')->get();
-
-        if ($user->current_team_id !== null) {
-            $currentTeamId = $user->current_team_id;
-            $teams = $teams->sortBy(fn (Team $team): int => $team->id === $currentTeamId ? 0 : 1)->values();
-        }
-
-        foreach ($teams as $team) {
-            $artifact = $artifacts->getArtifact($team->slug, $artifactId);
-
-            // A deleted/revoked artifact must 404 for a signed-in member the
-            // same way a missing id does — never a login redirect (RUB-515).
-            // The Worker normally answers 404 already; this also covers a row
-            // that still carries revoked_at.
-            if ($artifact !== null && ($artifact['revoked_at'] ?? null) === null) {
-                return [$team, $artifact];
-            }
-        }
-
-        return null;
+        return app(SignedInArtifactLookup::class)->find($user, $artifactId);
     }
 
     /**

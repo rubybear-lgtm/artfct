@@ -120,3 +120,18 @@ test('chunks without a vector are found by text and never by similarity', functi
         ->and($ids($index->queryTextArtifacts('org-a', 'refund', 10)))->toBe(['embedded', 'text-only'])
         ->and($index->firstChunks('org-a', ['text-only'], 1)[0]->vector)->toBe([]);
 })->group('pgsql');
+
+test('real_vector_index_replaces_one_source_and_keeps_the_rest', function () {
+    Team::factory()->create(['slug' => 'org-a']);
+    $index = app(PgVectorIndex::class);
+    $note = fn (string $text): VectorChunk => new VectorChunk($text, pgChunk('org-a')->vector, 'shared-id', 'org-a', now()->toIso8601String(), null, null, null, source: 'closing_note', sourceVersion: 3);
+    $index->upsertChunks('org-a', 'shared-id', [pgChunk('org-a', text: 'page words'), $note('first note')]);
+
+    $index->replaceSourceChunks('org-a', 'shared-id', 'closing_note', [$note('edited note')]);
+
+    $rows = ArtifactChunk::query()->orderBy('id')->get(['source', 'source_version']);
+    expect($rows->map(fn (ArtifactChunk $row): array => [$row->source, $row->source_version])->all())->toBe([['page', null], ['closing_note', 3]])
+        ->and($index->queryText('org-a', 'edited', 10))->toHaveCount(1)
+        ->and($index->queryText('org-a', 'first', 10))->toBe([])
+        ->and($index->queryText('org-a', 'page words', 10))->toHaveCount(1);
+});

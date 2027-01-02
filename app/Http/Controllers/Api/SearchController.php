@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\ReviewLabel;
 use App\Http\Controllers\Controller;
 use App\Models\Team;
 use App\Services\Billing\PlanGateException;
@@ -10,6 +11,7 @@ use App\Services\Search\SearchService;
 use App\Support\ClientIp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Throwable;
 
 class SearchController extends Controller
@@ -23,6 +25,7 @@ class SearchController extends Controller
             'since' => ['nullable', 'date'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:50'],
             'collection' => ['nullable', 'string'],
+            'review_status' => ['nullable', Rule::in(ReviewLabel::values())],
         ]);
 
         /** @var Team $team */
@@ -47,6 +50,7 @@ class SearchController extends Controller
                     'agent' => $validated['agent'] ?? null,
                     'since' => $validated['since'] ?? null,
                     'collection' => $validated['collection'] ?? null,
+                    'review_status' => $validated['review_status'] ?? null,
                 ],
                 (int) ($validated['limit'] ?? 10),
                 actor: (string) ($claims['user_id'] ?? 'unknown'),
@@ -94,6 +98,8 @@ class SearchController extends Controller
                     'commit_sha' => $result->commitSha,
                 ],
                 'score' => $result->score,
+                'review' => $result->review,
+                'text' => ['source' => $result->textSource, 'version' => $result->textVersion],
             ], $results),
         ]);
     }

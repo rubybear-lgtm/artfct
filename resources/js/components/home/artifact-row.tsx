@@ -5,6 +5,7 @@ import { ArtifactPreview } from '@/components/artifact-preview';
 import type {
     HomeRecentArtifact,
     HomeSearchResult,
+    HomeSearchReview,
 } from '@/components/home/types';
 import LocalDate from '@/components/local-date';
 import { Badge } from '@/components/ui/badge';
@@ -162,6 +163,51 @@ export function RecentArtifactCard({
     );
 }
 
+const REVIEW_STATUS_LABELS: Record<HomeSearchReview['status'], string> = {
+    open: 'Review open',
+    approved: 'Approved',
+    changes_requested: 'Changes requested',
+    unreviewed: 'Not reviewed',
+};
+
+/**
+ * The review line under a result (RUB-717). "Approved" is only ever the
+ * status the server derived for the current version; the approver names come
+ * from the sign-offs on that version.
+ */
+function ReviewLine({ result }: { result: HomeSearchResult }) {
+    const review = result.review;
+
+    if (review === null) {
+        return null;
+    }
+
+    const approvers = review.approvals
+        .filter((approval) => approval.version === result.version)
+        .map((approval) => approval.name ?? 'Someone');
+
+    return (
+        <span
+            className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+            data-testid="search-result-review"
+        >
+            <Badge variant="outline" className="shrink-0">
+                {REVIEW_STATUS_LABELS[review.status]}
+            </Badge>
+            {approvers.length > 0 ? (
+                <span>{`Approved v${result.version} by ${approvers.join(', ')}`}</span>
+            ) : (
+                review.note && <span>{review.note}</span>
+            )}
+            {result.textVersion !== null &&
+                result.version !== null &&
+                result.textVersion !== result.version && (
+                    <span>{`Text from v${result.textVersion}`}</span>
+                )}
+        </span>
+    );
+}
+
 export function SearchResultRow({
     result,
     canOpenArtifacts,
@@ -202,6 +248,7 @@ export function SearchResultRow({
                 <span className="mt-0.5 min-w-0 text-sm break-words">
                     {result.snippet}
                 </span>
+                <ReviewLine result={result} />
                 {result.canonical && (
                     <span className="mt-1.5">
                         <Badge>canonical</Badge>

@@ -64,6 +64,7 @@ final class ListArtifactCommentsTool extends Tool
         $includeResolved = (bool) ($validated['include_resolved'] ?? false);
 
         $query = ArtifactComment::query()
+            ->with('reviewSeat')
             ->where('team_id', $teamId)
             ->where('artifact_id', $validated['id'])
             ->orderByDesc('created_at')
@@ -98,6 +99,7 @@ final class ListArtifactCommentsTool extends Tool
         if ($missingRootIds->isNotEmpty()) {
             $rootsById = $rootsById->union(
                 ArtifactComment::query()
+                    ->with('reviewSeat')
                     ->where('team_id', $teamId)
                     ->where('artifact_id', $validated['id'])
                     ->whereIn('id', $missingRootIds)

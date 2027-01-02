@@ -2,8 +2,10 @@
 
 namespace App\Mcp\Support;
 
+use App\Models\McpConnection;
 use App\Models\OrgToken;
 use App\Models\Team;
+use App\Services\Reviews\ReviewActor;
 use App\Support\ClientIp;
 use App\Support\SelfHosted;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -59,6 +61,19 @@ final class McpContext
     public static function actor(): string
     {
         return self::claims()['user_id'];
+    }
+
+    /** The identity a review seat is held by: the connection, else the person. */
+    public static function reviewActor(): ReviewActor
+    {
+        $connection = self::httpRequest()->attributes->get('mcp_connection');
+        $connection = $connection instanceof McpConnection ? $connection : null;
+
+        return new ReviewActor(
+            (int) self::actor(),
+            $connection !== null ? "conn:{$connection->id}" : 'user:'.self::actor(),
+            $connection?->client_name,
+        );
     }
 
     /**

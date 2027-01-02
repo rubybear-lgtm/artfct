@@ -110,6 +110,7 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
         ],
         'add_artifact_comment' => [
             'scopes' => ['comments:write'],
+            'toolVersion' => '1.1.0',
             'annotations' => [
                 'readOnlyHint' => false,
                 'idempotentHint' => false,
@@ -250,6 +251,51 @@ test('the hosted MCP catalog exposes the stable cross-transport contract', funct
             'scopes' => ['artifacts:read'],
             'annotations' => [
                 'readOnlyHint' => true,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'review_start' => [
+            'scopes' => ['comments:write'],
+            'annotations' => [
+                'readOnlyHint' => false,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'review_join' => [
+            'scopes' => ['comments:write'],
+            'annotations' => [
+                'readOnlyHint' => false,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'review_submit' => [
+            'scopes' => ['comments:write'],
+            'annotations' => [
+                'readOnlyHint' => false,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'review_status' => [
+            'scopes' => ['artifacts:read'],
+            'annotations' => [
+                'readOnlyHint' => true,
+                'idempotentHint' => true,
+                'destructiveHint' => false,
+                'openWorldHint' => false,
+            ],
+        ],
+        'review_close' => [
+            'scopes' => ['comments:write'],
+            'annotations' => [
+                'readOnlyHint' => false,
                 'idempotentHint' => true,
                 'destructiveHint' => false,
                 'openWorldHint' => false,

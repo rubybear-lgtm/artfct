@@ -23,6 +23,16 @@ final class FakeVectorIndex implements VectorIndexContract
         unset($this->byOrg[$orgId][$artifactId]);
     }
 
+    public function replaceSourceChunks(string $orgId, string $artifactId, string $source, array $chunks): void
+    {
+        $kept = array_values(array_filter(
+            $this->byOrg[$orgId][$artifactId] ?? [],
+            fn (VectorChunk $chunk): bool => $chunk->source !== $source,
+        ));
+
+        $this->byOrg[$orgId][$artifactId] = [...$kept, ...$chunks];
+    }
+
     public function query(string $orgId, array $queryVector, int $limit): array
     {
         $matches = array_map(

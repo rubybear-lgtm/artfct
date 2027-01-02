@@ -22,7 +22,19 @@ interface SearchDraft {
     q: string;
     collection: string;
     since: string;
+    review: HomeFilters['review'];
 }
+
+const REVIEW_OPTIONS: ReadonlyArray<{
+    value: HomeFilters['review'];
+    label: string;
+}> = [
+    { value: '', label: 'Any review status' },
+    { value: 'approved', label: 'Approved' },
+    { value: 'open', label: 'Open' },
+    { value: 'changes_requested', label: 'Changes requested' },
+    { value: 'unreviewed', label: 'Unreviewed' },
+];
 
 /** Params for the dashboard URL: only non-empty values, scope only for mine. */
 function dashboardParams(
@@ -41,6 +53,10 @@ function dashboardParams(
 
     if (draft.since !== '') {
         params.since = draft.since;
+    }
+
+    if (draft.review !== '') {
+        params.review = draft.review;
     }
 
     if (scope === 'mine') {
@@ -67,9 +83,12 @@ export function SearchBlock({
         q: filters.q,
         collection: filters.collection,
         since: filters.since,
+        review: filters.review,
     });
     const [filtersOpen, setFiltersOpen] = useState(
-        filters.collection !== '' || filters.since !== '',
+        filters.collection !== '' ||
+            filters.since !== '' ||
+            filters.review !== '',
     );
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -223,6 +242,43 @@ export function SearchBlock({
                                     </select>
                                 </div>
                             )}
+                            <div className="flex min-w-0 flex-col gap-1.5">
+                                <label
+                                    htmlFor="home-search-review"
+                                    className="text-sm font-medium"
+                                >
+                                    Review
+                                </label>
+                                <select
+                                    id="home-search-review"
+                                    value={draft.review}
+                                    disabled={!indexingEnabled}
+                                    onChange={(event) => {
+                                        const next = {
+                                            ...draft,
+                                            review: event.target
+                                                .value as HomeFilters['review'],
+                                        };
+                                        setDraft(next);
+                                        visit(
+                                            dashboardParams(
+                                                next,
+                                                filters.scope,
+                                            ),
+                                        );
+                                    }}
+                                    className="rounded-md border border-border bg-background px-2 py-2 text-sm disabled:opacity-50 max-md:min-h-[44px] max-md:text-base"
+                                >
+                                    {REVIEW_OPTIONS.map((option) => (
+                                        <option
+                                            key={option.value}
+                                            value={option.value}
+                                        >
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
                             <div className="flex min-w-0 flex-col gap-1.5">
                                 <label
                                     htmlFor="home-search-since"

@@ -262,6 +262,11 @@ test('read_artifact fails closed when the live fetch reports no sharing', functi
                 'provenance' => ['agent' => null, 'repo_url' => null, 'commit_sha' => null],
             ];
         }
+
+        public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+        {
+            return null;
+        }
     });
 
     $response = callReadArtifact($token, ['id' => READ_ARTIFACT_ID])->assertOk();
@@ -310,6 +315,11 @@ test('read_artifact falls back to indexed text when the live fetch throws', func
         {
             throw new RuntimeException('Worker down');
         }
+
+        public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+        {
+            return null;
+        }
     });
 
     $content = callReadArtifact($token, ['id' => READ_ARTIFACT_ID])->assertOk()->json('result.structuredContent');
@@ -348,6 +358,11 @@ test('read_artifact bounds the live fetch below the indexer timeout', function (
         {
             $this->calls[] = [$orgSlug, $artifactId, $timeoutSeconds];
 
+            return null;
+        }
+
+        public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+        {
             return null;
         }
     };
@@ -519,6 +534,11 @@ test('read_artifact serves every page of a lagging read from one live fetch', fu
 
             return $this->fake->fetch($orgSlug, $artifactId, $timeoutSeconds);
         }
+
+        public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+        {
+            return $this->fake->fetchVersion($orgSlug, $artifactId, $version, $timeoutSeconds);
+        }
     };
     app()->instance(ArtifactContentSource::class, $spy);
 
@@ -575,6 +595,11 @@ test('read_artifact rechecks sharing when serving a cached live read', function 
 
             return $this->fake->fetch($orgSlug, $artifactId, $timeoutSeconds);
         }
+
+        public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+        {
+            return $this->fake->fetchVersion($orgSlug, $artifactId, $version, $timeoutSeconds);
+        }
     };
     app()->instance(ArtifactContentSource::class, $spy);
 
@@ -616,6 +641,11 @@ test('read_artifact caches a negative live outcome while the index lags', functi
             $this->calls++;
 
             return $this->fake->fetch($orgSlug, $artifactId, $timeoutSeconds);
+        }
+
+        public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+        {
+            return $this->fake->fetchVersion($orgSlug, $artifactId, $version, $timeoutSeconds);
         }
     };
     app()->instance(ArtifactContentSource::class, $spy);

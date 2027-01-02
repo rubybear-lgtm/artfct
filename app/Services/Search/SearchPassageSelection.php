@@ -41,6 +41,7 @@ final class SearchPassageSelection
                 $seen[$source] = true;
                 $passages[] = new VectorMatch(new VectorChunk(
                     $context, $chunk->vector, $chunk->artifactId, $chunk->orgId, $chunk->createdAt, $chunk->agent, $chunk->repoUrl, $chunk->commitSha,
+                    source: $chunk->source, sourceVersion: $chunk->sourceVersion,
                 ), $artifact->similarity);
                 if (++$count === 3) {
                     break;
@@ -63,9 +64,13 @@ final class SearchPassageSelection
             return [];
         }
         [$first, $second] = $chunks;
+        // Text from the page and from a closing note never join into one passage.
+        if ($first->source !== $second->source) {
+            return [];
+        }
         for ($overlap = min(mb_strlen($first->text), mb_strlen($second->text), 200); $overlap >= 20; $overlap--) {
             if (mb_substr($first->text, -$overlap) === mb_substr($second->text, 0, $overlap)) {
-                return [new VectorChunk($first->text.mb_substr($second->text, $overlap), $first->vector, $first->artifactId, $first->orgId, $first->createdAt, $first->agent, $first->repoUrl, $first->commitSha)];
+                return [new VectorChunk($first->text.mb_substr($second->text, $overlap), $first->vector, $first->artifactId, $first->orgId, $first->createdAt, $first->agent, $first->repoUrl, $first->commitSha, source: $first->source, sourceVersion: $first->sourceVersion)];
             }
         }
 

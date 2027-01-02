@@ -3,6 +3,8 @@
 use App\Models\ArtifactComment;
 use App\Models\ArtifactIndexEntry;
 use App\Models\ArtifactIndexingFailure;
+use App\Models\Review;
+use App\Models\ReviewSeat;
 use App\Models\Team;
 use App\Services\Indexing\ArtifactTextPurger;
 
@@ -36,4 +38,16 @@ test('a hard-delete purge removes comments too and never touches another artifac
     expect(ArtifactComment::where('team_id', $team->id)->pluck('artifact_id')->all())->toBe(['zzz123def4567'])
         ->and(ArtifactIndexEntry::where('team_id', $other->id)->count())->toBe(1)
         ->and(ArtifactComment::where('team_id', $other->id)->count())->toBe(1);
+});
+
+test('a hard-delete purge removes the reviews of that artifact only', function () {
+    $team = Team::factory()->create();
+    $review = Review::factory()->create(['team_id' => $team->id, 'artifact_id' => 'abc123def4567']);
+    ReviewSeat::factory()->create(['review_id' => $review->id]);
+    Review::factory()->create(['team_id' => $team->id, 'artifact_id' => 'zzz123def4567']);
+
+    ArtifactTextPurger::purgeEverything($team, 'abc123def4567');
+
+    expect(Review::query()->pluck('artifact_id')->all())->toBe(['zzz123def4567'])
+        ->and(ReviewSeat::query()->count())->toBe(0);
 });

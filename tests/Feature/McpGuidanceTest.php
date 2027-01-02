@@ -883,7 +883,7 @@ function mcpToolCatalog(): array
 
 /** Parameter names as they were before RUB-573. Renaming one is a breaking change. */
 const MCP_FROZEN_PARAMETERS = [
-    'add_artifact_comment' => ['id', 'body', 'parent_id'],
+    'add_artifact_comment' => ['id', 'body', 'parent_id', 'review_id', 'seat', 'version', 'blocking', 'quote', 'quote_prefix', 'quote_suffix'],
     'add_collection_artifact' => ['collection_id', 'collection', 'artifact_id'],
     'browse_library' => [],
     'create_collection' => ['name', 'description'],
@@ -919,8 +919,13 @@ const MCP_FROZEN_PARAMETERS = [
     'record_onboarding_step' => ['step', 'outcome', 'host'],
     'remove_collection_artifact' => ['collection_id', 'collection', 'artifact_id'],
     'resolve_artifact_comment' => ['id', 'comment_id', 'resolved'],
+    'review_close' => ['review_id', 'outcome', 'closing_note'],
+    'review_join' => ['review_id', 'seat', 'app', 'model'],
+    'review_start' => ['artifact_id', 'question', 'seats', 'idempotency_key'],
+    'review_status' => ['review_id', 'artifact_id', 'refresh'],
+    'review_submit' => ['review_id', 'seat', 'version', 'verdict', 'summary', 'monitoring', 'idempotency_key'],
     'search_artifact_mentions' => ['query'],
-    'search_artifacts' => ['query', 'repo', 'agent', 'since', 'collection', 'artifact_type', 'changed_since', 'limit'],
+    'search_artifacts' => ['query', 'repo', 'agent', 'since', 'collection', 'artifact_type', 'changed_since', 'review_status', 'limit'],
     'set_avatar' => ['image_base64', 'content_type'],
     'set_preference' => ['key', 'value', 'scope', 'clear'],
     'update_plugin_settings' => ['set'],
@@ -998,13 +1003,17 @@ test('each tool names its partner in the chain or boundary it shares', function 
     'db_delete names delete_artifact' => ['db_delete', 'delete_artifact'],
     'db_schema names db_list' => ['db_schema', 'db_list'],
     'add_artifact_comment names list_artifact_comments' => ['add_artifact_comment', 'list_artifact_comments'],
+    'review_join names the invite' => ['review_join', 'invite'],
+    'review_submit names review_join' => ['review_submit', 'review_join'],
+    'review_submit names add_artifact_comment' => ['review_submit', 'add_artifact_comment'],
+    'review_close names review_status' => ['review_close', 'review_status'],
     'list_collections names list_artifacts' => ['list_collections', 'list_artifacts'],
     'get_connection names set_preference' => ['get_connection', 'set_preference'],
 ]);
 
 test('the tools that return text written by people or agents say it is untrusted', function (string $tool) {
     expect(mcpToolCatalog()[$tool]['description'])->toContain('untrusted');
-})->with(['read_artifact', 'list_artifact_comments', 'db_get', 'db_list']);
+})->with(['read_artifact', 'list_artifact_comments', 'review_status', 'db_get', 'db_list']);
 
 test('get_guidance names every guidance topic', function () {
     $description = mcpToolCatalog()['get_guidance']['description'];

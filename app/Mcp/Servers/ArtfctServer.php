@@ -5,8 +5,10 @@ namespace App\Mcp\Servers;
 use App\Mcp\Methods\ChatGptCallTool;
 use App\Mcp\Methods\ChatGptListTools;
 use App\Mcp\Methods\ListToolsWithAnnotationTitles;
+use App\Mcp\Methods\ReviewNoticeCallTool;
 use App\Mcp\Resources\ArtifactCard;
 use App\Mcp\Resources\LibraryBrowser;
+use App\Mcp\Resources\ReviewCard;
 use App\Mcp\Support\ArtifactGuidance;
 use App\Mcp\Tools\AddArtifactCommentTool;
 use App\Mcp\Tools\AddCollectionArtifactTool;
@@ -44,6 +46,11 @@ use App\Mcp\Tools\ReadPluginSettingsTool;
 use App\Mcp\Tools\RecordOnboardingStepTool;
 use App\Mcp\Tools\RemoveCollectionArtifactTool;
 use App\Mcp\Tools\ResolveArtifactCommentTool;
+use App\Mcp\Tools\ReviewCloseTool;
+use App\Mcp\Tools\ReviewJoinTool;
+use App\Mcp\Tools\ReviewStartTool;
+use App\Mcp\Tools\ReviewStatusTool;
+use App\Mcp\Tools\ReviewSubmitTool;
 use App\Mcp\Tools\SearchArtifactMentionsTool;
 use App\Mcp\Tools\SearchArtifactsTool;
 use App\Mcp\Tools\SetAvatarTool;
@@ -104,6 +111,11 @@ final class ArtfctServer extends Server
         UpdatePluginSettingsTool::class,
         SearchArtifactMentionsTool::class,
         ListEventsTool::class,
+        ReviewStartTool::class,
+        ReviewJoinTool::class,
+        ReviewSubmitTool::class,
+        ReviewStatusTool::class,
+        ReviewCloseTool::class,
         // Released per team through the `artifact-db` feature; see DatabaseTool.
         DbSchemaTool::class,
         DbGetTool::class,
@@ -124,6 +136,7 @@ final class ArtfctServer extends Server
     protected function boot(): void
     {
         $this->addMethod('tools/list', ListToolsWithAnnotationTitles::class);
+        $this->addMethod('tools/call', ReviewNoticeCallTool::class);
 
         if (request()->is('mcp/chatgpt')) {
             $this->addMethod('tools/list', ChatGptListTools::class);
@@ -143,6 +156,7 @@ final class ArtfctServer extends Server
     protected array $resources = [
         ArtifactCard::class,
         LibraryBrowser::class,
+        ReviewCard::class,
     ];
 
     protected array $prompts = [

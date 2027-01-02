@@ -5,6 +5,7 @@ namespace App\Services\Artifacts;
 use App\Contracts\ArtifactContentSource;
 use App\Enums\TeamRole;
 use App\Services\Auth\OrgJwtService;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -30,24 +31,8 @@ final class HttpArtifactContentSource implements ArtifactContentSource
             throw new \RuntimeException('Worker base URL not configured');
         }
 
-        // Server-side read (no signed-in user): a short-lived system token for the org.
-        // Indexing must see private artifacts, so the token carries the same
-        // explicit `artifacts:read_private` scope a private-tier read needs;
-        // the Private rule itself is applied by each caller that shows or
-        // links what this returns (`ArtifactVisibility`).
-        $token = OrgJwtService::default()
-            ->mintFor($orgSlug, 'system', TeamRole::Member, scopes: ['artifacts:read', 'artifacts:read_private'])['token'];
-
-        // Tighter than the HTTP client's 10s connect / 30s total defaults, and
-        // under Octane's 30s `max_execution_time`, so a slow Worker releases
-        // the thread with a handled 503 instead of being killed mid-request:
-        // four threads each stuck waiting is a full outage of the web service.
-        // The request-path live read passes its own shorter bound; the queue
-        // indexer keeps the default by passing null.
         $timeout = $timeoutSeconds ?? 15;
-        $response = Http::withToken($token)
-            ->connectTimeout(min(5, $timeout))
-            ->timeout($timeout)
+        $response = $this->request($orgSlug, $timeout)
             ->get(rtrim($this->baseUrl, '/')."/v1/orgs/{$orgSlug}/artifacts/{$artifactId}/content");
 
         if ($response->status() === 404) {
@@ -84,6 +69,50 @@ final class HttpArtifactContentSource implements ArtifactContentSource
                 'commit_sha' => $response->json('provenance.commit_sha'),
             ],
         ];
+    }
+
+    public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+    {
+        if (! $this->baseUrl) {
+            throw new \RuntimeException('Worker base URL not configured');
+        }
+
+        // The Worker's source read takes the org credential and `artifacts:read`
+        // (edit_routes.rs get_source) and returns the entrypoint of one completed
+        // version. A version that is pending or was never published is a 404.
+        $timeout = $timeoutSeconds ?? 15;
+        $response = $this->request($orgSlug, $timeout)
+            ->get(rtrim($this->baseUrl, '/')."/v1/artifacts/{$artifactId}/source", ['version' => $version]);
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        $response->throw();
+
+        $content = $response->json('content');
+
+        return is_string($content) ? $content : null;
+    }
+
+    /**
+     * Same token and timeouts as every server-side read. The org token carries
+     * the explicit `artifacts:read_private` scope a private-tier read needs;
+     * the Private rule itself is applied by each caller that shows or links
+     * what comes back (`ArtifactVisibility`).
+     */
+    private function request(string $orgSlug, int $timeout): PendingRequest
+    {
+        $token = OrgJwtService::default()
+            ->mintFor($orgSlug, 'system', TeamRole::Member, scopes: ['artifacts:read', 'artifacts:read_private'])['token'];
+
+        // Tighter than the HTTP client's 10s connect / 30s total defaults, and
+        // under Octane's 30s `max_execution_time`, so a slow Worker releases
+        // the thread with a handled 503 instead of being killed mid-request:
+        // four threads each stuck waiting is a full outage of the web service.
+        return Http::withToken($token)
+            ->connectTimeout(min(5, $timeout))
+            ->timeout($timeout);
     }
 
     /**

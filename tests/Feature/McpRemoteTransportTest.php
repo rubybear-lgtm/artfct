@@ -151,7 +151,9 @@ test('serves the native Streamable HTTP MCP transport with bearer authentication
         ->assertJsonPath('result.tools.23.name', 'update_plugin_settings')
         ->assertJsonPath('result.tools.24.name', 'search_artifact_mentions')
         ->assertJsonPath('result.tools.25.name', 'list_events')
-        ->assertJsonMissingPath('result.tools.26')
+        ->assertJsonPath('result.tools.26.name', 'review_start')
+        ->assertJsonPath('result.tools.30.name', 'review_close')
+        ->assertJsonMissingPath('result.tools.31')
         ->assertJsonPath('result.tools.0._meta.artfct.contractVersion', '1.0.0')
         ->assertJsonPath('result.tools.0._meta.artfct.requiredScopes.0', 'artifacts:deploy')
         ->assertJsonMissingPath('result.nextCursor');
@@ -210,7 +212,7 @@ test('/mcp and /mcp/chatgpt list the same tools, inputs and hints for one worksp
     $claude = $list('/mcp');
     $chatGpt = $list('/mcp/chatgpt');
 
-    expect($claude)->toHaveCount(41)->toHaveKeys(['edit_artifact', 'db_batch', 'list_templates', 'pull_template', 'list_events', 'handoff_open', 'handoff_claim', 'handoff_complete', 'handoff_takeover'])
+    expect($claude)->toHaveCount(46)->toHaveKeys(['edit_artifact', 'db_batch', 'list_templates', 'pull_template', 'list_events', 'handoff_open', 'handoff_claim', 'handoff_complete', 'handoff_takeover'])
         ->and(array_keys($chatGpt))->toBe(array_keys($claude));
 
     foreach ($claude as $name => $tool) {
@@ -245,8 +247,8 @@ test('a member of a team without optional features sees the core tools and none 
         $cursor = $result['nextCursor'] ?? null;
     } while ($cursor !== null);
 
-    expect($names)->toHaveCount(26)
-        ->toContain('get_connection', 'deploy_artifact', 'edit_artifact', 'read_artifact', 'search_artifacts', 'browse_library', 'add_artifact_comment', 'delete_artifact', 'list_events')
+    expect($names)->toHaveCount(31)
+        ->toContain('get_connection', 'deploy_artifact', 'edit_artifact', 'read_artifact', 'search_artifacts', 'browse_library', 'add_artifact_comment', 'review_start', 'review_status', 'delete_artifact', 'list_events')
         ->and(array_filter($names, fn (string $name): bool => str_starts_with($name, 'db_') || str_starts_with($name, 'handoff_') || str_contains($name, 'template')))->toBe([]);
 })->with(['/mcp', '/mcp/chatgpt']);
 
