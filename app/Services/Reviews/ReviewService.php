@@ -746,6 +746,28 @@ final class ReviewService
         return ReviewSignoff::query()->where('review_id', $review->id)->where('user_id', $userId)->where('version', $version)->exists();
     }
 
+    /**
+     * The newest version this person reviewed: their latest sign-off, verdict or
+     * comment on this review. Null when they have not acted on it yet (RUB-719).
+     */
+    public function reviewedVersion(Review $review, int $userId): ?int
+    {
+        $seatIds = ReviewSeat::query()
+            ->where('review_id', $review->id)
+            ->where('joined_actor_id', "user:{$userId}")
+            ->pluck('id');
+
+        $versions = [
+            ReviewSignoff::query()->where('review_id', $review->id)->where('user_id', $userId)->max('version'),
+            ReviewVerdict::query()->whereIn('review_seat_id', $seatIds)->max('version'),
+            ArtifactComment::query()->whereIn('review_seat_id', $seatIds)->max('version'),
+        ];
+
+        $newest = collect($versions)->filter(fn (mixed $version): bool => $version !== null)->max();
+
+        return $newest === null ? null : (int) $newest;
+    }
+
     /** Only the person who started the review, or a team admin, manages its seats or closes it. */
     public function canManage(Review $review, ReviewActor $actor): bool
     {

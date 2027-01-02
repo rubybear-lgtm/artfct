@@ -76,6 +76,16 @@ interface Activity {
     approver: string | null;
 }
 
+interface VersionDiff {
+    from: number;
+    to: number;
+    status: 'unchanged' | 'changed' | 'too_large' | 'unavailable';
+    segments: {
+        op: 'equal' | 'added' | 'removed' | 'gap';
+        text: string;
+    }[];
+}
+
 interface Props {
     team: { name: string; slug: string };
     artifact: {
@@ -101,6 +111,7 @@ interface Props {
     frameUrl?: string;
     canClose: boolean;
     canEditNote: boolean;
+    versionDiff?: VersionDiff | null;
 }
 
 const LABELS: Record<ReviewState['label'], string> = {
@@ -191,6 +202,7 @@ export default function ArtifactReview({
     frameUrl,
     canClose,
     canEditNote,
+    versionDiff,
 }: Props) {
     const [tab, setTab] = useState<Tab>('overview');
     const [busy, setBusy] = useState(false);
@@ -619,6 +631,9 @@ export default function ArtifactReview({
                                         ))}
                                     </ul>
                                 )}
+                                {versionDiff && (
+                                    <VersionChanges diff={versionDiff} />
+                                )}
                                 {canClose && !closed && (
                                     <section
                                         aria-label="Close review"
@@ -1012,6 +1027,82 @@ const OUTCOME_LABELS: Record<string, string> = {
     revise: 'Revise',
     dropped: 'Dropped',
 };
+
+/**
+ * The words added and removed since the version this reviewer last acted on.
+ * The text is React text throughout: the page's words are untrusted data and
+ * are never parsed as HTML.
+ */
+function VersionChanges({ diff }: { diff: VersionDiff }) {
+    return (
+        <section
+            aria-label="Changes since the version you reviewed"
+            className="mt-8"
+        >
+            <h3 className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+                Changes since v{diff.from}
+            </h3>
+            {diff.status === 'unchanged' && (
+                <p className="mt-2 text-sm">
+                    No text has changed since v{diff.from}.
+                </p>
+            )}
+            {diff.status === 'too_large' && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                    This page or its change is too large to compare here.
+                </p>
+            )}
+            {diff.status === 'unavailable' && (
+                <p className="mt-2 text-sm text-muted-foreground">
+                    v{diff.from} could not be read, so no comparison is shown.
+                </p>
+            )}
+            {diff.status === 'changed' && (
+                <p className="mt-2 text-sm leading-relaxed break-words">
+                    {diff.segments.map((segment, index) => {
+                        if (segment.op === 'added') {
+                            return (
+                                <ins
+                                    key={index}
+                                    className="rounded-sm bg-primary/10 no-underline"
+                                >
+                                    {segment.text}{' '}
+                                </ins>
+                            );
+                        }
+
+                        if (segment.op === 'removed') {
+                            return (
+                                <del
+                                    key={index}
+                                    className="text-muted-foreground"
+                                >
+                                    {segment.text}{' '}
+                                </del>
+                            );
+                        }
+
+                        if (segment.op === 'gap') {
+                            return (
+                                <span
+                                    key={index}
+                                    className="text-muted-foreground"
+                                >
+                                    …{' '}
+                                </span>
+                            );
+                        }
+
+                        return <span key={index}>{segment.text} </span>;
+                    })}
+                </p>
+            )}
+            <p className="mt-2 text-xs text-muted-foreground">
+                Added text is highlighted. Removed text is struck through.
+            </p>
+        </section>
+    );
+}
 
 function OutlineSection({
     outline,

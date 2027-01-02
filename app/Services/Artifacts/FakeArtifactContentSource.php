@@ -13,6 +13,9 @@ final class FakeArtifactContentSource implements ArtifactContentSource
     /** @var array<string, array<string, array{html: string, content_type: ?string, tier: ?string, version: ?int, sharing: ?string, owner_user_id: ?string, entrypoint: string, files: ?list<array{path: string, sha256: string, content_type: string, size_bytes: int}>, provenance: array{agent: ?string, repo_url: ?string, commit_sha: ?string}}>> */
     private array $artifacts = [];
 
+    /** @var array<string, array<string, array<int, string>>> entrypoint text by org, artifact and version */
+    private array $versions = [];
+
     /**
      * @param  array{agent: ?string, repo_url: ?string, commit_sha: ?string}  $provenance
      *
@@ -29,6 +32,7 @@ final class FakeArtifactContentSource implements ArtifactContentSource
      */
     public function seed(string $orgSlug, string $artifactId, string $html, array $provenance = ['agent' => null, 'repo_url' => null, 'commit_sha' => null], string $tier = 'secure', ?int $version = 1, string $sharing = 'team', ?string $ownerUserId = null, ?array $files = null, string $entrypoint = 'index.html', ?string $contentType = 'text/html'): void
     {
+        $this->versions[$orgSlug][$artifactId][$version ?? 1] = $html;
         $this->artifacts[$orgSlug][$artifactId] = [
             'html' => $html,
             'content_type' => $contentType,
@@ -51,6 +55,11 @@ final class FakeArtifactContentSource implements ArtifactContentSource
     {
         // In-memory: no network, so the request-path timeout bound is accepted and ignored.
         return $this->artifacts[$orgSlug][$artifactId] ?? null;
+    }
+
+    public function fetchVersion(string $orgSlug, string $artifactId, int $version, ?int $timeoutSeconds = null): ?string
+    {
+        return $this->versions[$orgSlug][$artifactId][$version] ?? null;
     }
 
     /**

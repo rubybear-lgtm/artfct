@@ -16,6 +16,7 @@ use App\Services\Reviews\ReviewActor;
 use App\Services\Reviews\ReviewException;
 use App\Services\Reviews\ReviewPageProps;
 use App\Services\Reviews\ReviewService;
+use App\Services\Reviews\ReviewVersionDiff;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -36,6 +37,7 @@ final class ArtifactReviewController extends Controller
         private readonly SignedInArtifactLookup $lookup,
         private readonly ReviewPageProps $pageProps,
         private readonly ArtifactFrameUrl $frames,
+        private readonly ReviewVersionDiff $versionDiff,
     ) {}
 
     public function show(Request $request, string $artifactId, ArtifactContentSource $content): InertiaResponse
@@ -52,6 +54,14 @@ final class ArtifactReviewController extends Controller
 
         $html = $content->fetch($team->slug, $artifactId)['html'] ?? null;
         $props = $this->pageProps->build($team, $user, $actor, $snapshot, $artifact, $html, $review);
+
+        // The diff fetches one past version from the Worker, so it is a closure too:
+        // only the loads that ask for it pay for it (RUB-719).
+        $props['versionDiff'] = function () use ($user, $team, $review, $snapshot, $html): ?array {
+            return $review === null || $html === null
+                ? null
+                : $this->versionDiff->forReviewer($review, $user, $snapshot, $team->slug, $html);
+        };
 
         // The frame is a prop closure, so only a full load mints a signed link;
         // partial reloads (comments, seats, approval) never do.
