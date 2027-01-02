@@ -644,6 +644,20 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     let is_pending_version = first_row.version_id.is_some();
     let row = first_row;
     let expiring_v1 = !is_pending_version && upload_expired(row.expires_at.as_deref(), Utc::now());
+    // The team quota lock is not taken here: every upload in a team would
+    // queue behind the slowest one's body read and R2 write. This unlocked
+    // check only refuses early; the locked check after the write decides.
+    if let Some(refusal) = quota_refusal(
+        database,
+        env,
+        &artifact_org,
+        row.expected_size.max(0) as u64,
+        quota::AddKind::Upload,
+    )
+    .await?
+    {
+        return Ok(refusal);
+    }
     let mut lock_keys = if expiring_v1 {
         org_admin::artifact_version_hashes(database, artifact_id, &artifact_org).await?
     } else {
@@ -652,7 +666,6 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             is_pending_version.then_some(row.row_id.as_str()),
         )
     };
-    lock_keys.push(org_quota_lock_key(&artifact_org));
     lock_keys.sort();
     lock_keys.dedup();
     let mut locks = match storage.acquire_content_locks(&lock_keys).await {
@@ -660,25 +673,6 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
         Err(store::StoreError::Contention) => return retryable_contention_response(),
         Err(error) => return Err(EngineError::new(error.to_string())),
     };
-    let refusal = match quota_refusal(
-        database,
-        env,
-        &artifact_org,
-        row.expected_size.max(0) as u64,
-        quota::AddKind::Upload,
-    )
-    .await
-    {
-        Ok(refusal) => refusal,
-        Err(error) => {
-            let _ = storage.release_content_locks(&locks).await;
-            return Err(error);
-        }
-    };
-    if let Some(refusal) = refusal {
-        let _ = storage.release_content_locks(&locks).await;
-        return Ok(refusal);
-    }
     let dialect = storage.dialect();
     let mut expired_v1_cleanup = false;
     if !is_pending_version && upload_expired(row.expires_at.as_deref(), Utc::now()) {
@@ -686,13 +680,11 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             // The artifact expired while this upload waited for the narrow
             // locks, which do not cover the other version hashes the
             // cleanup below recomputes. Release them, take the full
-            // version hash set in sorted order, and recheck the quota
-            // under the reacquired quota lock.
+            // version hash set in sorted order.
             let release_result = storage.release_content_locks(&locks).await;
             release_result.map_err(|error| EngineError::new(error.to_string()))?;
             let mut full_lock_keys =
                 org_admin::artifact_version_hashes(database, artifact_id, &artifact_org).await?;
-            full_lock_keys.push(org_quota_lock_key(&artifact_org));
             full_lock_keys.sort();
             full_lock_keys.dedup();
             locks = match storage.acquire_content_locks(&full_lock_keys).await {
@@ -701,25 +693,6 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 Err(error) => return Err(EngineError::new(error.to_string())),
             };
             lock_keys = full_lock_keys;
-            let refusal = match quota_refusal(
-                database,
-                env,
-                &artifact_org,
-                row.expected_size.max(0) as u64,
-                quota::AddKind::Upload,
-            )
-            .await
-            {
-                Ok(refusal) => refusal,
-                Err(error) => {
-                    let _ = storage.release_content_locks(&locks).await;
-                    return Err(error);
-                }
-            };
-            if let Some(refusal) = refusal {
-                let _ = storage.release_content_locks(&locks).await;
-                return Ok(refusal);
-            }
         }
         // Recheck expiry from fresh state under the full lock set: a
         // sibling upload may have completed (and cleared) the expiry, or
@@ -860,7 +833,7 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
             // it must run under the full manifest lock set, not the
             // narrow upload locks held here. Release first, clean up
             // under the reacquired set, then retake the narrow locks for
-            // the upload itself (and recheck the quota under them).
+            // the upload itself.
             let release_result = storage.release_content_locks(&locks).await;
             release_result.map_err(|error| EngineError::new(error.to_string()))?;
             match run_pending_cleanups(&storage, &deferred_cleanups, &row.row_id).await? {
@@ -873,7 +846,6 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 return json_error(ErrorCode::ArtifactNotFound, "Artifact upload expired.", 404);
             }
             lock_keys = upload_lock_keys(content_hash, Some(&row.row_id));
-            lock_keys.push(org_quota_lock_key(&artifact_org));
             lock_keys.sort();
             lock_keys.dedup();
             locks = match storage.acquire_content_locks(&lock_keys).await {
@@ -881,25 +853,6 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
                 Err(store::StoreError::Contention) => return retryable_contention_response(),
                 Err(error) => return Err(EngineError::new(error.to_string())),
             };
-            let refusal = match quota_refusal(
-                database,
-                env,
-                &artifact_org,
-                row.expected_size.max(0) as u64,
-                quota::AddKind::Upload,
-            )
-            .await
-            {
-                Ok(refusal) => refusal,
-                Err(error) => {
-                    let _ = storage.release_content_locks(&locks).await;
-                    return Err(error);
-                }
-            };
-            if let Some(refusal) = refusal {
-                let _ = storage.release_content_locks(&locks).await;
-                return Ok(refusal);
-            }
         } else if unexpired_targets.is_empty() {
             let release_result = storage.release_content_locks(&locks).await;
             release_result.map_err(|error| EngineError::new(error.to_string()))?;
@@ -952,6 +905,41 @@ pub(crate) async fn upload_permanent_file<E: EngineEnv>(
     {
         let _ = storage.release_content_locks(&locks).await;
         return Err(EngineError::new(error));
+    }
+    // Quota check and the write that consumes it are atomic under this lock.
+    // `org:` sorts after every file hash and `artifact:` key, so taking it
+    // while holding them keeps the global acquisition order.
+    match storage
+        .acquire_content_locks(&[org_quota_lock_key(&artifact_org)])
+        .await
+    {
+        Ok(quota_lock) => locks.extend(quota_lock),
+        Err(error) => {
+            let _ = storage.release_content_locks(&locks).await;
+            return match error {
+                store::StoreError::Contention => retryable_contention_response(),
+                error => Err(EngineError::new(error.to_string())),
+            };
+        }
+    }
+    match quota_refusal(
+        database,
+        env,
+        &artifact_org,
+        row.expected_size.max(0) as u64,
+        quota::AddKind::Upload,
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(refusal)) => {
+            let _ = storage.release_content_locks(&locks).await;
+            return Ok(refusal);
+        }
+        Err(error) => {
+            let _ = storage.release_content_locks(&locks).await;
+            return Err(error);
+        }
     }
     let now = Utc::now().to_rfc3339();
     if is_pending_version {
