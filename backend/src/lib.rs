@@ -17,6 +17,8 @@ fn convert_method(method: worker::Method) -> artfct_backend_core::HttpMethod {
 
 #[cfg(target_arch = "wasm32")]
 mod worker_adapter {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
@@ -27,6 +29,7 @@ mod worker_adapter {
     };
     use serde_json::Value;
     use worker::wasm_bindgen::JsValue;
+    use worker::wasm_bindgen_futures::{future_to_promise, JsFuture};
     use worker::{
         event, Bucket, D1Database, D1PreparedStatement, Delay, Env, Headers, Request, Response,
         Result,
@@ -420,10 +423,35 @@ mod worker_adapter {
             .with_headers(headers))
     }
 
+    /// A client that disconnects cancels the fetch handler, which would skip
+    /// the lock release of a write in flight and block the team's next write
+    /// until the lock expired. Registering the same promise with `waitUntil`
+    /// lets the request run to completion.
     #[event(fetch)]
     pub async fn main(req: Request, env: Env, ctx: worker::Context) -> Result<Response> {
         console_error_panic_hook::set_once();
 
+        let ctx = Rc::new(ctx);
+        let outcome = Rc::new(RefCell::new(None));
+        let request = {
+            let ctx = Rc::clone(&ctx);
+            let outcome = Rc::clone(&outcome);
+            future_to_promise(async move {
+                let response = serve(req, env, &ctx).await;
+                *outcome.borrow_mut() = Some(response);
+                Ok(JsValue::UNDEFINED)
+            })
+        };
+        let detached = request.clone();
+        ctx.wait_until(async move {
+            let _ = JsFuture::from(detached).await;
+        });
+        JsFuture::from(request).await?;
+        let response = outcome.borrow_mut().take();
+        response.unwrap_or_else(|| Err(worker::Error::RustError("request did not finish".into())))
+    }
+
+    async fn serve(req: Request, env: Env, ctx: &worker::Context) -> Result<Response> {
         let engine_req = into_engine_request(req)?;
         // The control plane sends a random reference for write attempts.
         // Log only a validated UUID and status, never the request payload.
@@ -448,7 +476,7 @@ mod worker_adapter {
             db: D1SqlDb(env.d1("ARTIFACTS_DB")?),
             blobs: R2BlobStore(env.bucket("ARTIFACTS_BUCKET")?),
             auth: KvAuthStore(&env),
-            events: WorkerEventSink::new(&ctx),
+            events: WorkerEventSink::new(ctx),
         };
         let response = artfct_backend_core::handle_request(engine_req, &worker_env).await;
         if let Some(reference_id) = reference_id {
