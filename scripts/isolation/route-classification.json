@@ -27,6 +27,7 @@
         "POST a/{artifactId}/review/seats/{seatId}/reset": "member",
         "POST a/{artifactId}/review/comments": "member",
         "POST a/{artifactId}/review/close": "member",
+        "POST a/{artifactId}/review/note": "member",
         "POST a/{artifactId}/review/approve": "browser",
         "GET api/collections": "token",
         "POST api/collections": "token",
