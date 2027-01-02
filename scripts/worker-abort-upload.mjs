@@ -1,5 +1,6 @@
 /**
  * RUB-726: a client that gives up mid-upload must not leave write locks behind.
+ * RUB-702: a slow upload must not hold the team quota lock.
  *
  * Runs the Worker built by `scripts/mcp-e2e-stack.sh up` directly in workerd
  * (`wrangler dev` proxies requests, so a client reset never reaches the
@@ -64,38 +65,70 @@ try {
     const hash = crypto.createHash('sha256').update(body).digest('hex');
     const quotaKey = 'org:zz-mcp-e2e:quota';
 
-    const created = await fetch(new URL('/v1/artifacts', url), {
-        method: 'POST',
-        headers: {
-            authorization,
-            'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-            thumbnail: 'https://artfct.dev/og-image.svg',
-            preview_blurred: false,
-            mode: 'permanent',
-            tier: 'private',
-            sharing: 'private',
-            edit_access: 'view',
-            title: 'Aborted upload',
-            description: 'RUB-726',
-            provenance: {},
-            manifest: {
-                entrypoint: 'index.html',
-                external_origins: [],
-                files: [
-                    {
-                        path: 'index.html',
-                        content_type: 'text/html',
-                        size_bytes: body.length,
-                        sha256: hash,
-                    },
-                ],
+    const create = (content) =>
+        fetch(new URL('/v1/artifacts', url), {
+            method: 'POST',
+            headers: {
+                authorization,
+                'content-type': 'application/json',
             },
-        }),
-    });
+            body: JSON.stringify({
+                thumbnail: 'https://artfct.dev/og-image.svg',
+                preview_blurred: false,
+                mode: 'permanent',
+                tier: 'private',
+                sharing: 'private',
+                edit_access: 'view',
+                title: 'Aborted upload',
+                description: 'RUB-726',
+                provenance: {},
+                manifest: {
+                    entrypoint: 'index.html',
+                    external_origins: [],
+                    files: [
+                        {
+                            path: 'index.html',
+                            content_type: 'text/html',
+                            size_bytes: content.length,
+                            sha256: crypto
+                                .createHash('sha256')
+                                .update(content)
+                                .digest('hex'),
+                        },
+                    ],
+                },
+            }),
+        });
+
+    const created = await create(body);
     assert.equal(created.status, 201, await created.clone().text());
     const { id } = await created.json();
+
+    const send = (artifact, sha256, bytes, length) => {
+        const request = http.request(
+            new URL(`/v1/artifacts/${artifact}/files/${sha256}`, url),
+            {
+                method: 'PUT',
+                headers: {
+                    authorization,
+                    'content-type': 'text/html',
+                    'content-length': length,
+                },
+            },
+        );
+        request.on('error', () => {});
+        request.write(bytes);
+
+        return request;
+    };
+
+    const stalled = send(id, hash, body.subarray(0, 1), body.length);
+    await sleep(1000);
+    const other = await create(Buffer.from(`${crypto.randomUUID()}\n`));
+    assert.equal(other.status, 201, 'a stalled upload blocked the team');
+    stalled.socket.resetAndDestroy();
+    await sleep(3000);
+    console.log('ok - a stalled upload does not block another publish');
 
     const heldLocks = async () =>
         (
@@ -112,19 +145,8 @@ try {
         .bind(quotaKey, 'abort-test', '2999-01-01T00:00:00+00:00')
         .run();
 
-    const upload = http.request(
-        new URL(`/v1/artifacts/${id}/files/${hash}`, url),
-        {
-            method: 'PUT',
-            headers: {
-                authorization,
-                'content-type': 'text/html',
-                'content-length': body.length,
-            },
-        },
-    );
-    upload.on('error', () => {});
-    upload.end(body);
+    const upload = send(id, hash, body, body.length);
+    upload.end();
 
     let held = [];
 
