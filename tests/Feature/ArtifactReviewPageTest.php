@@ -484,3 +484,111 @@ test('closing needs a known outcome', function () {
         ->post(route('artifacts.review.close', ['artifactId' => RP_ARTIFACT_ID]), ['outcome' => 'approved'])
         ->assertSessionHasErrors('outcome');
 });
+
+/*
+ * RUB-718: comments anchored to quoted text on the framed page.
+ */
+
+function rpCommentUrl(): string
+{
+    return route('artifacts.review.comments.store', ['artifactId' => RP_ARTIFACT_ID]);
+}
+
+test('a comment on selected text keeps its quote and gives the frame an anchor', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter);
+
+    $this->actingAs($starter)->post(rpCommentUrl(), [
+        'body' => 'Check this figure.',
+        'quote' => 'Revenue grew 12%',
+        'quote_prefix' => 'Rollout plan',
+        'quote_suffix' => 'in Q3.',
+    ])->assertRedirect(rpPageUrl())->assertInertiaFlashMissing('toast');
+
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('comments.0.quote', 'Revenue grew 12%')
+        ->where('comments.0.outdated', false)
+        ->where('comments.0.anchor', ['quote' => 'Revenue grew 12%', 'prefix' => 'Rollout plan', 'suffix' => 'in Q3.']));
+});
+
+test('a selection the server cannot find on the page is saved on the whole page', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter);
+
+    $this->actingAs($starter)->post(rpCommentUrl(), [
+        'body' => 'The chart looks off.',
+        'quote' => 'Bar drawn by a script',
+        'quote_prefix' => 'Rollout',
+    ])->assertRedirect(rpPageUrl())->assertInertiaFlash('toast.type', 'info');
+
+    $comment = ArtifactComment::query()->sole();
+    expect($comment->body)->toBe('The chart looks off.')
+        ->and($comment->quote)->toBeNull()
+        ->and($comment->quote_prefix)->toBeNull();
+});
+
+test('a quote over the limits is refused and nothing is posted', function (array $fields) {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter);
+
+    $this->actingAs($starter)->post(rpCommentUrl(), ['body' => 'Hello'] + $fields)
+        ->assertSessionHasErrors(array_keys($fields));
+
+    expect(ArtifactComment::query()->count())->toBe(0);
+})->with([
+    'quote' => [['quote' => str_repeat('q', 1001)]],
+    'prefix' => [['quote_prefix' => str_repeat('p', 201)]],
+    'suffix' => [['quote_suffix' => str_repeat('s', 201)]],
+    'not text' => [['quote' => ['a']]],
+]);
+
+test('the frame is given nothing that is not already on the page', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    $review = rpStartReview($this->team, $starter);
+    $seat = $review->seats()->first();
+    $write = fn (array $fields) => ArtifactComment::query()->create([
+        'team_id' => $this->team->id,
+        'artifact_id' => RP_ARTIFACT_ID,
+        'author_user_id' => (string) $starter->id,
+        'body' => 'Agent finding',
+        'review_seat_id' => $seat->id,
+        'version' => 1,
+    ] + $fields);
+    $write(['quote' => 'Revenue grew 12%', 'quote_prefix' => 'seat code abc123', 'quote_suffix' => 'someone@example.com']);
+    $write(['quote' => 'Text that was removed']);
+
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('comments.0.anchor', ['quote' => 'Revenue grew 12%', 'prefix' => null, 'suffix' => null])
+        ->where('comments.1.outdated', true)
+        ->where('comments.1.anchor', null));
+
+    // A page that cannot be read leaves the frame with nothing to highlight.
+    expect(app(ReviewService::class)->pageComments($review, null)[0]['anchor'])->toBeNull();
+});
+
+test('a quote whose words a new version drops shows as outdated and is no longer highlighted', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter);
+    $this->actingAs($starter)->post(rpCommentUrl(), ['body' => 'Check', 'quote' => 'Revenue grew 12%']);
+
+    rpPublishVersion($this->team, '<h1>Rollout plan</h1><p>Revenue fell.</p>');
+
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('comments.0.outdated', true)
+        ->where('comments.0.anchor', null));
+});
+
+test('a selection is found however the markup and the browser break its lines', function () {
+    expect(ReviewService::isOutdated("Owner\nAlice", ReviewService::pageText('<dl><dt>Owner</dt><dd>Alice</dd></dl>')))->toBeFalse()
+        ->and(ReviewService::isOutdated('Owner Bob', ReviewService::pageText('<p>Owner Alice</p>')))->toBeTrue();
+});
+
+test('only the review page asks for the highlight script', function () {
+    $starter = memberOfTeam($this->team, TeamRole::Member);
+    rpStartReview($this->team, $starter);
+
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('frameUrl', fn (string $url): bool => str_contains($url, '&artfct_review=1')));
+    $this->actingAs($starter)->get(route('artifacts.show', ['artifactId' => RP_ARTIFACT_ID]))->assertInertia(fn (Assert $page) => $page
+        ->where('frameUrl', fn (string $url): bool => ! str_contains($url, 'artfct_review')));
+});

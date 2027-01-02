@@ -4,6 +4,7 @@ use App\Actions\Teams\CreateTeam;
 use App\Contracts\ArtifactContentSource;
 use App\Contracts\ArtifactDirectory;
 use App\Enums\ReviewApp;
+use App\Models\ArtifactComment;
 use App\Models\User;
 use App\Services\Reviews\ArtifactSnapshot;
 use App\Services\Reviews\ReviewActor;
@@ -81,4 +82,72 @@ test('the page tab frames the artifact on its isolated origin with the section o
         ->assertPresent('@review-frame')
         ->assertSee('Sections')
         ->assertNoJavaScriptErrors();
+});
+
+/**
+ * Dispatches a message event on the review page as if a window sent it. The
+ * real frame and script are exercised by scripts/review-highlights-e2e.mjs;
+ * here the page's own checks are what is under test.
+ */
+function reviewFrameMessage(mixed $page, array $data, bool $fromFrameOrigin = true, bool $fromFrame = true): void
+{
+    $json = json_encode($data, JSON_THROW_ON_ERROR);
+    $origin = $fromFrameOrigin ? 'new URL(frame.src).origin' : "'https://elsewhere.example'";
+    $source = $fromFrame ? 'frame.contentWindow' : 'window';
+
+    $page->script("(() => { const frame = document.querySelector('[data-testid=review-frame]'); window.dispatchEvent(new MessageEvent('message', { data: {$json}, origin: {$origin}, source: {$source} })); })()");
+    $page->wait(0.3);
+}
+
+function reviewSelectionMessage(string $quote, string $prefix = '', string $suffix = ''): array
+{
+    return ['type' => 'artfct:review-selection', 'selection' => ['quote' => $quote, 'prefix' => $prefix, 'suffix' => $suffix]];
+}
+
+test('the page frame can offer a quote but only the reader can attach and post it', function () {
+    [$owner] = reviewBrowserSetup();
+    test()->actingAs($owner);
+
+    $page = visit('/a/'.REVIEW_BROWSER_ARTIFACT_ID.'/review')
+        ->resize(1280, 800)
+        ->click("nav[aria-label='Review sections'] button:nth-child(2)")
+        ->assertPresent('@review-frame');
+
+    reviewFrameMessage($page, ['type' => 'artfct:review-ready'], fromFrameOrigin: false);
+    reviewFrameMessage($page, ['type' => 'artfct:review-ready'], fromFrame: false);
+    $page->assertMissing('@review-selection');
+
+    reviewFrameMessage($page, ['type' => 'artfct:review-ready']);
+    $page->assertSee('Select text on the page to comment on it.');
+
+    reviewFrameMessage($page, reviewSelectionMessage('Forged by another origin'), fromFrameOrigin: false);
+    $page->assertDontSee('Forged by another origin');
+    reviewFrameMessage($page, reviewSelectionMessage('Forged by another window'), fromFrame: false);
+    $page->assertDontSee('Forged by another window');
+    reviewFrameMessage($page, reviewSelectionMessage('Too long '.str_repeat('x', 1000)));
+    $page->assertDontSee('Too long');
+    reviewFrameMessage($page, reviewSelectionMessage('Oversized context', str_repeat('y', 201)));
+    $page->assertDontSee('Oversized context');
+    reviewFrameMessage($page, ['type' => 'artfct:review-post', 'body' => 'Approved', 'selection' => ['quote' => 'Wrong type', 'prefix' => '', 'suffix' => '']]);
+    $page->assertDontSee('Wrong type');
+
+    reviewFrameMessage($page, reviewSelectionMessage('Revenue grew 12%', 'Rollout plan', 'in Q3.'));
+    $page->assertSee('Revenue grew 12%');
+    expect(ArtifactComment::query()->count())->toBe(0);
+
+    $page->click('Comment on selection')->assertSee('Commenting on')->wait(0.3);
+    expect(ArtifactComment::query()->count())->toBe(0);
+
+    // A later message cannot swap what is attached to the comment being written.
+    reviewFrameMessage($page, reviewSelectionMessage('in Q3.'));
+
+    $page->fill('#review-comment', 'Check this figure.')
+        ->click("#review-composer button[type='submit']")
+        ->assertDontSee('Commenting on')
+        ->assertNoJavaScriptErrors();
+
+    $comment = ArtifactComment::query()->sole();
+    expect($comment->quote)->toBe('Revenue grew 12%')
+        ->and($comment->quote_suffix)->toBe('in Q3.')
+        ->and($comment->body)->toBe('Check this figure.');
 });

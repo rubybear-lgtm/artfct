@@ -111,7 +111,9 @@ Build order: (1) reviews, seats and verdicts, with comments storing a quote and 
 
 ## Backend
 
-Laravel only, with no Worker or D1 changes. Comments, teams, the event feed and email are already there, and new versions arrive as `artifact.version_created`.
+Laravel, with one Worker change and no D1 changes. Comments, teams, the event feed and email are already there, and new versions arrive as `artifact.version_created`.
+
+The Worker change is the highlight script (RUB-718). No script of ours ran inside a published page, so the Worker appends `/__artfct/review.js` to an isolated HTML entrypoint asked for with `?artfct_review=1`; every other response is unchanged. The framed page is untrusted and shares a window with the script: the app takes from it only a quote to offer, which the person attaches and posts, and sends it only quoted text the page already has.
 
 | Table | Holds |
 |---|---|

@@ -814,10 +814,17 @@ final class ReviewService
     /**
      * A person's comment on the page, filed under their own seat. With
      * `requestChanges` it also records a `changes` verdict on the version they read.
+     *
+     * A quote that is not in `$pageText` (text a script drew, say) cannot be
+     * anchored, so the comment is kept on the whole page (RUB-718).
      */
-    public function commentOnPage(Review $review, ReviewActor $actor, ArtifactSnapshot $artifact, string $body, bool $requestChanges): ArtifactComment
+    public function commentOnPage(Review $review, ReviewActor $actor, ArtifactSnapshot $artifact, string $body, bool $requestChanges, ?string $quote = null, ?string $quotePrefix = null, ?string $quoteSuffix = null, ?string $pageText = null): ArtifactComment
     {
-        return $this->onReview($review, $actor, $artifact, function (Review $review) use ($actor, $artifact, $body, $requestChanges): ArtifactComment {
+        if ($quote === null || self::isOutdated($quote, $pageText)) {
+            $quote = $quotePrefix = $quoteSuffix = null;
+        }
+
+        return $this->onReview($review, $actor, $artifact, function (Review $review) use ($actor, $artifact, $body, $requestChanges, $quote, $quotePrefix, $quoteSuffix): ArtifactComment {
             $this->assertOpen($review);
             $body = $this->commentBody($body);
             $seat = $this->webSeat($review, $actor);
@@ -831,6 +838,9 @@ final class ReviewService
                 'review_seat_id' => $seat->id,
                 'version' => $artifact->version,
                 'blocking' => false,
+                'quote' => $quote,
+                'quote_prefix' => $quotePrefix,
+                'quote_suffix' => $quoteSuffix,
             ]);
             $this->record($review, $actor, 'comment.created', ['comment_id' => $comment->id, 'parent_id' => null]);
 
@@ -879,7 +889,8 @@ final class ReviewService
 
     /**
      * Seat comments on the page. Each says whether its quote still appears in
-     * the page text of the current version.
+     * the page text of the current version. `anchor` is what the page frame may
+     * be given to highlight, and holds only text that is already on the page.
      *
      * @return list<array<string, mixed>>
      */
@@ -901,6 +912,7 @@ final class ReviewService
                 'blocking' => $comment->blocking,
                 'quote' => $comment->quote,
                 'outdated' => self::isOutdated($comment->quote, $pageText),
+                'anchor' => self::anchor($comment, $pageText),
                 'resolved' => $comment->resolved_at !== null,
                 'created_at' => $comment->created_at->toIso8601String(),
             ])
@@ -964,7 +976,32 @@ final class ReviewService
             return false;
         }
 
-        return ! str_contains($pageText, self::collapseWhitespace($quote));
+        // Whitespace is ignored: a browser's selection and this server's
+        // reading of the markup break lines in different places.
+        return ! str_contains(self::withoutWhitespace($pageText), self::withoutWhitespace($quote));
+    }
+
+    /**
+     * A comment's author may be an agent, so its quote and context are free
+     * text. The framed page is untrusted and gets only what it already contains.
+     *
+     * @return array{quote: string, prefix: ?string, suffix: ?string}|null
+     */
+    private static function anchor(ArtifactComment $comment, ?string $pageText): ?array
+    {
+        $onPage = fn (?string $text): ?string => $text !== null && trim($text) !== '' && $pageText !== null && ! self::isOutdated($text, $pageText) ? $text : null;
+        $quote = $onPage($comment->quote);
+
+        return $quote === null ? null : [
+            'quote' => $quote,
+            'prefix' => $onPage($comment->quote_prefix),
+            'suffix' => $onPage($comment->quote_suffix),
+        ];
+    }
+
+    private static function withoutWhitespace(string $text): string
+    {
+        return preg_replace('/\s+/u', '', $text) ?? $text;
     }
 
     /** The visible words of an artifact's HTML, for quotes and outlines. */

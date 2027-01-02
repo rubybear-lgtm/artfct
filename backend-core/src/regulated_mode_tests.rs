@@ -769,3 +769,45 @@ async fn removing_a_user_ends_what_they_held_and_not_what_they_get_when_added_ba
     assert!(!user_revoked(&env, "42", Some(removed_at + 5)).await);
     assert!(!user_revoked(&env, "43", None).await);
 }
+
+/// RUB-718: only `?artfct_review=1` on an isolated entrypoint adds the review
+/// script; the same request without it serves the published bytes.
+#[tokio::test]
+async fn the_review_script_is_served_into_the_page_only_when_asked() {
+    let (mut env, secret) = fixture_env(false, HashSet::new(), false);
+    env.vars.insert(
+        "ARTFCT_APP_ORIGIN".to_string(),
+        "https://app.artfct.test".to_string(),
+    );
+    let expires = (Utc::now() + Duration::minutes(10)).timestamp();
+    let token = mint_viewer_token(&secret, TEST_ARTIFACT_ID, expires, "42", "m");
+    let host = format!("acme--{TEST_ARTIFACT_ID}.artfct.test");
+    let request = |query: String| EngineRequest {
+        method: HttpMethod::Get,
+        url: format!("https://{host}/p/{TEST_ARTIFACT_ID}/?{query}"),
+        path: format!("/p/{TEST_ARTIFACT_ID}/"),
+        query: Some(query),
+        headers: vec![("host".to_string(), host.clone())],
+        body: RequestBody::new(Vec::new()),
+        peer_ip: Some("203.0.113.9".to_string()),
+    };
+
+    let normal = request(format!("token={token}"));
+    let normal = resolve_permanent_artifact(TEST_ARTIFACT_ID, None, None, &normal, &env)
+        .await
+        .unwrap();
+    assert_eq!(normal.body, b"<h1>ok</h1>");
+
+    let review = request(format!("token={token}&artfct_review=1"));
+    let review = resolve_permanent_artifact(TEST_ARTIFACT_ID, None, None, &review, &env)
+        .await
+        .unwrap();
+    assert_eq!(
+        review.body,
+        b"<h1>ok</h1><script src=\"/__artfct/review.js\"></script>"
+    );
+    assert_eq!(
+        response_header(&review, "Content-Security-Policy"),
+        response_header(&normal, "Content-Security-Policy"),
+    );
+}

@@ -1631,9 +1631,16 @@ pub(crate) async fn resolve_permanent_artifact<E: EngineEnv>(
         manifest.external_origins.clear();
         manifest.unsafe_eval = false;
     }
-    let mut response = EngineResponse::from_bytes(serve_bytes, 200);
     let is_isolated = isolated_access == IsolatedAccess::Authorized;
     let frame_ancestor = app_frame_ancestor(env);
+    let serve_bytes = crate::review_frame::with_review_script(
+        serve_bytes,
+        &serve_content_type,
+        req,
+        is_isolated && requested_path.is_none(),
+        frame_ancestor.as_deref(),
+    );
+    let mut response = EngineResponse::from_bytes(serve_bytes, 200);
     for (name, value) in permanent_file_response_headers(
         &serve_content_type,
         &manifest,

@@ -7,9 +7,11 @@ import { toast } from 'sonner';
 import { AiToolIcon } from '@/components/ai-tool-icon';
 import ArtifactComments from '@/components/artifact-comments';
 import type { ArtifactComment } from '@/components/artifact-comments';
+import { ReviewFrame } from '@/components/review-frame';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import ViewerLayout from '@/layouts/viewer-layout';
+import type { Quote } from '@/lib/review-frame';
 import { cn } from '@/lib/utils';
 import artifacts from '@/routes/artifacts';
 import review from '@/routes/artifacts/review';
@@ -56,6 +58,11 @@ interface PageComment {
     blocking: boolean;
     quote: string | null;
     outdated: boolean;
+    anchor: {
+        quote: string;
+        prefix: string | null;
+        suffix: string | null;
+    } | null;
     resolved: boolean;
     created_at: string | null;
 }
@@ -188,6 +195,8 @@ export default function ArtifactReview({
     const [tab, setTab] = useState<Tab>('overview');
     const [busy, setBusy] = useState(false);
     const [body, setBody] = useState('');
+    // Set only by the reader's click on "Comment on selection".
+    const [quote, setQuote] = useState<Quote | null>(null);
     // The frame keeps the URL it first loaded with. A later full visit mints a
     // new link, and swapping it in would reload the page the reviewer is reading.
     const [frameSrc] = useState(frameUrl);
@@ -245,14 +254,30 @@ export default function ArtifactReview({
         run(() =>
             router.post(
                 review.comments.store.url(artifact.id),
-                { body, request_changes: requestChanges },
+                {
+                    body,
+                    request_changes: requestChanges,
+                    quote: quote?.quote,
+                    quote_prefix: quote?.prefix,
+                    quote_suffix: quote?.suffix,
+                },
                 {
                     preserveScroll: true,
-                    onSuccess: () => setBody(''),
+                    onSuccess: () => {
+                        setBody('');
+                        setQuote(null);
+                    },
                     onFinish: done,
                 },
             ),
         );
+    };
+
+    const attachQuote = (selected: Quote) => {
+        setQuote(selected);
+        const composer = document.getElementById('review-comment');
+        composer?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        composer?.focus({ preventScroll: true });
     };
 
     const approve = () =>
@@ -680,13 +705,16 @@ export default function ArtifactReview({
                                 <TabBar tab={tab} onChange={setTab} />
                                 <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_220px]">
                                     {frameSrc ? (
-                                        <iframe
+                                        <ReviewFrame
                                             src={frameSrc}
                                             title={`Page: ${artifactName}`}
-                                            sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-                                            referrerPolicy="no-referrer"
-                                            data-testid="review-frame"
-                                            className="h-[70vh] min-h-96 w-full rounded-md border border-border bg-paper"
+                                            anchors={comments.flatMap((item) =>
+                                                item.anchor && !item.resolved
+                                                    ? [item.anchor]
+                                                    : [],
+                                            )}
+                                            canComment={!closed}
+                                            onQuote={attachQuote}
                                         />
                                     ) : (
                                         <p className="text-sm">
@@ -918,7 +946,25 @@ export default function ArtifactReview({
                                         submitComment(false);
                                     }}
                                 >
+                                    {quote && (
+                                        <div className="border-l-2 border-primary pl-2 text-sm">
+                                            <p className="text-xs text-muted-foreground">
+                                                Commenting on
+                                            </p>
+                                            <blockquote className="max-h-24 overflow-y-auto break-words italic">
+                                                {quote.quote}
+                                            </blockquote>
+                                            <button
+                                                type="button"
+                                                className="min-h-11 text-xs underline underline-offset-4"
+                                                onClick={() => setQuote(null)}
+                                            >
+                                                Remove quote
+                                            </button>
+                                        </div>
+                                    )}
                                     <textarea
+                                        id="review-comment"
                                         value={body}
                                         onChange={(event) =>
                                             setBody(event.target.value)

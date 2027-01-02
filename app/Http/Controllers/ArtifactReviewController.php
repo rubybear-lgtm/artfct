@@ -55,7 +55,12 @@ final class ArtifactReviewController extends Controller
 
         // The frame is a prop closure, so only a full load mints a signed link;
         // partial reloads (comments, seats, approval) never do.
-        $props['frameUrl'] = fn (): string => $this->frames->forMember($request, $user, $team, $artifactId, null, $artifact['sharing'] ?? null);
+        // `artfct_review` asks the Worker to add the highlight script (RUB-718).
+        $props['frameUrl'] = function () use ($request, $user, $team, $artifactId, $artifact): string {
+            $url = $this->frames->forMember($request, $user, $team, $artifactId, null, $artifact['sharing'] ?? null);
+
+            return $url.(str_contains($url, '?') ? '&' : '?').'artfct_review=1';
+        };
 
         return Inertia::render('artifacts/review', $props);
     }
@@ -107,22 +112,37 @@ final class ArtifactReviewController extends Controller
         });
     }
 
-    public function storeComment(Request $request, string $artifactId): RedirectResponse
+    public function storeComment(Request $request, string $artifactId, ArtifactContentSource $content): RedirectResponse
     {
         [$user, $team, $artifact] = $this->member($request, $artifactId);
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:'.ArtifactComment::MAX_BODY_LENGTH],
             'request_changes' => ['sometimes', 'boolean'],
+            // The same limits as add_artifact_comment. The browser builds these
+            // from what the page frame said, so they are only ever text.
+            'quote' => ['nullable', 'string', 'max:1000'],
+            'quote_prefix' => ['nullable', 'string', 'max:200'],
+            'quote_suffix' => ['nullable', 'string', 'max:200'],
         ]);
+        $quote = $validated['quote'] ?? null;
+        $html = $quote === null ? null : ($content->fetch($team->slug, $artifactId)['html'] ?? null);
 
-        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $validated): void {
-            $this->reviews->commentOnPage(
+        return $this->act($artifactId, function () use ($team, $user, $artifact, $artifactId, $validated, $quote, $html): void {
+            $comment = $this->reviews->commentOnPage(
                 $this->currentReview($team, $user, $artifactId),
                 $this->actor($user),
                 $this->snapshot($artifactId, $artifact),
                 $validated['body'],
                 (bool) ($validated['request_changes'] ?? false),
+                $quote,
+                $validated['quote_prefix'] ?? null,
+                $validated['quote_suffix'] ?? null,
+                $html === null ? null : ReviewService::pageText($html),
             );
+
+            if ($quote !== null && $comment->quote === null) {
+                Inertia::flash('toast', ['type' => 'info', 'message' => 'That text cannot be anchored, so your comment is on the whole page.']);
+            }
         });
     }
 

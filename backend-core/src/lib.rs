@@ -28,6 +28,7 @@ mod org_admin;
 mod preview;
 #[cfg(test)]
 mod regulated_mode_tests;
+mod review_frame;
 mod sharing;
 #[cfg(test)]
 mod signing_vectors_tests;
@@ -326,6 +327,10 @@ pub async fn handle_request<E: EngineEnv>(req: EngineRequest, env: &E) -> Engine
     }
 
     if let Some(response) = viewer_runtime::runtime_js_route(&req, env) {
+        return response;
+    }
+
+    if let Some(response) = review_frame::review_js_route(&req, env) {
         return response;
     }
 
