@@ -997,6 +997,7 @@ final class ReviewService
                 'from_seat' => $comment->review_seat_id !== null,
                 'body' => $comment->body,
                 'author' => $comment->author_name,
+                'agent' => $comment->author_agent,
                 'seat' => $comment->reviewSeat?->label,
                 'app' => $comment->reviewSeat?->app?->value,
                 'version' => $comment->version,

@@ -659,4 +659,8 @@ test('a reply posted from the review page keeps the reader there and shows under
         ->where('comments.1.body', 'Checked them.')
         ->where('comments.1.parent_id', $root->id)
         ->where('comments.1.from_seat', false));
+
+    ArtifactComment::query()->whereKeyNot($root->id)->update(['author_agent' => 'Claude Code']);
+    $this->actingAs($starter)->get(rpPageUrl())->assertInertia(fn (Assert $page) => $page
+        ->where('comments.1.agent', 'Claude Code'));
 });

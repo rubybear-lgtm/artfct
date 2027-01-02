@@ -54,6 +54,7 @@ interface PageComment {
     from_seat: boolean;
     body: string;
     author: string | null;
+    agent: string | null;
     seat: string | null;
     app: string | null;
     version: number | null;
@@ -240,7 +241,7 @@ export default function ArtifactReview({
         id: item.id,
         parent_id: item.parent_id,
         author: item.author,
-        agent: null,
+        agent: item.agent,
         body: item.body,
         created_at: item.created_at ?? '',
         resolved: item.resolved,
